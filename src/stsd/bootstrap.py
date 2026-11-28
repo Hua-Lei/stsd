@@ -4,13 +4,12 @@
 
 1. 进程级 mapper 的启停。``clear_mappers()`` 作用于整个进程，映射的启停
    不属于任何单个模块。
-2. 跨模块依赖的选择。把 Access 的读接口适配成用例库和 TaskList 的版本端口，
-   把用例库的读接口适配成 TaskList 端口和执行器读取端口。
-3. 组装 ``AppContext`` / ``ExecutionContext``。调用方只看到 ``command -> 读模型``
-   和 ``Executor`` 的入口；工作单元由模块的装配函数在内部按次创建，调用方
-   看不到会话和事务。
+2. 跨模块依赖的选择。把 Access 的读接口适配成用例库的版本端口，把用例库
+   的读接口适配成执行器的修订读取端口。
+3. 组装 ``AppContext``。调用方只看到 ``command -> 读模型`` 和 ``Executor``
+   的入口；工作单元由模块的装配函数在内部按次创建，调用方看不到会话和事务。
 
-模块门面仍保留 ``(uow[, dep], command)`` 形状，供模块内测试和组合使用；
+任务读取端口由调用方注入；TaskList 适配在 Task 模块调整后再接。
 ``stsd.bootstrap`` 与 ``stsd.integration`` 是仅有的跨模块导入点。
 '''
 
@@ -32,54 +31,33 @@ from stsd.executor.adapters.sandbox import (
     DockerSandboxFactory,
     LocalSandboxFactory,
 )
-from stsd.executor.ports import PlatformAdapter, SandboxFactory
+from stsd.executor.ports import (
+    BindingLookup,
+    PlatformAdapter,
+    SandboxFactory,
+    TaskReader,
+    TestPointReader,
+)
 from stsd.integration.access import (
     AccessProjectConfigLookup,
     AccessProjectVersionLookup,
 )
-from stsd.integration.library import (
-    LibraryRevisionReader,
-    LibraryTestPointAdapter,
-)
-from stsd.integration.tasklist import TaskListTaskReader
+from stsd.integration.library import LibraryRevisionReader
 from stsd.library import LibraryApp, build_library_app
 from stsd.library.adapters import orm as library_orm
 from stsd.library.adapters.files import LocalFileStore
 from stsd.library.ports import ImplementationFileStore, ProjectVersionLookup
-from stsd.shared.events import (
-    EventPublisher,
-    MessageBus,
-    NullPublisher,
-)
-from stsd.tasklist import TaskListApp, build_tasklist_app
-from stsd.tasklist.adapters.orm import start_mappers as start_tasklist_mappers
+from stsd.shared.events import EventPublisher, NullPublisher
 
 
 @dataclass(frozen=True)
 class AppContext:
-    '''Access 与用例库的用例入口。'''
+    '''Access、用例库与执行器的用例入口。'''
 
     publisher: EventPublisher
     access: AccessApp
     library: LibraryApp
-
-
-@dataclass(frozen=True)
-class ExecutionContext:
-    '''一个项目内可执行任务的入口：Access、用例库、TaskList 与执行器。'''
-
-    stsd: AppContext
-    tasklist: TaskListApp
     executor: Executor
-    publisher: EventPublisher
-
-    @property
-    def access(self) -> AccessApp:
-        return self.stsd.access
-
-    @property
-    def library(self) -> LibraryApp:
-        return self.stsd.library
 
 
 def start_mappers() -> None:
@@ -104,17 +82,32 @@ def bootstrap(
     publisher: EventPublisher | None = None,
     project_versions: ProjectVersionLookup | None = None,
     file_store: ImplementationFileStore | None = None,
+    *,
+    task_reader: TaskReader,
+    testpoint_reader: TestPointReader | None = None,
+    binding_lookup: BindingLookup | None = None,
+    engine: Engine | None = None,
+    work_root: str | Path | None = None,
+    store: ExecutionStore | None = None,
+    sandbox_factory: SandboxFactory | None = None,
+    platform: PlatformAdapter | None = None,
 ) -> AppContext:
-    '''装配 Access 与用例库。
+    '''装配 Access、用例库与执行器。
 
-    ``project_versions`` 缺省把 Access 的读接口适配成用例库的端口；测试
-    可以注入内存实现，从而在不建 Access 数据的情况下测用例库。
-    ``file_store`` 缺省把实现文件放在 ``STSD_FILE_ROOT`` 指向的本地目录。
+    ``task_reader`` 是任务清单的只读端口；TaskList 的适配等 Task 模块调整
+    后再实现。``STSD_RUNTIME`` 为 ``local`` 时用子进程沙箱和当前解释器里的
+    pytest，不安装声明里的依赖；为 ``docker`` 时用 ``python:<版本>-slim``
+    容器并在容器里安装依赖。
     '''
-
+    settings = ExecutionSettings()
+    runtime = settings.runtime.strip().lower()
+    if runtime not in ('local', 'docker'):
+        raise ValueError(
+            f'STSD_RUNTIME must be "local" or "docker", got {settings.runtime!r}'
+        )
+    publisher = publisher or NullPublisher()
     start_mappers()
 
-    publisher = publisher or NullPublisher()
     access = build_access_app(session_factory, publisher)
     lookup = project_versions or AccessProjectVersionLookup(
         access.get_project_version
@@ -126,53 +119,10 @@ def bootstrap(
         publisher=publisher,
         files=files,
     )
-    return AppContext(publisher=publisher, access=access, library=library)
 
-
-def bootstrap_executor(
-    session_factory: sessionmaker[Session],
-    proj_id: str,
-    *,
-    publisher: EventPublisher | None = None,
-    project_versions: ProjectVersionLookup | None = None,
-    file_store: ImplementationFileStore | None = None,
-    engine: Engine | None = None,
-    work_root: str | Path | None = None,
-    store: ExecutionStore | None = None,
-    sandbox_factory: SandboxFactory | None = None,
-    platform: PlatformAdapter | None = None,
-) -> ExecutionContext:
-    '''装配一个项目的 TaskList 与执行器。
-
-    读接口由集成层适配。``STSD_RUNTIME`` 为 ``local`` 时用子进程沙箱和
-    当前解释器里的 pytest，不安装声明里的依赖；为 ``docker`` 时用
-    ``python:<版本>-slim`` 容器并在容器里安装依赖。调用方可以注入 store、
-    沙箱工厂和平台适配器替换基础设施。
-    '''
-    settings = ExecutionSettings()
-    runtime = settings.runtime.strip().lower()
-    if runtime not in ('local', 'docker'):
-        raise ValueError(
-            f'STSD_RUNTIME must be "local" or "docker", got {settings.runtime!r}'
-        )
-    publisher = publisher or MessageBus()
-    start_mappers()
-    start_tasklist_mappers()
-
-    stsd = bootstrap(
-        session_factory,
-        publisher=publisher,
-        project_versions=project_versions,
-        file_store=file_store,
-    )
-    lookup = project_versions or AccessProjectVersionLookup(
-        stsd.access.get_project_version
-    )
-    tasklist = build_tasklist_app(
-        session_factory,
-        proj_id,
-        LibraryTestPointAdapter(stsd.library),
-        lookup,
+    testpoint_reader = testpoint_reader or LibraryRevisionReader(library)
+    binding_lookup = binding_lookup or AccessProjectConfigLookup(
+        access.get_project
     )
     execution_store = store or ExecutionStore(
         engine or _engine_from_session_factory(session_factory)
@@ -209,20 +159,19 @@ def bootstrap_executor(
     )
     executor = Executor(
         store=execution_store,
-        task_reader=TaskListTaskReader(tasklist),
-        testpoint_reader=LibraryRevisionReader(stsd.library),
-        binding_lookup=AccessProjectConfigLookup(stsd.access.get_project),
+        task_reader=task_reader,
+        testpoint_reader=testpoint_reader,
+        binding_lookup=binding_lookup,
         runner=runner,
         publisher=publisher,
         lease_seconds=settings.lease_seconds,
         poll_interval=settings.poll_interval,
-        project_id=proj_id,
     )
-    return ExecutionContext(
-        stsd=stsd,
-        tasklist=tasklist,
-        executor=executor,
+    return AppContext(
         publisher=publisher,
+        access=access,
+        library=library,
+        executor=executor,
     )
 
 
@@ -232,6 +181,6 @@ def _engine_from_session_factory(
     bind = session_factory.kw.get('bind')
     if not isinstance(bind, Engine):
         raise TypeError(
-            'bootstrap_executor needs a session factory bound to an Engine'
+            'bootstrap needs a session factory bound to an Engine'
         )
     return bind

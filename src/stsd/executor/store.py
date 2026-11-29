@@ -53,7 +53,6 @@ exec_queue = Table(
     Column('status', String, nullable=False, index=True),
     Column('worker_id', String),
     Column('lease_until', UTCDateTime, index=True),
-    Column('heartbeat_at', UTCDateTime),
     Column('created_by', String, nullable=False),
     Column('created_at', UTCDateTime, nullable=False),
     Column('started_at', UTCDateTime),
@@ -170,7 +169,6 @@ class ExecutionStore:
                     status='running',
                     worker_id=worker_id,
                     lease_until=lease_until,
-                    heartbeat_at=current,
                     started_at=mapping['started_at'] or current,
                     finished_at=None,
                     published_at=None,
@@ -181,31 +179,6 @@ class ExecutionStore:
                 return None
 
         return self.get(task_id)
-
-    def renew(
-        self,
-        *,
-        task_id: str,
-        worker_id: str,
-        lease_seconds: float,
-        now: datetime | None = None,
-    ) -> bool:
-        '''续租；任务已被别人领走或不在执行中时返回 False。'''
-        current = now or utc_now()
-        with self._engine.begin() as connection:
-            result = connection.execute(
-                update(exec_queue)
-                .where(
-                    exec_queue.c.task_id == task_id,
-                    exec_queue.c.worker_id == worker_id,
-                    exec_queue.c.status == 'running',
-                )
-                .values(
-                    lease_until=current + timedelta(seconds=lease_seconds),
-                    heartbeat_at=current,
-                )
-            )
-        return result.rowcount == 1
 
     def mark_done(
         self,
@@ -227,7 +200,6 @@ class ExecutionStore:
                 .values(
                     status='done',
                     lease_until=None,
-                    heartbeat_at=None,
                     finished_at=current,
                     published_at=current,
                     last_error=None,
@@ -256,7 +228,6 @@ class ExecutionStore:
                 .values(
                     status='failed',
                     lease_until=None,
-                    heartbeat_at=None,
                     finished_at=current,
                     published_at=None,
                     last_error=str(error)[:2000],
@@ -273,7 +244,6 @@ def _entry(row: Any) -> QueueEntry:
         status=row['status'],
         worker_id=row['worker_id'],
         lease_until=row['lease_until'],
-        heartbeat_at=row['heartbeat_at'],
         created_by=row['created_by'],
         created_at=row['created_at'],
         started_at=row['started_at'],

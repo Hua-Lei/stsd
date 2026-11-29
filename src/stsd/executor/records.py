@@ -117,7 +117,6 @@ class QueueEntry:
     status: QueueStatus
     worker_id: str | None
     lease_until: datetime | None
-    heartbeat_at: datetime | None
     created_by: str
     created_at: datetime
     started_at: datetime | None

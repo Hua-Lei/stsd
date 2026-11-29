@@ -1,68 +1,40 @@
-'''事件发布端口与进程内消息总线。
+'''事件发布端口、进程内消息总线，以及跨模块事件载荷。
 
-模块只依赖 ``EventPublisher``：它只能宣告“这件事发生了”，不知道谁在监听，
-也接触不到处理器注册表。注册表归组装根（``stsd.bootstrap``）持有。
-
-发布时机由工作单元保证：``commit()`` 成功之后才发布，否则订阅者可能对一个
-随后被回滚的事实做出反应。``publish`` 不返回任何结果，因此以后改成异步派发
-时调用方不需要改动。
+模块只依赖 ``EventPublisher``；发布发生在发布方的数据提交之后。
 '''
 
 from __future__ import annotations
 
 import logging
-import queue
-import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
-
-from stsd.shared.execution_contract import ExecutionOutcome
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[object], None]
 
+RevisionStatus = Literal['passed', 'failed', 'error', 'not_run']
+
 
 @dataclass(frozen=True)
-class TaskStarted:
-    """任务清单已锁定并请求执行；执行器订阅这个事件。
+class RevisionResult:
+    '''一次任务里某条修订的结论。'''
 
-    ``execution_id`` 在 ``StartTask`` 里生成，并直接作为 ``runs.run_id``；
-    它也是整条链路的幂等键，执行器必须原样带回到 ``TaskExecCompleted``。
-    """
-
-    execution_id: str
-    project_id: str
-    task_id: str
-    environment_name: str
-    base_url: str
-    headers: Mapping[str, str] = field(default_factory=dict)
-    variables: Mapping[str, Any] = field(default_factory=dict)
-    timeout_seconds: float = 6.0
-    kind: str = "MANUAL"
-    source_run_id: str | None = None
+    testpoint_id: str
+    revision_ver: int
+    status: RevisionStatus
+    detail: dict[str, Any]
+    bindings: dict[str, str]
 
 
 @dataclass(frozen=True)
 class TaskExecCompleted:
-    """执行器完成（或整体失败）后发布；结果系统订阅这个事件。
+    '''一个任务的全部修订都到终态之后发布一次。'''
 
-    ``snapshot`` 是执行时读取的锁定清单快照，结果系统用它计算 Run 的
-    清单指纹并保存实现快照。``execution_id`` 与 ``TaskStarted`` 相同，
-    结果系统用它定位 ``StartTask`` 时登记的那条 ``RUNNING`` 记录。
-    """
-
-    execution_id: str
-    project_id: str
-    snapshot: Any
-    outcome: ExecutionOutcome | None
-    error_message: str | None
-    environment_name: str
-    base_url: str
-    timeout_seconds: float = 6.0
-    kind: str = "MANUAL"
-    source_run_id: str | None = None
+    task_id: str
+    task_run_id: str
+    results: tuple[RevisionResult, ...]
 
 
 @runtime_checkable
@@ -124,61 +96,3 @@ class MessageBus:
                 logger.exception(
                     'event handler %r failed for %r', handler, event
                 )
-
-
-_STOP = object()
-
-
-class AsyncEventBus:
-    """后台线程派发的进程内事件总线。
-
-    ``publish`` 只把事件放入队列，立即返回；订阅者在独立线程中依次执行。
-    适合“请求立即返回、执行在后台完成”的同步 HTTP 场景。
-
-    ``wait_idle()`` 等待当前队列（包括订阅者处理过程中派生的新事件）全部
-    处理完，主要用于命令行试运行和测试。
-    """
-
-    def __init__(
-        self, handlers: Mapping[type, Sequence[Handler]] | None = None
-    ) -> None:
-        self._handlers: dict[type, list[Handler]] = {
-            event_type: list(hs) for event_type, hs in (handlers or {}).items()
-        }
-        self._queue: queue.Queue[object] = queue.Queue()
-        self._thread = threading.Thread(
-            target=self._run, name='async-event-bus', daemon=True
-        )
-        self._thread.start()
-
-    def subscribe(self, event_type: type, handler: Handler) -> None:
-        self._handlers.setdefault(event_type, []).append(handler)
-
-    def publish(self, event: object) -> None:
-        self._queue.put(event)
-
-    def wait_idle(self) -> None:
-        """等待已发布事件全部处理完（含处理过程中派生的新事件）。"""
-
-        self._queue.join()
-
-    def shutdown(self) -> None:
-        self._queue.put(_STOP)
-        self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while True:
-            event = self._queue.get()
-            try:
-                if event is _STOP:
-                    return
-                for handler in self._handlers.get(type(event), ()):
-                    try:
-                        handler(event)
-                    except Exception:
-                        logger.exception(
-                            'event handler %r failed for %r', handler, event
-                        )
-            finally:
-                self._queue.task_done()
-

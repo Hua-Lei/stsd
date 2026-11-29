@@ -15,14 +15,12 @@ from stsd.shared.implementation import Implementation
 
 from .errors import (
     ExecutionTimeout,
+    PlatformNotSupported,
     SandboxBroken,
 )
 from .ordering import group_by_environment
-from .ports import (
-    PlatformAdapter,
-    Sandbox,
-    SandboxFactory,
-)
+from .platforms import PlatformRegistry
+from .ports import PlatformAdapter, Sandbox, SandboxFactory
 from .records import (
     EnvironmentSignature,
     RevisionInput,
@@ -37,12 +35,15 @@ class RevisionRunner:
     def __init__(
         self,
         sandbox_factory: SandboxFactory,
-        platform: PlatformAdapter,
+        platform: PlatformAdapter | PlatformRegistry,
         *,
         revision_timeout: float = 300.0,
     ) -> None:
         self._sandbox_factory = sandbox_factory
-        self._platform = platform
+        if isinstance(platform, PlatformRegistry):
+            self._platforms = platform
+        else:
+            self._platforms = PlatformRegistry([platform])
         self._revision_timeout = revision_timeout
 
     def run(
@@ -53,8 +54,17 @@ class RevisionRunner:
             return []
 
         outcomes: dict[RevisionKey, RevisionOutcome] = {}
+        runnable: list[RevisionInput] = []
+        for item in inputs:
+            try:
+                self._platforms.get(item.implementation.kind)
+            except PlatformNotSupported as exc:
+                outcomes[item.key] = _not_run_outcome(item, exc)
+            else:
+                runnable.append(item)
+
         for signature, group in group_by_environment(
-            inputs, self._platform
+            runnable, self._platforms
         ):
             self._run_group(signature, group, outcomes)
         return [outcomes[item.key] for item in inputs]
@@ -101,9 +111,10 @@ class RevisionRunner:
         signature: EnvironmentSignature,
         implementation: Implementation,
     ) -> Sandbox:
+        platform = self._platforms.get(implementation.kind)
         sandbox = self._sandbox_factory.create(signature)
         try:
-            self._platform.prepare(sandbox, implementation)
+            platform.prepare(sandbox, implementation)
         except Exception:
             self._close(sandbox)
             raise
@@ -123,7 +134,8 @@ class RevisionRunner:
             workspace = sandbox.new_workspace(
                 f'{item.testpoint_id}-{item.revision_ver}'
             )
-            result = self._platform.run(
+            platform = self._platforms.get(item.implementation.kind)
+            result = platform.run(
                 workspace,
                 item.implementation,
                 item.files,
@@ -164,15 +176,8 @@ class RevisionRunner:
         outcomes: dict[RevisionKey, RevisionOutcome],
         error: Exception,
     ) -> None:
-        detail = _error_detail(error)
         for item in group:
-            outcomes[item.key] = RevisionOutcome(
-                testpoint_id=item.testpoint_id,
-                revision_ver=item.revision_ver,
-                status='not_run',
-                detail=dict(detail),
-                bindings=dict(item.bindings),
-            )
+            outcomes[item.key] = _not_run_outcome(item, error)
 
     def _close(self, sandbox: Sandbox) -> None:
         try:
@@ -183,6 +188,18 @@ class RevisionRunner:
 
 def _elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000, 1)
+
+
+def _not_run_outcome(
+    item: RevisionInput, error: Exception
+) -> RevisionOutcome:
+    return RevisionOutcome(
+        testpoint_id=item.testpoint_id,
+        revision_ver=item.revision_ver,
+        status='not_run',
+        detail=_error_detail(error),
+        bindings=dict(item.bindings),
+    )
 
 
 def _error_detail(error: Exception) -> dict[str, Any]:

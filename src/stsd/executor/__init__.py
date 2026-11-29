@@ -9,15 +9,15 @@
 可重新领取。SQLite 第一版是单 worker 轮询，``lease_seconds`` 应覆盖单任务
 执行时间。
 
-worker 领到任务后，把修订按环境签名（平台 kind、python 版本、规范化后的
-依赖集合）排序，顺序执行。同签名的修订连续，保持当前沙箱复用；签名变化
+worker 领到任务后，把修订按环境签名（平台 kind、平台规范化的依赖集合、
+沙箱镜像）排序，顺序执行。同签名的修订连续，保持当前沙箱复用；签名变化
 就重建，不跨任务保活。每条修订新建工作目录和独立进程，单条超时强杀；
 环境建不起来时该环境下的修订记 ``not_run``，杀不掉沙箱就丢弃换新。
 
 沙箱端口只管生命周期、文件进出、执行命令和退出码输出，不知道 pytest；
-平台适配器知道镜像或解释器、依赖安装、入口命令和 JUnit XML 解析。本地
-子进程沙箱用于开发和测试；Docker 沙箱按环境签名选镜像，实现在同一端口
-后面。
+平台适配器按实现声明的 kind 注册到 PlatformRegistry，执行器按 kind 选择，
+不直接依赖 pytest。本地子进程沙箱用于开发和测试；Docker 沙箱按环境签名
+选镜像，实现在同一端口后面。
 '''
 
 from .errors import (
@@ -27,6 +27,7 @@ from .errors import (
     ExecutionTimeout,
     ImplementationMissing,
     InvalidArgument,
+    PlatformNotSupported,
     RevisionNotFound,
     RevisionNotFrozen,
     SandboxBroken,
@@ -34,6 +35,7 @@ from .errors import (
     TaskNotFound,
 )
 from .executor import Executor
+from .platforms import PlatformRegistry
 from .records import (
     PlatformResult,
     QueueEntry,
@@ -53,6 +55,8 @@ __all__ = [
     'Executor',
     'ImplementationMissing',
     'InvalidArgument',
+    'PlatformNotSupported',
+    'PlatformRegistry',
     'PlatformResult',
     'QueueEntry',
     'RevisionNotFound',

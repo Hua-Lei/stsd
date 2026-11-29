@@ -21,14 +21,18 @@ RevisionKey = tuple[str, int]
 
 @dataclass(frozen=True)
 class EnvironmentSignature:
-    '''决定沙箱能否复用的环境签名。'''
+    '''决定沙箱复用和创建的环境描述。
+
+    ``dependencies`` 是平台自己规范化的依赖签名；``sandbox_image`` 是给
+    沙箱工厂的基础镜像提示，进程沙箱可以忽略。
+    '''
 
     kind: str
-    python_version: str
-    pip: tuple[str, ...]
+    dependencies: tuple[str, ...]
+    sandbox_image: str | None = None
 
-    def sort_key(self) -> tuple[str, str, tuple[str, ...]]:
-        return (self.kind, self.python_version, self.pip)
+    def sort_key(self) -> tuple[str, tuple[str, ...], str]:
+        return (self.kind, self.dependencies, self.sandbox_image or '')
 
 
 @dataclass(frozen=True)

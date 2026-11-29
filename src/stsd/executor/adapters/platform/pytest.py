@@ -36,11 +36,13 @@ class PytestPlatform:
         install_pytest: bool = False,
         install_requirements: bool = True,
         install_timeout: float = 600.0,
+        image_prefix: str = 'python',
     ) -> None:
         self._python = python
         self._install_pytest = install_pytest
         self._install_requirements = install_requirements
         self._install_timeout = install_timeout
+        self._image_prefix = image_prefix
 
     def environment_signature(
         self, implementation: Implementation
@@ -48,8 +50,13 @@ class PytestPlatform:
         requirements = implementation.requirements
         return EnvironmentSignature(
             kind=self.kind,
-            python_version=requirements.python_version,
-            pip=requirements.pip,
+            dependencies=(
+                f'python=={requirements.python_version}',
+                *requirements.pip,
+            ),
+            sandbox_image=(
+                f'{self._image_prefix}:{requirements.python_version}-slim'
+            ),
         )
 
     def prepare(

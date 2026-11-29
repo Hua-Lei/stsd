@@ -74,6 +74,14 @@ class BindingUnavailable(ExecError):
     '''实现声明的绑定名在当前项目配置里没有可用的值。'''
 
 
+class PlatformNotSupported(ExecError):
+    '''实现声明的平台没有注册适配器。'''
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        super().__init__(f'platform {kind!r} is not registered')
+
+
 class EnvironmentBuildFailed(ExecError):
     '''沙箱或环境准备失败，该环境下的修订没有执行。'''
 

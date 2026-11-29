@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,11 +25,12 @@ from stsd.access import AccessApp, build_access_app
 from stsd.access.adapters import orm as access_orm
 from stsd.config import ExecutionSettings, StorageSettings
 from stsd.executor import ExecutionStore, Executor, RevisionRunner
-from stsd.executor.adapters.platform import PytestPlatform
+from stsd.executor.adapters.platform import default_platforms
 from stsd.executor.adapters.sandbox import (
     DockerSandboxFactory,
     LocalSandboxFactory,
 )
+from stsd.executor.platforms import PlatformRegistry
 from stsd.executor.ports import (
     BindingLookup,
     PlatformAdapter,
@@ -90,7 +90,7 @@ def bootstrap(
     work_root: str | Path | None = None,
     store: ExecutionStore | None = None,
     sandbox_factory: SandboxFactory | None = None,
-    platform: PlatformAdapter | None = None,
+    platform: PlatformAdapter | PlatformRegistry | None = None,
 ) -> AppContext:
     '''装配 Access、用例库与执行器。
 
@@ -132,26 +132,21 @@ def bootstrap(
     if sandbox_factory is None:
         if runtime == 'docker':
             sandbox_factory = DockerSandboxFactory(
-                image_prefix=settings.docker_image,
-                network=settings.docker_network,
+                network=settings.docker_network
             )
         else:
             sandbox_factory = LocalSandboxFactory(
                 work_root if work_root is not None else settings.work_root
             )
     if platform is None:
-        if runtime == 'docker':
-            platform = PytestPlatform(
-                python='python',
-                install_pytest=True,
-                install_requirements=True,
+        platform = PlatformRegistry(
+            default_platforms(
+                runtime=runtime,
+                image_prefix=settings.docker_image,
             )
-        else:
-            platform = PytestPlatform(
-                python=sys.executable,
-                install_pytest=False,
-                install_requirements=False,
-            )
+        )
+    elif not isinstance(platform, PlatformRegistry):
+        platform = PlatformRegistry([platform])
     runner = RevisionRunner(
         sandbox_factory,
         platform,

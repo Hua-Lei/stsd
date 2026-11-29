@@ -349,15 +349,17 @@ class DockerSandboxFactory:
         self,
         *,
         client: DockerClient | None = None,
-        image_prefix: str = 'python',
         network: str | None = None,
     ) -> None:
         self._client = client or SdkDockerClient()
-        self._image_prefix = image_prefix
         self._network = network
 
     def create(self, environment: EnvironmentSignature) -> DockerSandbox:
-        image = f'{self._image_prefix}:{environment.python_version}-slim'
+        image = environment.sandbox_image
+        if not image:
+            raise EnvironmentBuildFailed(
+                'environment has no sandbox image'
+            )
         name = f'stsd-sandbox-{uuid4().hex[:12]}'
         try:
             container = self._client.create_container(

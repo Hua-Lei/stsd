@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from .platforms import PlatformRegistry
 from .ports import PlatformAdapter
 from .records import EnvironmentSignature, RevisionInput
 
@@ -15,7 +16,8 @@ EnvironmentGroup = tuple[EnvironmentSignature, list[RevisionInput]]
 
 
 def group_by_environment(
-    inputs: Sequence[RevisionInput], platform: PlatformAdapter
+    inputs: Sequence[RevisionInput],
+    platform: PlatformAdapter | PlatformRegistry,
 ) -> list[EnvironmentGroup]:
     decorated = [
         (platform.environment_signature(item.implementation), index, item)

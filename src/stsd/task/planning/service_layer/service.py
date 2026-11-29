@@ -55,7 +55,8 @@ from ..command import (
     RenameTask,
     StartTask,
 )
-from stsd.shared.events import EventPublisher, TaskStarted
+from stsd.shared.events import EventPublisher
+from stsd.task.events import TaskStarted
 
 logger = logging.getLogger(__name__)
 

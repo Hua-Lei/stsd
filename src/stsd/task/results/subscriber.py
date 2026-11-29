@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from stsd.shared.events import TaskExecCompleted
+from stsd.task.events import TaskExecCompleted
 
 from .command import (
     CloseRun,

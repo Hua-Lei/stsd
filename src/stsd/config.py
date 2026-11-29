@@ -6,6 +6,7 @@ import sqlite3
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 
@@ -38,12 +39,18 @@ class ExecutionSettings(BaseSettings):
 
 def get_engine(url: str | None = None) -> Engine:
     '''url 缺省时取 STSD_DB_URL。测试可传 "sqlite://" 得到内存库。'''
-    engine = create_engine(url or DbSettings().db_url)
-    if engine.dialect.name == 'sqlite':
-        # SQLite 默认不检查外键，每个新连接都要打开。
+    db_url = url or DbSettings().db_url
+    is_sqlite = make_url(db_url).get_backend_name() == 'sqlite'
+    engine = create_engine(
+        db_url,
+        connect_args={'check_same_thread': False} if is_sqlite else {},
+    )
+    if is_sqlite:
+        # 每个连接都要设置外键和写锁等待，租约线程与主线程共用 SQLite。
         @event.listens_for(engine, 'connect')
-        def _enable_foreign_keys(dbapi_conn: sqlite3.Connection, _) -> None:
+        def _configure_sqlite(dbapi_conn: sqlite3.Connection, _) -> None:
             dbapi_conn.execute('PRAGMA foreign_keys=ON')
+            dbapi_conn.execute('PRAGMA busy_timeout=5000')
     return engine
 
 

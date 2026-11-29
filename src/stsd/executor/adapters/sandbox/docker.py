@@ -130,6 +130,9 @@ class SdkDockerClient:
         thread.start()
         thread.join(timeout)
         if thread.is_alive():
+            # Docker 没有单独终止 exec 的接口；只能删容器让进程退出。
+            # 这里抛 SandboxBroken，Runner 会重建沙箱；最终结论仍是 error，
+            # 与本地沙箱超时归为 ExecutionTimeout 的结论一致。
             self._discard(container)
             raise SandboxBroken('docker exec timed out and was discarded')
         if failure:

@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+import logging
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,34 +28,51 @@ from stsd.access import AccessApp, build_access_app
 from stsd.access.adapters import orm as access_orm
 from stsd.analysis import AnalysisApp, build_analysis_app
 from stsd.analysis.adapters.orm import start_mappers as start_analysis_mappers
+from stsd.executor import ExecutionSubscriber, HttpExecutorAdapter
 from stsd.integration.access import AccessProjectVersionLookup
 from stsd.integration.library import LibraryTestPointAdapter
-from stsd.integration.payload import DecodingSnapshotPort
+from stsd.integration.planning import (
+    DecodingSnapshotPort,
+    TaskPlanSnapshotAdapter,
+)
 from stsd.integration.results import ResultsRunReadAdapter
 from stsd.library import GetTestPointDetail, LibraryApp, build_library_app
 from stsd.library.adapters import orm as library_orm
 from stsd.library.ports import ProjectVersionLookup
-from stsd.results import (
+from stsd.shared.events import (
+    AsyncEventBus,
+    EventPublisher,
+    NullPublisher,
+    TaskExecCompleted,
+    TaskStarted,
+)
+from stsd.task import (
+    PlanningUnitOfWork,
+    ResultsUnitOfWork,
+    TaskApp,
+    build_task_app,
+)
+from stsd.task.planning import TestPointLibraryPort
+from stsd.task.planning.adapters.orm import start_mappers as start_planning_mappers
+from stsd.task.results import (
+    CloseStaleRuns,
     GetRun,
+    HeartbeatRuns,
     ResultError,
-    ResultsApp,
-    SqlAlchemyUnitOfWork as ResultUoW,
+    ResultRecordingSubscriber,
+    SweepTimedOutRuns,
     build_results_app,
+    close_stale_runs,
     get_run,
+    heartbeat_runs,
+    sweep_timed_out_runs,
 )
-from stsd.results.adapters.orm import start_mappers as start_result_mappers
-from stsd.results.adapters.tasklist import TaskListSnapshotAdapter
-from stsd.results.adapters.tasklist_history import TaskListHistoryAdapter
-from stsd.shared.events import EventPublisher, NullPublisher
-from stsd.tasklist import (
-    SqlAlchemyUnitOfWork as TaskListUoW,
-    TaskListApp,
-    TestPointLibraryPort,
-    build_tasklist_app,
-)
-from stsd.tasklist.adapters.orm import start_mappers as start_tasklist_mappers
-from stsd.workflow import WorkflowApp, build_workflow_app
-from stsd.workflow.adapters import HttpExecutorAdapter, ResultsRecorderAdapter
+from stsd.task.results.adapters.ledger import ResultsExecutionLedger
+from stsd.task.results.adapters.orm import start_mappers as start_result_mappers
+from stsd.task.results.adapters.run_control import ResultsRunControl
+from stsd.task.results.adapters.plan_history import PlanHistoryAdapter
+from stsd.task.results.adapters.plan_status import TaskExecStatusAdapter
+from stsd.shared.instance import INSTANCE_ID
 
 
 @dataclass(frozen=True)
@@ -67,17 +86,23 @@ class AppContext:
 
 @dataclass(frozen=True)
 class ExperimentContext:
-    '''实验平台的完整入口：Access、用例库、TaskList、Results、Analysis、Workflow。'''
+    '''实验平台的完整入口：Access、用例库、Task（计划 + 结果）、Analysis 与事件总线。
+
+    ``task`` 是统一入口：``ctx.task.start_task(...)`` 走计划子模块，
+    ``ctx.task.get_run(...)`` 走结果子模块；需要显式命名空间时用
+    ``ctx.task.planning`` / ``ctx.task.results``。
+    '''
 
     stsd: AppContext
-    tasklist: TaskListApp
-    results: ResultsApp
+    task: TaskApp
     analysis: AnalysisApp
-    workflow: WorkflowApp
+    bus: AsyncEventBus
+    _reaper_stop: threading.Event | None = None
+    _reaper_thread: threading.Thread | None = None
 
     @property
     def publisher(self) -> EventPublisher:
-        return self.stsd.publisher
+        return self.bus
 
     @property
     def access(self) -> AccessApp:
@@ -87,13 +112,20 @@ class ExperimentContext:
     def library(self) -> LibraryApp:
         return self.stsd.library
 
+    def shutdown(self) -> None:
+        self.bus.shutdown()
+        if self._reaper_stop is not None:
+            self._reaper_stop.set()
+        if self._reaper_thread is not None:
+            self._reaper_thread.join(timeout=5)
+
 
 def start_mappers() -> None:
-    '''启动 Access、用例库、TaskList、Results、Analysis 的 ORM 映射。重复调用安全。'''
+    '''启动 Access、用例库、Task（计划 + 结果）、Analysis 的 ORM 映射。重复调用安全。'''
 
     access_orm.start_mappers()
     library_orm.start_mappers()
-    start_tasklist_mappers()
+    start_planning_mappers()
     start_result_mappers()
     start_analysis_mappers()
 
@@ -119,6 +151,62 @@ def build_library_port(library: LibraryApp) -> TestPointLibraryPort:
             )
         )
     )
+
+
+logger = logging.getLogger(__name__)
+
+# 启动清理在整个进程里只做一次：所有项目一起清理。
+_cleanup_lock = threading.Lock()
+_cleaned_once = False
+
+
+def _cleanup_stale_once(
+    session_factory: sessionmaker[Session],
+    heartbeat_ttl_seconds: float = 60.0,
+) -> int:
+    global _cleaned_once
+    with _cleanup_lock:
+        if _cleaned_once:
+            return 0
+        count = close_stale_runs(
+            ResultsUnitOfWork(session_factory, None),
+            CloseStaleRuns(heartbeat_ttl_seconds=heartbeat_ttl_seconds),
+        )
+        _cleaned_once = True
+    if count:
+        logger.warning("startup cleanup: %d aborted", count)
+    return count
+
+
+def _start_reaper(
+    session_factory: sessionmaker[Session], interval: float
+) -> tuple[threading.Event | None, threading.Thread | None]:
+    '''定期回收卡住的执行（所属进程失联 / 执行超时），覆盖所有项目。'''
+
+    if interval <= 0:
+        return None, None
+    stop = threading.Event()
+
+    def loop() -> None:
+        while not stop.wait(interval):
+            try:
+                # 先刷新心跳，再回收“心跳过期”的记录：存活进程的 run 不会被误杀。
+                heartbeat_runs(
+                    ResultsUnitOfWork(session_factory, None),
+                    HeartbeatRuns(owner_id=INSTANCE_ID),
+                )
+                sweep_timed_out_runs(
+                    ResultsUnitOfWork(session_factory, None),
+                    SweepTimedOutRuns(),
+                )
+            except Exception:
+                logger.exception("sweep timed out runs failed")
+
+    thread = threading.Thread(
+        target=loop, name="run-reaper", daemon=True
+    )
+    thread.start()
+    return stop, thread
 
 
 def bootstrap(
@@ -147,18 +235,21 @@ def bootstrap(
 
 def bootstrap_experiment(
     session_factory: sessionmaker[Session],
-    proj_id: str,
     *,
     publisher: EventPublisher | None = None,
     project_versions: ProjectVersionLookup | None = None,
     testpoints: TestPointLibraryPort | None = None,
     stsd: AppContext | None = None,
+    sweep_interval_seconds: float = 30.0,
 ) -> ExperimentContext:
-    '''装配整个实验平台。
+    '''装配整个实验平台（不绑定项目）。
 
     - ``stsd`` 允许复用已经装配好的 Access + 用例库；
     - ``project_versions`` 同时供用例库和任务清单确认项目版本；
-    - ``testpoints`` 缺省用真实的用例库适配器，测试可以注入内存实现。
+    - ``testpoints`` 缺省用真实的用例库适配器，测试可以注入内存实现；
+    - ``sweep_interval_seconds`` 是回收卡住执行的扫描间隔，<= 0 关闭。
+
+    项目范围由每个命令的 ``project_id`` 决定；TaskApp 只装配一次。
     '''
 
     start_mappers()
@@ -173,38 +264,81 @@ def bootstrap_experiment(
     )
     port = testpoints or build_library_port(stsd.library)
 
-    def result_uow() -> ResultUoW:
-        return ResultUoW(session_factory, proj_id)
+    # 启动清理：进程重启时把所有项目残留的 RUNNING 追认为 ABORTED。
+    _cleanup_stale_once(session_factory)
 
-    history = TaskListHistoryAdapter(
-        lambda: ResultUoW(session_factory, proj_id, immediate=False)
+    results_app = build_results_app(session_factory)
+    ledger = ResultsExecutionLedger(results_app)
+    exec_status = TaskExecStatusAdapter(
+        lambda project_id: ResultsUnitOfWork(
+            session_factory, project_id, immediate=False
+        )
     )
 
-    def task_uow() -> TaskListUoW:
-        return TaskListUoW(session_factory, proj_id, port, history)
+    history = PlanHistoryAdapter(
+        lambda project_id: ResultsUnitOfWork(
+            session_factory, project_id, immediate=False
+        )
+    )
 
-    snapshots = DecodingSnapshotPort(TaskListSnapshotAdapter(task_uow))
+    def planning_uow(project_id: str) -> PlanningUnitOfWork:
+        return PlanningUnitOfWork(
+            session_factory,
+            project_id,
+            port,
+            history,
+            executions=exec_status,
+        )
 
-    def read_run(run_id: str) -> dict[str, Any] | None:
+    snapshots = DecodingSnapshotPort(TaskPlanSnapshotAdapter(planning_uow))
+
+    def read_run(run_id: str) -> Any:
         try:
-            return get_run(result_uow(), GetRun(run_id=run_id))
+            return get_run(
+                ResultsUnitOfWork(session_factory, None),
+                GetRun(run_id=run_id),
+            )
         except ResultError as exc:
             if exc.code == "RUN_NOT_FOUND":
                 return None
             raise
 
+    bus = AsyncEventBus()
+    executor_subscriber = ExecutionSubscriber(
+        snapshots,
+        bus,
+        HttpExecutorAdapter(),
+        control=ResultsRunControl(
+            lambda project_id: ResultsUnitOfWork(
+                session_factory, project_id
+            )
+        ),
+    )
+    results_subscriber = ResultRecordingSubscriber(
+        lambda project_id: ResultsUnitOfWork(session_factory, project_id)
+    )
+    bus.subscribe(TaskStarted, executor_subscriber.handle)
+    bus.subscribe(TaskExecCompleted, results_subscriber.handle)
+
+    reaper_stop, reaper_thread = _start_reaper(
+        session_factory, sweep_interval_seconds
+    )
+
     return ExperimentContext(
         stsd=stsd,
-        tasklist=build_tasklist_app(
-            session_factory, proj_id, port, lookup, history
+        task=build_task_app(
+            session_factory,
+            port,
+            lookup,
+            history,
+            executions=exec_status,
+            ledger=ledger,
+            publisher=bus,
         ),
-        results=build_results_app(session_factory, proj_id),
         analysis=build_analysis_app(
             session_factory, ResultsRunReadAdapter(read_run)
         ),
-        workflow=build_workflow_app(
-            ResultsRecorderAdapter(result_uow),
-            snapshots,
-            HttpExecutorAdapter(),
-        ),
+        bus=bus,
+        _reaper_stop=reaper_stop,
+        _reaper_thread=reaper_thread,
     )

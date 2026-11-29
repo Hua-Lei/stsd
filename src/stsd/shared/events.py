@@ -11,12 +11,58 @@
 from __future__ import annotations
 
 import logging
+import queue
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from typing import Protocol, runtime_checkable
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
+
+from stsd.shared.execution_contract import ExecutionOutcome
 
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[object], None]
+
+
+@dataclass(frozen=True)
+class TaskStarted:
+    """任务清单已锁定并请求执行；执行器订阅这个事件。
+
+    ``execution_id`` 在 ``StartTask`` 里生成，并直接作为 ``runs.run_id``；
+    它也是整条链路的幂等键，执行器必须原样带回到 ``TaskExecCompleted``。
+    """
+
+    execution_id: str
+    project_id: str
+    task_id: str
+    environment_name: str
+    base_url: str
+    headers: Mapping[str, str] = field(default_factory=dict)
+    variables: Mapping[str, Any] = field(default_factory=dict)
+    timeout_seconds: float = 6.0
+    kind: str = "MANUAL"
+    source_run_id: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskExecCompleted:
+    """执行器完成（或整体失败）后发布；结果系统订阅这个事件。
+
+    ``snapshot`` 是执行时读取的锁定清单快照，结果系统用它计算 Run 的
+    清单指纹并保存实现快照。``execution_id`` 与 ``TaskStarted`` 相同，
+    结果系统用它定位 ``StartTask`` 时登记的那条 ``RUNNING`` 记录。
+    """
+
+    execution_id: str
+    project_id: str
+    snapshot: Any
+    outcome: ExecutionOutcome | None
+    error_message: str | None
+    environment_name: str
+    base_url: str
+    timeout_seconds: float = 6.0
+    kind: str = "MANUAL"
+    source_run_id: str | None = None
 
 
 @runtime_checkable
@@ -78,3 +124,61 @@ class MessageBus:
                 logger.exception(
                     'event handler %r failed for %r', handler, event
                 )
+
+
+_STOP = object()
+
+
+class AsyncEventBus:
+    """后台线程派发的进程内事件总线。
+
+    ``publish`` 只把事件放入队列，立即返回；订阅者在独立线程中依次执行。
+    适合“请求立即返回、执行在后台完成”的同步 HTTP 场景。
+
+    ``wait_idle()`` 等待当前队列（包括订阅者处理过程中派生的新事件）全部
+    处理完，主要用于命令行试运行和测试。
+    """
+
+    def __init__(
+        self, handlers: Mapping[type, Sequence[Handler]] | None = None
+    ) -> None:
+        self._handlers: dict[type, list[Handler]] = {
+            event_type: list(hs) for event_type, hs in (handlers or {}).items()
+        }
+        self._queue: queue.Queue[object] = queue.Queue()
+        self._thread = threading.Thread(
+            target=self._run, name='async-event-bus', daemon=True
+        )
+        self._thread.start()
+
+    def subscribe(self, event_type: type, handler: Handler) -> None:
+        self._handlers.setdefault(event_type, []).append(handler)
+
+    def publish(self, event: object) -> None:
+        self._queue.put(event)
+
+    def wait_idle(self) -> None:
+        """等待已发布事件全部处理完（含处理过程中派生的新事件）。"""
+
+        self._queue.join()
+
+    def shutdown(self) -> None:
+        self._queue.put(_STOP)
+        self._thread.join(timeout=5)
+
+    def _run(self) -> None:
+        while True:
+            event = self._queue.get()
+            try:
+                if event is _STOP:
+                    return
+                for handler in self._handlers.get(type(event), ()):
+                    try:
+                        handler(event)
+                    except Exception:
+                        logger.exception(
+                            'event handler %r failed for %r', handler, event
+                        )
+            finally:
+                self._queue.task_done()
+

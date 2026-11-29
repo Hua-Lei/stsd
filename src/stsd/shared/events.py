@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -19,13 +19,17 @@ RevisionStatus = Literal['passed', 'failed', 'error', 'not_run']
 
 @dataclass(frozen=True)
 class RevisionResult:
-    '''一次任务里某条修订的结论。'''
+    '''一次任务里某条修订的结果。
+
+    ``output`` 是平台进程的原始输出，``not_run`` 时是没跑起来的原因。
+    执行器不解析它，结果系统原样保存和展示。
+    '''
 
     testpoint_id: str
     revision_ver: int
     status: RevisionStatus
-    detail: dict[str, Any]
-    bindings: dict[str, str]
+    output: str
+    duration_ms: float = 0.0
 
 
 @dataclass(frozen=True)

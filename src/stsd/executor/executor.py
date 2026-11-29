@@ -110,8 +110,7 @@ class Executor:
                 testpoint_id=testpoint_id,
                 revision_ver=revision_ver,
                 status='not_run',
-                detail=_error_detail(exc),
-                bindings={},
+                output=str(exc),
             )
         return self._runner.run_one(revision_input)
 
@@ -227,8 +226,8 @@ def _build_event(
                 testpoint_id=outcome.testpoint_id,
                 revision_ver=outcome.revision_ver,
                 status=outcome.status,
-                detail=dict(outcome.detail),
-                bindings=dict(outcome.bindings),
+                output=outcome.output,
+                duration_ms=outcome.duration_ms,
             )
             for outcome in outcomes
         ),
@@ -261,8 +260,7 @@ def _not_run_outcome(
         testpoint_id=item.testpoint_id,
         revision_ver=item.revision_ver,
         status='not_run',
-        detail=_error_detail(error),
-        bindings={},
+        output=str(error),
     )
 
 
@@ -273,16 +271,8 @@ def _error_outcome(
         testpoint_id=item.testpoint_id,
         revision_ver=item.revision_ver,
         status='error',
-        detail=_error_detail(error),
-        bindings={},
+        output=str(error),
     )
-
-
-def _error_detail(error: Exception) -> dict[str, Any]:
-    return {
-        'reason': str(error),
-        'error_type': type(error).__name__,
-    }
 
 
 def _require_text(value: object, field: str) -> str:

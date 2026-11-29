@@ -7,9 +7,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from stsd.shared.implementation import Implementation
 
@@ -89,10 +89,10 @@ class RevisionInput:
 
 @dataclass(frozen=True)
 class PlatformResult:
-    '''平台适配器解析出的单条修订结论。'''
+    '''平台适配器跑完一条修订后给出的结论。'''
 
     status: PlatformStatus
-    detail: dict[str, Any] = field(default_factory=dict)
+    output: str = ''
 
 
 @dataclass(frozen=True)
@@ -102,8 +102,7 @@ class RevisionOutcome:
     testpoint_id: str
     revision_ver: int
     status: RevisionStatus
-    detail: dict[str, Any]
-    bindings: dict[str, str]
+    output: str
     duration_ms: float = 0.0
 
     @property

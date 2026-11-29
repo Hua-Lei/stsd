@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Sequence
-from typing import Any
 
 from stsd.shared.implementation import Implementation
 
@@ -146,8 +145,7 @@ class RevisionRunner:
                 testpoint_id=item.testpoint_id,
                 revision_ver=item.revision_ver,
                 status=result.status,
-                detail=dict(result.detail),
-                bindings=dict(item.bindings),
+                output=result.output,
                 duration_ms=_elapsed_ms(started),
             )
         except SandboxBroken as exc:
@@ -197,16 +195,8 @@ def _not_run_outcome(
         testpoint_id=item.testpoint_id,
         revision_ver=item.revision_ver,
         status='not_run',
-        detail=_error_detail(error),
-        bindings=dict(item.bindings),
+        output=str(error),
     )
-
-
-def _error_detail(error: Exception) -> dict[str, Any]:
-    return {
-        'reason': str(error),
-        'error_type': type(error).__name__,
-    }
 
 
 def _error_outcome(
@@ -216,7 +206,6 @@ def _error_outcome(
         testpoint_id=item.testpoint_id,
         revision_ver=item.revision_ver,
         status='error',
-        detail=_error_detail(error),
-        bindings=dict(item.bindings),
+        output=str(error),
         duration_ms=_elapsed_ms(started),
     )

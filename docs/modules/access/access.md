@@ -37,6 +37,6 @@
 
 1.  项目版本添加后不可修改，也不可删除，其文档在添加时一次性提供。
 2.  同一项目内 `proj_ver` 唯一，重复添加报错；并发添加由唯一约束兜底。
-3.  用例库确认项目版本是否存在时，通过 `ProjectVersionLookup` 端口调用 `get_project_version`；错误折叠与事务纪律见 [decisions/006](../decisions/006-cross-module-read-port.md)。
+3.  用例库确认项目版本是否存在时，通过 `ProjectVersionLookup` 端口调用 `get_project_version`；
 4.  创建项目不会自动把创建者加入项目成员，成员关系只由 `AddUserToProject` 建立。
-5.  `actor_id` 只用于记录操作者，不做成员或权限校验，见 [decisions/003](../decisions/003-actor-id-provenance.md)。
+5.  `actor_id` 只用于记录操作者，不做成员或权限校验。

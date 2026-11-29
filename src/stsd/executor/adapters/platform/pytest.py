@@ -1,7 +1,8 @@
 '''pytest 平台适配器。
 
-平台适配器知道镜像/解释器、依赖怎么装、入口命令怎么拼、JUnit XML 怎么
-解析成修订级结论；沙箱端口只知道执行命令和文件进出。
+平台适配器知道镜像/解释器、依赖怎么装、入口命令怎么拼，以及退出码怎么
+映射成修订级结论；沙箱端口只知道执行命令和文件进出。交回去的只有状态和
+原始输出，平台词汇到此为止。
 '''
 
 from __future__ import annotations
@@ -9,8 +10,6 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from typing import Any
-from xml.etree import ElementTree
 
 from stsd.executor.errors import EnvironmentBuildFailed, ExecutionTimeout
 from stsd.executor.ports import Sandbox, Workspace
@@ -18,12 +17,20 @@ from stsd.executor.records import (
     CommandResult,
     EnvironmentSignature,
     PlatformResult,
+    PlatformStatus,
 )
 from stsd.shared.implementation import Implementation
 
-REPORT_FILE = '.stsd-report.xml'
-_OUTPUT_LIMIT = 4000
-_TEST_MESSAGE_LIMIT = 1000
+_OUTPUT_LIMIT = 20000
+_ERROR_LIMIT = 2000
+
+# pytest 退出码：0 全过，1 有用例失败，5 没收集到用例；
+# 2 中断、3 内部错误、4 用法错误都算执行出错。
+_EXIT_STATUS: dict[int, PlatformStatus] = {
+    0: 'passed',
+    1: 'failed',
+    5: 'error',
+}
 
 
 class PytestPlatform:
@@ -93,7 +100,6 @@ class PytestPlatform:
             '-m',
             'pytest',
             implementation.runtime_spec.main_file,
-            f'--junitxml={REPORT_FILE}',
             '-p',
             'no:cacheprovider',
             '-q',
@@ -103,35 +109,12 @@ class PytestPlatform:
         )
         if result.timed_out:
             raise ExecutionTimeout(
-                'pytest timed out'
-                + _output_suffix(result)
+                'pytest timed out' + _output_suffix(result)
             )
-
-        try:
-            report = workspace.read_file(REPORT_FILE)
-        except (OSError, ValueError) as exc:
-            return PlatformResult(
-                status='error',
-                detail={
-                    'reason': f'pytest report is missing: {exc}',
-                    'exit_code': result.exit_code,
-                    'stdout': _tail(result.stdout),
-                    'stderr': _tail(result.stderr),
-                },
-            )
-
-        try:
-            return _parse_report(report, result)
-        except ElementTree.ParseError as exc:
-            return PlatformResult(
-                status='error',
-                detail={
-                    'reason': f'pytest report is not valid XML: {exc}',
-                    'exit_code': result.exit_code,
-                    'stdout': _tail(result.stdout),
-                    'stderr': _tail(result.stderr),
-                },
-            )
+        return PlatformResult(
+            status=_EXIT_STATUS.get(result.exit_code, 'error'),
+            output=_output(result),
+        )
 
     def _pip_install(
         self, sandbox: Sandbox, arguments: Sequence[str]
@@ -159,69 +142,12 @@ class PytestPlatform:
             )
 
 
-def _parse_report(
-    report: str, result: CommandResult
-) -> PlatformResult:
-    root = ElementTree.fromstring(report)
-    tests: list[dict[str, Any]] = []
-    for case in root.iter('testcase'):
-        status = 'passed'
-        message = ''
-        failure = case.find('failure')
-        error = case.find('error')
-        skipped = case.find('skipped')
-        if error is not None:
-            status = 'error'
-            message = _element_message(error)
-        elif failure is not None:
-            status = 'failed'
-            message = _element_message(failure)
-        elif skipped is not None:
-            status = 'skipped'
-            message = _element_message(skipped)
-
-        tests.append(
-            {
-                'name': case.get('name', ''),
-                'classname': case.get('classname', ''),
-                'file': case.get('file', ''),
-                'status': status,
-                'duration_ms': _duration_ms(case.get('time')),
-                'message': message[:_TEST_MESSAGE_LIMIT],
-            }
-        )
-
-    detail: dict[str, Any] = {
-        'tests': tests,
-        'exit_code': result.exit_code,
-        'stdout': _tail(result.stdout),
-        'stderr': _tail(result.stderr),
-    }
-    if not tests:
-        suite = _suite(root)
-        if suite is not None and _suite_count(suite, 'errors') > 0:
-            detail['reason'] = 'pytest reported errors without test cases'
-            return PlatformResult(status='error', detail=detail)
-        if suite is not None and _suite_count(suite, 'failures') > 0:
-            detail['reason'] = 'pytest reported failures without test cases'
-            return PlatformResult(status='failed', detail=detail)
-        detail['reason'] = 'pytest collected no tests'
-        return PlatformResult(status='error', detail=detail)
-
-    if any(item['status'] == 'error' for item in tests):
-        status = 'error'
-    elif any(item['status'] == 'failed' for item in tests):
-        status = 'failed'
-    else:
-        status = 'passed'
-
-    suite = _suite(root)
-    if suite is not None:
-        if _suite_count(suite, 'errors') > 0:
-            status = 'error'
-        elif status == 'passed' and _suite_count(suite, 'failures') > 0:
-            status = 'failed'
-    return PlatformResult(status=status, detail=detail)
+def _output(result: CommandResult) -> str:
+    '''stdout 与 stderr 拼成一段原始输出，超出上限时只留尾部。'''
+    text = '\n'.join(
+        part.rstrip() for part in (result.stdout, result.stderr) if part
+    )
+    return text[-_OUTPUT_LIMIT:]
 
 
 def _binding_env(bindings: Mapping[str, str]) -> dict[str, str]:
@@ -234,38 +160,6 @@ def _binding_env(bindings: Mapping[str, str]) -> dict[str, str]:
     return environment
 
 
-def _element_message(element: ElementTree.Element) -> str:
-    message = element.get('message') or ''
-    text = element.text or ''
-    if message and text:
-        return f'{message}\n{text}'
-    return message or text
-
-
-def _duration_ms(value: str | None) -> float:
-    try:
-        return round(float(value) * 1000, 1)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _suite(root: ElementTree.Element) -> ElementTree.Element | None:
-    if root.tag == 'testsuite':
-        return root
-    return root.find('testsuite')
-
-
-def _suite_count(suite: ElementTree.Element, name: str) -> int:
-    try:
-        return int(suite.get(name, '0') or '0')
-    except ValueError:
-        return 0
-
-
-def _tail(text: str) -> str:
-    return text[-_OUTPUT_LIMIT:] if len(text) > _OUTPUT_LIMIT else text
-
-
 def _output_suffix(result: CommandResult) -> str:
     output = (result.stdout + result.stderr).strip()
-    return f': {_tail(output)}' if output else ''
+    return f': {output[-_ERROR_LIMIT:]}' if output else ''

@@ -38,7 +38,7 @@ from .records import (
 )
 from .runner import RevisionRunner
 from .store import ExecutionStore, utc_now
-from .worker import Clock, QueueWorker
+from .worker import Clock, TaskQueueWorker
 
 _USE_REVISION_PROJECT = object()
 
@@ -57,7 +57,6 @@ class Executor:
         worker_id: str | None = None,
         poll_interval: float = 1.0,
         lease_seconds: float = 60.0,
-        heartbeat_interval: float | None = None,
     ) -> None:
         self._store = store
         self._task_reader = task_reader
@@ -65,7 +64,7 @@ class Executor:
         self._binding_lookup = binding_lookup
         self._runner = runner
         self._clock = clock
-        self._queue_worker = QueueWorker(
+        self._task_queue_worker = TaskQueueWorker(
             store=store,
             publisher=publisher,
             run_task=self._run_task,
@@ -73,7 +72,6 @@ class Executor:
             worker_id=worker_id,
             poll_interval=poll_interval,
             lease_seconds=lease_seconds,
-            heartbeat_interval=heartbeat_interval,
         )
 
     # ------------------------------------------------------------------ 入队
@@ -120,14 +118,14 @@ class Executor:
     # ------------------------------------------------------------------ Worker
     def run_once(self) -> bool:
         '''领取并执行一条任务；没有可领取的任务时返回 False。'''
-        return self._queue_worker.run_once()
+        return self._task_queue_worker.run_once()
 
     def start(self) -> None:
         '''启动后台轮询线程；重复调用安全。'''
-        self._queue_worker.start()
+        self._task_queue_worker.start()
 
     def stop(self, timeout: float | None = None) -> None:
-        self._queue_worker.stop(timeout=timeout)
+        self._task_queue_worker.stop(timeout=timeout)
 
     def _run_task(self, entry: QueueEntry) -> TaskExecCompleted:
         task = self._task_reader.get_task(entry.task_id)

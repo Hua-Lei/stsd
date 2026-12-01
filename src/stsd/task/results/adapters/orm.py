@@ -19,7 +19,6 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.engine import Engine
 from sqlalchemy.orm import registry, relationship
 
 from ...orm_common import UTCDateTime, enum_values
@@ -70,10 +69,9 @@ run_results = Table(
 
 
 def start_mappers() -> None:
-    """建立 RunRecord / RevisionResultRecord 的 imperative mapping（幂等）。"""
+    """装配映射。重复调用安全：已装配时直接返回。"""
 
-    global _mappers_started
-    if _mappers_started:
+    if mapper_registry.mappers:
         return
     mapper_registry.map_imperatively(RevisionResultRecord, run_results)
     mapper_registry.map_imperatively(
@@ -88,13 +86,3 @@ def start_mappers() -> None:
             ),
         },
     )
-    _mappers_started = True
-
-
-def init_db(engine: Engine) -> None:
-    """建表；旧库不会自动迁移。"""
-
-    metadata.create_all(engine)
-
-
-_mappers_started = False

@@ -2,8 +2,8 @@
 
 这是把模块装配成应用的地方，只做三件事：
 
-1. 进程级 mapper 的启停。``clear_mappers()`` 作用于整个进程，映射的启停
-   不属于任何单个模块。
+1. 进程级 mapper 的启停与所有模块的建表。``clear_mappers()`` 作用于整个
+   进程，映射的启停不属于任何单个模块。
 2. 跨模块依赖的选择。把 Access 的读接口适配成用例库的版本端口，把用例库
    的读接口适配成执行器的修订读取端口，把任务规划的读接口适配成执行器的
    任务读取端口。
@@ -28,13 +28,7 @@ from stsd.executor import ExecutionStore, Executor, RevisionRunner
 from stsd.executor.adapters.platform import default_platforms
 from stsd.executor.adapters.sandbox import LocalSandboxFactory
 from stsd.executor.platforms import PlatformRegistry
-from stsd.executor.ports import (
-    BindingLookup,
-    PlatformAdapter,
-    SandboxFactory,
-    TaskReader,
-    TestPointReader,
-)
+from stsd.executor.ports import PlatformAdapter, SandboxFactory
 from stsd.integration.access import (
     AccessProjectConfigLookup,
     AccessProjectVersionLookup,
@@ -45,10 +39,7 @@ from stsd.integration.task_reader import PlanningTaskReader
 from stsd.library import GetTestPointDetail, LibraryApp, build_library_app
 from stsd.library.adapters import orm as library_orm
 from stsd.library.adapters.files import LocalFileStore
-from stsd.library.ports import (
-    ImplementationFileStore,
-    ProjectVersionLookup,
-)
+from stsd.library.ports import ImplementationFileStore
 from stsd.shared.events import (
     EventPublisher,
     MessageBus,
@@ -58,10 +49,17 @@ from stsd.shared.events import (
 from stsd.task import TaskApp
 from stsd.task.planning import build_planning_app
 from stsd.task.planning.adapters import orm as planning_orm
-from stsd.task.results import ResultRecordingSubscriber, build_results_app
+from stsd.task.results import (
+    ResultRecordingSubscriber,
+    ResultsApp,
+    build_results_app,
+)
 from stsd.task.results.adapters import orm as results_orm
 
 
+# ---------------------------------------------------------------------------
+# 应用上下文
+# ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class AppContext:
     publisher: EventPublisher
@@ -73,13 +71,18 @@ class AppContext:
     def shutdown(self) -> None:
         self.executor.stop()
 
+
+# ---------------------------------------------------------------------------
+# 进程级 ORM 生命周期
+# ---------------------------------------------------------------------------
 def start_mappers() -> None:
-    '''启动 Access 、用例库和 Task 的 ORM 映射。重复调用安全。'''
+    '''启动 Access、用例库和 Task 的 ORM 映射。重复调用安全。'''
 
     access_orm.start_mappers()
     library_orm.start_mappers()
     planning_orm.start_mappers()
     results_orm.start_mappers()
+
 
 def reset_mappers() -> None:
     '''清空映射。
@@ -91,89 +94,59 @@ def reset_mappers() -> None:
     access_orm.stop_mappers()
 
 
+# ---------------------------------------------------------------------------
+# 装配
+# ---------------------------------------------------------------------------
 def bootstrap(
     session_factory: sessionmaker[Session],
     publisher: EventPublisher | None = None,
-    project_versions: ProjectVersionLookup | None = None,
     file_store: ImplementationFileStore | None = None,
     *,
-    task_reader: TaskReader | None = None,
-    testpoint_reader: TestPointReader | None = None,
-    binding_lookup: BindingLookup | None = None,
-    engine: Engine | None = None,
     work_root: str | Path | None = None,
-    store: ExecutionStore | None = None,
     sandbox_factory: SandboxFactory | None = None,
     platform: PlatformAdapter | PlatformRegistry | None = None,
 ) -> AppContext:
-    settings = ExecutionSettings()
-    runtime = settings.runtime.strip().lower()
-    if runtime not in ("local", "docker"):
-        raise ValueError(
-            f"STSD_RUNTIME must be 'local' or 'docker', got {settings.runtime!r}"
-        )
+    '''按依赖顺序装配模块与执行器；显式传入的依赖替换默认实现。'''
 
-    publisher = publisher or MessageBus()
+    # ---- 配置与基础设施 ----
+    settings, runtime = _load_execution_settings()
+    if publisher is None:
+        publisher = MessageBus()
+    engine = _engine_from_session_factory(session_factory)
     start_mappers()
+    _create_schema(engine)
 
+    # ---- Access 与用例库 ----
     access = build_access_app(session_factory, publisher)
-    lookup = project_versions or AccessProjectVersionLookup(
-        access.get_project_version
-    )
-    files = file_store or LocalFileStore(StorageSettings().file_root)
+    project_versions = AccessProjectVersionLookup(access.get_project_version)
+    if file_store is None:
+        file_store = LocalFileStore(StorageSettings().file_root)
     library = build_library_app(
         session_factory,
-        project_versions=lookup,
+        project_versions=project_versions,
         publisher=publisher,
-        files=files,
+        files=file_store,
     )
 
-    catalog = LibraryTestPointAdapter(
-        lambda testpoint_id, revision_ver: library.get_testpoint_detail(
-            GetTestPointDetail(
-                testpoint_id=testpoint_id,
-                revision_ver=revision_ver,
-            )
-        )
-    )
+    # ---- 任务 ----
     planning = build_planning_app(
-        session_factory, catalog, lookup, publisher
+        session_factory,
+        _build_testpoint_catalog(library),
+        project_versions,
+        publisher,
     )
     results = build_results_app(session_factory)
     task = TaskApp(planning=planning, results=results)
 
-    task_reader = task_reader or PlanningTaskReader(
-        planning.get_task_detail
-    )
-    testpoint_reader = testpoint_reader or LibraryRevisionReader(library)
-    binding_lookup = binding_lookup or AccessProjectConfigLookup(
-        access.get_project
-    )
-    execution_store = store or ExecutionStore(
-        engine or _engine_from_session_factory(session_factory)
-    )
+    # ---- 执行器 ----
+    execution_store = ExecutionStore(engine)
     execution_store.create_schema()
 
     if sandbox_factory is None:
-        if runtime == "docker":
-            from stsd.executor.adapters.sandbox import DockerSandboxFactory
-
-            sandbox_factory = DockerSandboxFactory(
-                network=settings.docker_network
-            )
-        else:
-            sandbox_factory = LocalSandboxFactory(
-                work_root if work_root is not None else settings.work_root
-            )
-    if platform is None:
-        platform = PlatformRegistry(
-            default_platforms(
-                runtime=runtime, image_prefix=settings.docker_image
-            )
+        sandbox_factory = _build_sandbox_factory(
+            runtime, settings, work_root
         )
-    elif not isinstance(platform, PlatformRegistry):
-        platform = PlatformRegistry([platform])
-
+    platform = _build_platform_registry(platform, runtime, settings)
     runner = RevisionRunner(
         sandbox_factory,
         platform,
@@ -181,24 +154,17 @@ def bootstrap(
     )
     executor = Executor(
         store=execution_store,
-        task_reader=task_reader,
-        testpoint_reader=testpoint_reader,
-        binding_lookup=binding_lookup,
+        task_reader=PlanningTaskReader(planning.get_task_detail),
+        testpoint_reader=LibraryRevisionReader(library),
+        binding_lookup=AccessProjectConfigLookup(access.get_project),
         runner=runner,
         publisher=publisher,
         lease_seconds=settings.lease_seconds,
         poll_interval=settings.poll_interval,
     )
 
-    if isinstance(publisher, MessageBus):
-        publisher.subscribe(
-            TaskStarted,
-            lambda event: executor.exec_task(event.actor_id, event.task_id),
-        )
-        publisher.subscribe(
-            TaskExecCompleted,
-            ResultRecordingSubscriber(results).handle,
-        )
+    # ---- 事件订阅 ----
+    _subscribe_handlers(publisher, executor, results)
 
     return AppContext(
         publisher=publisher,
@@ -207,6 +173,19 @@ def bootstrap(
         task=task,
         executor=executor,
     )
+
+
+# ---------------------------------------------------------------------------
+# 内部辅助
+# ---------------------------------------------------------------------------
+def _load_execution_settings() -> tuple[ExecutionSettings, str]:
+    settings = ExecutionSettings()
+    runtime = settings.runtime.strip().lower()
+    if runtime not in ("local", "docker"):
+        raise ValueError(
+            f"STSD_RUNTIME must be 'local' or 'docker', got {settings.runtime!r}"
+        )
+    return settings, runtime
 
 
 def _engine_from_session_factory(
@@ -218,3 +197,66 @@ def _engine_from_session_factory(
             'bootstrap needs a session factory bound to an Engine'
         )
     return bind
+
+
+def _create_schema(engine: Engine) -> None:
+    for orm_module in (access_orm, library_orm, planning_orm, results_orm):
+        orm_module.metadata.create_all(engine)
+
+
+def _build_testpoint_catalog(library: LibraryApp) -> LibraryTestPointAdapter:
+    return LibraryTestPointAdapter(
+        lambda testpoint_id, revision_ver: library.get_testpoint_detail(
+            GetTestPointDetail(
+                testpoint_id=testpoint_id,
+                revision_ver=revision_ver,
+            )
+        )
+    )
+
+
+def _build_sandbox_factory(
+    runtime: str,
+    settings: ExecutionSettings,
+    work_root: str | Path | None,
+) -> SandboxFactory:
+    if runtime == "docker":
+        from stsd.executor.adapters.sandbox import DockerSandboxFactory
+
+        return DockerSandboxFactory(network=settings.docker_network)
+    return LocalSandboxFactory(
+        work_root if work_root is not None else settings.work_root
+    )
+
+
+def _build_platform_registry(
+    platform: PlatformAdapter | PlatformRegistry | None,
+    runtime: str,
+    settings: ExecutionSettings,
+) -> PlatformRegistry:
+    if platform is None:
+        return PlatformRegistry(
+            default_platforms(
+                runtime=runtime, image_prefix=settings.docker_image
+            )
+        )
+    if isinstance(platform, PlatformRegistry):
+        return platform
+    return PlatformRegistry([platform])
+
+
+def _subscribe_handlers(
+    publisher: EventPublisher,
+    executor: Executor,
+    results: ResultsApp,
+) -> None:
+    if not isinstance(publisher, MessageBus):
+        return
+    publisher.subscribe(
+        TaskStarted,
+        lambda event: executor.exec_task(event.actor_id, event.task_id),
+    )
+    publisher.subscribe(
+        TaskExecCompleted,
+        ResultRecordingSubscriber(results).handle,
+    )

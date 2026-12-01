@@ -30,6 +30,18 @@ class RevisionResult:
     status: RevisionStatus
     output: str
     duration_ms: float = 0.0
+    
+    
+@dataclass(frozen=True)
+class TaskStarted:
+    '''任务已锁定并请求执行。
+
+    载荷只有执行器定位任务所需的两项标识，不带清单内容；执行器在执行时
+    自行读取清单。
+    '''
+
+    actor_id: str
+    task_id: str
 
 
 @dataclass(frozen=True)

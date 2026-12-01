@@ -10,6 +10,7 @@ from stsd.shared.events import (
     MessageBus,
     NullPublisher,
     RevisionResult,
+    TaskStarted,
     TaskExecCompleted,
 )
 from stsd.shared.implementation import (
@@ -35,6 +36,7 @@ __all__ = [
     'PytestRequirements',
     'PytestRuntimeSpec',
     'RevisionResult',
+    'TaskStarted',
     'TaskExecCompleted',
     'hash_content',
     'package_from_files',

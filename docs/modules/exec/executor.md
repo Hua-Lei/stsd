@@ -11,9 +11,9 @@
 
 ## 读依赖
 
-Task 读接口是执行器自己定义的只读端口，TaskList 的适配等 Task 模块调整后再实现。
+Task 读接口是执行器自己定义的只读端口，由集成层用 Task 模块的 `get_task_detail` 适配。
 
-执行一个任务要读四样东西，各自独立事务：Task 的 `get_tasklist` 取清单，用例库的 `get_testpoint_detail` 取各修订的实现声明，`get_implementation_files` 取文件内容，Access 的项目读接口取绑定的值。
+执行一个任务要读四样东西，各自独立事务：Task 的 `get_task_detail` 取清单，用例库的 `get_testpoint_detail` 取各修订的实现声明，`get_implementation_files` 取文件内容，Access 的项目读接口取绑定的值。
 
 执行器不碰用例库的文件存储，只通过读接口取内容。
 

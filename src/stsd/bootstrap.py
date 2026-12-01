@@ -5,17 +5,16 @@
 1. 进程级 mapper 的启停。``clear_mappers()`` 作用于整个进程，映射的启停
    不属于任何单个模块。
 2. 跨模块依赖的选择。把 Access 的读接口适配成用例库的版本端口，把用例库
-   的读接口适配成执行器的修订读取端口。
+   的读接口适配成执行器的修订读取端口，把任务规划的读接口适配成执行器的
+   任务读取端口。
 3. 组装 ``AppContext``。调用方只看到 ``command -> 读模型`` 和 ``Executor``
    的入口；工作单元由模块的装配函数在内部按次创建，调用方看不到会话和事务。
 
-任务读取端口由调用方注入。
 ``stsd.bootstrap`` 与 ``stsd.integration`` 是仅有的跨模块导入点。
 '''
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +41,7 @@ from stsd.integration.access import (
 )
 from stsd.integration.library import LibraryTestPointAdapter
 from stsd.integration.library_reader import LibraryRevisionReader
+from stsd.integration.task_reader import PlanningTaskReader
 from stsd.library import GetTestPointDetail, LibraryApp, build_library_app
 from stsd.library.adapters import orm as library_orm
 from stsd.library.adapters.files import LocalFileStore
@@ -56,7 +56,7 @@ from stsd.shared.events import (
     TaskStarted,
 )
 from stsd.task import TaskApp
-from stsd.task.planning import PlanningApp, build_planning_app
+from stsd.task.planning import build_planning_app
 from stsd.task.planning.adapters import orm as planning_orm
 from stsd.task.results import ResultRecordingSubscriber, build_results_app
 from stsd.task.results.adapters import orm as results_orm
@@ -98,7 +98,6 @@ def bootstrap(
     file_store: ImplementationFileStore | None = None,
     *,
     task_reader: TaskReader | None = None,
-    task_reader_factory: Callable[[PlanningApp], TaskReader] | None = None,
     testpoint_reader: TestPointReader | None = None,
     binding_lookup: BindingLookup | None = None,
     engine: Engine | None = None,
@@ -143,14 +142,9 @@ def bootstrap(
     results = build_results_app(session_factory)
     task = TaskApp(planning=planning, results=results)
 
-    if task_reader is None:
-        if task_reader_factory is None:
-            raise ValueError(
-                "bootstrap needs task_reader or task_reader_factory; "
-                "the TaskReader adapter belongs to the executor side"
-            )
-        task_reader = task_reader_factory(planning)
-
+    task_reader = task_reader or PlanningTaskReader(
+        planning.get_task_detail
+    )
     testpoint_reader = testpoint_reader or LibraryRevisionReader(library)
     binding_lookup = binding_lookup or AccessProjectConfigLookup(
         access.get_project

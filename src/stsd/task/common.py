@@ -1,8 +1,4 @@
-"""任务上下文共享的纯工具：UTC 时间与带前缀的 id。
-
-planning 与 results 是两个独立的聚合上下文，但时间格式与 id 形状必须一致，
-这里只放没有业务含义的实现。
-"""
+"""任务上下文共享的纯工具：UTC 时间与带前缀的 id。"""
 
 from __future__ import annotations
 

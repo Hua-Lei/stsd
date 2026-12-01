@@ -1,7 +1,7 @@
-"""任务上下文两个子模块共用的 SQLAlchemy 基础设施。
+"""Task 两个子模块共用的 SQLAlchemy 基础设施。
 
-planning 与 results 各自保留表与映射，但 UTC 时间列和枚举取值列表是纯
-技术细节，放在这里避免两份实现逐渐漂移。
+planning 与 results 各自保留表与映射；UTC 时间列和枚举取值列表是纯技术
+细节，放在这里避免两份实现逐渐漂移。
 """
 
 from __future__ import annotations

@@ -42,6 +42,6 @@
 
 ## 模块之外的代码
 
-组装根、跨模块适配和共享基础设施不属于任何业务模块：`stsd.bootstrap` 负责组装与 mapper 生命周期，`stsd.integration` 放跨模块端口的实现，`stsd.shared` 放事件发布端口和 [contracts/](contracts/) 里那些跨模块形状。业务模块之间不互相 import。
+组装根、跨模块适配和共享基础设施不属于任何业务模块：`stsd.bootstrap` 负责组装与 mapper 生命周期，`stsd.integration` 放跨模块端口的实现，`stsd.shared` 放事件发布端口和 [contracts/](contracts/) 里那些跨模块形状，`stsd.api` 是 HTTP 入口层。业务模块之间不互相 import，也不反向依赖入口层。
 
 基础设施没有单独的模块。它以端口加适配器的形式归属于需要它的那个模块——文件存储归用例库，容器运行时归执行器，端口定义在模块自己的 `ports.py`，实现在模块自己的 `adapters/`。只有真正跨模块的才进 `stsd.shared`。

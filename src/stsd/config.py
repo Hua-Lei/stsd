@@ -24,6 +24,14 @@ class StorageSettings(BaseSettings):
     file_root: str = '.stsd/files'
 
 
+class ApiSettings(BaseSettings):
+    '''HTTP 服务监听配置：STSD_API_HOST / STSD_API_PORT。'''
+    model_config = SettingsConfigDict(env_prefix='STSD_')
+
+    api_host: str = '127.0.0.1'
+    api_port: int = 8000
+
+
 class ExecutionSettings(BaseSettings):
     '''执行器运行时配置：本地/Docker、沙箱目录、租约与超时。'''
     model_config = SettingsConfigDict(env_prefix='STSD_')

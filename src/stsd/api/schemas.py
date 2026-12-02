@@ -1,0 +1,139 @@
+'''HTTP 请求体。
+
+只描述请求的形状与字段名；业务校验仍由各模块的命令构造与服务层完成，
+这里不复制规则。
+'''
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from stsd.access import DocumentKind
+
+
+class RequestBody(BaseModel):
+    '''所有请求体都拒绝未声明的字段，避免拼写错误被静默忽略。'''
+
+    model_config = ConfigDict(extra='forbid')
+
+
+# ---------------------------------------------------------------------------
+# Access
+# ---------------------------------------------------------------------------
+class CreateUserRequest(RequestBody):
+    '''创建用户。'''
+
+    name: str
+    email: str | None = None
+
+
+class CreateProjectRequest(RequestBody):
+    '''创建项目。``web_config`` 是执行时取绑定值的配置。'''
+
+    name: str
+    web_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class DocumentRequest(RequestBody):
+    '''项目版本附带的一份文档。'''
+
+    kind: DocumentKind
+    text: str
+
+
+class AddProjectVersionRequest(RequestBody):
+    '''添加项目版本及其文档。'''
+
+    proj_ver: str
+    docs: list[DocumentRequest] = Field(default_factory=list)
+
+
+class AddProjectMemberRequest(RequestBody):
+    '''把已有用户加入项目。'''
+
+    user_id: str
+
+
+# ---------------------------------------------------------------------------
+# 用例库
+# ---------------------------------------------------------------------------
+class CreateSectionRequest(RequestBody):
+    '''创建目录节点；``parent_id`` 为空表示根下。'''
+
+    name: str
+    parent_id: str | None = None
+
+
+class AddTestPointRequest(RequestBody):
+    '''新建测试点，同时产生第一条修订。'''
+
+    section_id: str
+    name: str
+    proj_ver: str
+
+
+class ReviseTestPointRequest(RequestBody):
+    '''为测试点产生一条新修订；实现随后单独设置。'''
+
+    proj_ver: str
+    name: str
+    description: str = ''
+
+
+class SetImplementationRequest(RequestBody):
+    '''整包设置草稿修订的实现。
+
+    ``implementation`` 的形状见 ``docs/contracts/implementation-spec.md``；
+    ``files`` 是包内路径到文件内容的映射。
+    '''
+
+    implementation: dict[str, Any]
+    files: dict[str, str]
+
+
+# ---------------------------------------------------------------------------
+# Task
+# ---------------------------------------------------------------------------
+class CreateTaskRequest(RequestBody):
+    '''创建草稿任务。'''
+
+    project_version: str | int
+    title: str | None = None
+
+
+class RenameTaskRequest(RequestBody):
+    '''修改任务标题；锁定后仍可改。'''
+
+    title: str | None = None
+
+
+class TaskItemsRequest(RequestBody):
+    '''批量加入或移除任务条目。'''
+
+    testpoint_ids: list[str]
+
+
+# ---------------------------------------------------------------------------
+# 错误响应
+# ---------------------------------------------------------------------------
+class ErrorDetail(BaseModel):
+    '''一个稳定的错误码和面向开发者的说明。'''
+
+    code: str
+    message: str
+
+
+class ErrorResponse(BaseModel):
+    '''所有失败响应的形状。'''
+
+    error: ErrorDetail
+
+
+ERROR_RESPONSES: dict[int, dict[str, Any]] = {
+    422: {
+        'model': ErrorResponse,
+        'description': '请求参数或实现声明不合法',
+    },
+}

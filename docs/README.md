@@ -9,6 +9,7 @@ docs/ 按内容的变化速度分层，越靠上的文档越稳定，越靠下�
 | 模块划分 | [domain-model.md](domain-model.md) | 有哪些模块，各自负责什么，谁依赖谁 | 低，只在模块边界改变时修改 |
 | 跨模块契约 | [contracts/](contracts/) | 多个模块共用的形状：实现声明、事件载荷 | 低，改动是破坏性变更 |
 | 模块规格 | [modules/](modules/) | 每个模块的接口、状态规则、错误与读模型契约 | 中，随对业务的理解加深而变化，影响范围限于单个模块 |
+| 接口约定 | [api.md](api.md) | HTTP 端点共有的路径、身份与错误响应形状 | 低，改动是破坏性变更 |
 | 当前状态与计划 | [STATUS_AND_ROADMAP.md](STATUS_AND_ROADMAP.md) | 代码库现在到哪了，接下来做什么 | 高 |
 
 模块规格里的 `CreateUser(...)`、`get_user_projects(...)` 是业务操作名，不是 Python 调用形状。

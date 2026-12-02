@@ -81,5 +81,3 @@
 12. 清单属于且只属于一个项目，仓储按 `proj_id` 隔离。
 13. 最近结果与耗时只用于 `preview` 展示；任务清单不写结果库，缺省端口时这三项展示为空。
 14. `get_tasklist` 只返回清单冻结的内容，不做版本解析；`latest_frozen_revision` 只出现在 `preview` 的诊断里，不写回清单，也不影响锁定与执行。
-
-实现位置：`stsd/tasklist/`。应用入口：`TaskListApp`，每个操作接收一个命令对象，例如 `ctx.tasklist.create_tasklist(CreateTaskList(...))`。

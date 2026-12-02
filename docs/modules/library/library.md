@@ -19,7 +19,7 @@
 以下写操作都返回读模型：创建 Section 返回节点，删除返回被删除节点 id 列表，其余返回修订详情。
 
 *   `CreateSection(actor_id, project_id, parent_id, name)`，父节点必须存在、属于同一项目、未删除且是 Section；`parent_id` 为空表示根下
-*   `AddTestPoint(actor_id, project_id, section_id, name, proj_ver)` 同时产生第一条修订，`revision_ver` 为 1，描述和实现为空；`section_id` 校验同上，`proj_ver` 经端口确认存在
+*   `AddTestPoint(actor_id, project_id, section_id, name, proj_ver, description)` 同时产生第一条修订，`revision_ver` 为 1，描述取 `description`（可为空），实现为空；`section_id` 校验同上，`proj_ver` 经端口确认存在
 *   `DeleteNode(actor_id, node_id)` 软删除该节点及其未删除的后代，返回被删除的节点 id 列表；已删除的节点报错
 *   `ReviseTestPoint(actor_id, testpoint_id, proj_ver, revision_detail)` 产生新的修订，实现为空
 *   `SetImplementation(actor_id, testpoint_id, revision_ver, implementation, files)` 整包替换草稿修订的实现，声明与文件内容一次给全；`files` 是包内路径到文件内容的映射，声明里的 `content_hash` 由用例库按内容校验。只能用于草稿，可以反复覆盖

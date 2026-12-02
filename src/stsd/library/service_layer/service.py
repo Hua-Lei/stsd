@@ -94,7 +94,7 @@ def add_testpoint(uow: AbstractUnitOfWork, dep: ProjectVersionLookup,
                   command: AddTestPoint) -> TestPointTreeNode:
     '''AddTestPoint：新建测试点，同时产生 revision_ver 为 1 的第一条修订。
 
-    第一条修订的实现为空，描述也为空；需要描述时再调用 ``revise_testpoint``。
+    第一条修订的实现为空，描述取命令中的 ``description``，可以为空。
     '''
     _require_actor(command.actor_id)
     project_id = _require_text(command.project_id, 'project_id')
@@ -109,7 +109,9 @@ def add_testpoint(uow: AbstractUnitOfWork, dep: ProjectVersionLookup,
         testpoint = TestPoint.create(project_id, section_id, command.actor_id)
         testpoint.add_revision(
             proj_ver=proj_ver,
-            detail=RevisionDetail(name=name),
+            detail=RevisionDetail(
+                name=name, description=command.description
+            ),
             actor_id=command.actor_id,
         )
         uow.library.save(testpoint)

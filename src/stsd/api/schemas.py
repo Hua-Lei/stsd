@@ -72,6 +72,7 @@ class AddTestPointRequest(RequestBody):
     section_id: str
     name: str
     proj_ver: str
+    description: str = ''
 
 
 class ReviseTestPointRequest(RequestBody):

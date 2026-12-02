@@ -33,6 +33,7 @@ class AddTestPoint:
     section_id: str
     name: str
     proj_ver: str
+    description: str = ''
 
 
 @dataclass(frozen=True)

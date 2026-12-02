@@ -84,6 +84,7 @@ def add_testpoint(
             section_id=payload.section_id,
             name=payload.name,
             proj_ver=payload.proj_ver,
+            description=payload.description,
         )
     )
 

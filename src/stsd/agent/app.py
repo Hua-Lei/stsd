@@ -35,7 +35,9 @@ class AgentApp:
     chat: Callable[[Chat], SessionView]
     chat_stream: Callable[[Chat], SessionTurn]
     approve_operation: Callable[[ApproveOperation], SessionView]
+    approve_operation_stream: Callable[[ApproveOperation], SessionTurn]
     discard_operation: Callable[[DiscardOperation], SessionView]
+    discard_operation_stream: Callable[[DiscardOperation], SessionTurn]
     get_session: Callable[[GetSession], SessionView]
     list_sessions: Callable[[ListSessions], list[SessionSummary]]
 
@@ -54,7 +56,9 @@ def build_agent_app(
         chat=service.chat,
         chat_stream=service.chat_stream,
         approve_operation=service.approve_operation,
+        approve_operation_stream=service.approve_operation_stream,
         discard_operation=service.discard_operation,
+        discard_operation_stream=service.discard_operation_stream,
         get_session=service.get_session,
         list_sessions=service.list_sessions,
     )

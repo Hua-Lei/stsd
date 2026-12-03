@@ -118,19 +118,25 @@ def list_sessions(
 @router.post('/agent/operations/{operation_id}/approve')
 def approve_operation(
     operation_id: str, context: ContextDep, actor: ActorDep
-) -> SessionView:
-    return context.agent.approve_operation(
+) -> StreamingResponse:
+    '''审批同意后直接返回 SSE 流，推送工具回执之后的续跑事件。'''
+
+    turn = context.agent.approve_operation_stream(
         ApproveOperation(actor_id=actor, operation_id=operation_id)
     )
+    return _sse_response(turn.events)
 
 
 @router.post('/agent/operations/{operation_id}/discard')
 def discard_operation(
     operation_id: str, context: ContextDep, actor: ActorDep
-) -> SessionView:
-    return context.agent.discard_operation(
+) -> StreamingResponse:
+    '''放弃操作后同样以 SSE 流推送后续模型输出。'''
+
+    turn = context.agent.discard_operation_stream(
         DiscardOperation(actor_id=actor, operation_id=operation_id)
     )
+    return _sse_response(turn.events)
 
 
 # ---------------------------------------------------------------------------

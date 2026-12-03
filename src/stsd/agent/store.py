@@ -491,6 +491,17 @@ class AgentStore:
             self._save_state(session, state, current)
             return current
 
+    def resume_turn(self, session_id: str, *, now: datetime) -> SessionState:
+        '''审批决议完成后把会话置回 running，供引擎无缝续跑。'''
+
+        with self._write() as session:
+            state = self._load_session(session, session_id)
+            if state is None:
+                raise SessionNotFound(session_id)
+            current = state.resume_turn(now=now).apply(state)
+            self._save_state(session, state, current)
+            return current
+
     # ---- 恢复 -------------------------------------------------------
     def recover_interrupted(
         self,

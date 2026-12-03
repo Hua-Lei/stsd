@@ -3,7 +3,9 @@
 每个用例只做四类事：校验命令、用 ``AgentStore`` 的短事务推进状态、在事务外
 做长耗时工作（上下文取数、模型循环、审批写库）、把读模型交回调用方。
 审批服务从工具注册表按 ``operation.kind`` 取出 ``ToolSpec`` 并执行它，
-因此新增写工具不需要修改本文件的分派逻辑。
+因此新增写工具不需要修改本文件的分派逻辑。审批/丢弃处理完当前最后一个
+挂起操作后，用例会立即用更新后的历史自动续跑本轮模型循环，用户不需要再发
+一条消息推动对话。
 
 本轮对话被中断（客户端断开、进程崩溃）留下的 ``running`` 会话会在下一次
 写请求进入时按超时阈值回收；进程启动时还有一次全量回收
@@ -42,7 +44,12 @@ from stsd.agent.errors import (
     SessionNotFound,
     ToolFailure,
 )
-from stsd.agent.events import AgentEvent, TurnFailed
+from stsd.agent.events import (
+    AgentEvent,
+    SessionStarted,
+    TurnDone,
+    TurnFailed,
+)
 from stsd.agent.ids import new_id, now_utc
 from stsd.agent.state import (
     Approved,
@@ -144,9 +151,19 @@ class AgentService:
     # ------------------------------------------------------------------
     # 审批
     # ------------------------------------------------------------------
+    def approve_operation_stream(
+        self, command: ApproveOperation
+    ) -> SessionTurn:
+        '''审批同意：同步完成写库与回执，再返回续跑 SSE 事件流。'''
+
+        return self._turn_after_decision(self._approve_decision(command))
+
     def approve_operation(
         self, command: ApproveOperation
     ) -> views.SessionView:
+        return self._drain_turn(self.approve_operation_stream(command))
+
+    def _approve_decision(self, command: ApproveOperation) -> SessionState:
         actor_id = require_actor(command.actor_id)
         operation_id = require_text(command.operation_id, 'operation_id')
         operation, state = self._require_operation(actor_id, operation_id)
@@ -162,14 +179,23 @@ class AgentService:
             self._store.release_claim(operation_id)
             raise
 
-        current = self._store.resolve_operation(
+        return self._store.resolve_operation(
             operation_id, outcome, now=now_utc(), new_id=new_id
         )
-        return views.session_view(current)
+
+    def discard_operation_stream(
+        self, command: DiscardOperation
+    ) -> SessionTurn:
+        '''放弃操作：同步写入拒绝回执，再返回续跑 SSE 事件流。'''
+
+        return self._turn_after_decision(self._discard_decision(command))
 
     def discard_operation(
         self, command: DiscardOperation
     ) -> views.SessionView:
+        return self._drain_turn(self.discard_operation_stream(command))
+
+    def _discard_decision(self, command: DiscardOperation) -> SessionState:
         actor_id = require_actor(command.actor_id)
         operation_id = require_text(command.operation_id, 'operation_id')
         _operation, state = self._require_operation(actor_id, operation_id)
@@ -178,10 +204,9 @@ class AgentService:
             raise SessionBusy(state.session_id)
         if not self._store.claim_operation(operation_id, now=now_utc()):
             raise OperationNotPending(operation_id)
-        current = self._store.resolve_operation(
+        return self._store.resolve_operation(
             operation_id, Rejected(), now=now_utc(), new_id=new_id
         )
-        return views.session_view(current)
 
     # ------------------------------------------------------------------
     # 读接口
@@ -206,6 +231,67 @@ class AgentService:
     # ------------------------------------------------------------------
     # 内部辅助
     # ------------------------------------------------------------------
+    def _turn_after_decision(self, state: SessionState) -> SessionTurn:
+        '''把决议后的会话转成 SSE 事件流。
+
+        无挂起操作时自动续跑本轮模型循环：不追加用户消息，直接把会话置回
+        running 并用完整历史（含刚写入的工具回执）再驱动引擎。
+        仍有挂起操作或续跑无法启动时(即发生了异常时)，返回一个只含 ``STARTED | DONE`` 的占位短事件流，
+        让前端仍能用同一协议刷新状态。
+        '''
+
+        if state.status != 'idle':
+            current = self._store.get_session(state.session_id) or state
+            return SessionTurn(
+                current.session_id,
+                current.project_id,
+                self._static_events(current),
+            )
+        try:
+            prepared = self._assembler.assemble(state.project_id, ())
+            resumed = self._store.resume_turn(
+                state.session_id, now=now_utc()
+            )
+        except SessionBusy:
+            current = self._store.get_session(state.session_id) or state
+            return SessionTurn(
+                current.session_id,
+                current.project_id,
+                self._static_events(current),
+            )
+        except Exception:  # pragma: no cover - 项目/端口/数据库异常
+            logger.exception(
+                'failed to start agent continuation for session %s',
+                state.session_id,
+            )
+            current = self._store.get_session(state.session_id) or state
+            return SessionTurn(
+                current.session_id,
+                current.project_id,
+                self._static_events(current),
+            )
+        return SessionTurn(
+            resumed.session_id,
+            resumed.project_id,
+            self._engine.run(resumed, prepared),
+        )
+
+    @staticmethod
+    def _static_events(state: SessionState) -> Iterator[AgentEvent]:
+        yield SessionStarted(
+            session_id=state.session_id,
+            project_id=state.project_id,
+            status=state.status,
+        )
+        yield TurnDone(
+            session_id=state.session_id,
+            status=state.status,
+            pending_operation_ids=tuple(
+                operation.operation_id
+                for operation in state.pending_operations
+            ),
+        )
+
     def _require_state(self, session_id: str) -> SessionState:
         state = self._store.get_session(session_id)
         if state is None:

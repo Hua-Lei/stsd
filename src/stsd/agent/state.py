@@ -347,6 +347,20 @@ class TurnEndTransition:
 
 
 @dataclass(frozen=True)
+class TurnResumeTransition:
+    '''审批全部处理完后自动续跑本轮模型循环的不可变变更指令。
+
+    不追加用户消息，只把会话从 ``idle`` 置回 ``running``；历史里已经包含
+    刚写入的工具回执，模型可以据此继续推理。
+    '''
+
+    now: datetime
+
+    def apply(self, state: SessionState) -> SessionState:
+        return replace(state, status='running', updated_at=self.now)
+
+
+@dataclass(frozen=True)
 class OperationResolution:
     '''一条操作被批准/丢弃后的不可变变更指令。'''
 
@@ -515,6 +529,15 @@ class SessionState:
             status=status,
             now=now,
         )
+
+    def resume_turn(self, *, now: datetime) -> TurnResumeTransition:
+        '''审批完成后继续本轮模型循环；仅允许从 ``idle`` 进入。'''
+
+        if self.status != 'idle':
+            raise SessionBusy(self.session_id)
+        if self.pending_operations:
+            raise SessionBusy(self.session_id)
+        return TurnResumeTransition(now=now)
 
     def resolve_operation(
         self,

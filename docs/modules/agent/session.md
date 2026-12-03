@@ -19,7 +19,7 @@
     *   模型循环结束后的去向与 `StartSession` 相同（`awaiting_op` 或 `idle`）。
 3.  **审批或丢弃操作（`ApproveOperation` / `DiscardOperation`）**：
     *   前置条件：目标 `Operation` 必须为 `pending`，且所属会话不在 `running` 状态。
-    *   处理该条 `Operation` 并写入对应的工具结果消息后，若当前会话下已无其余 `pending` 操作，会话状态从 `awaiting_op` 回到 `idle`；若同一轮拦截了多条写工具且仍有未处理的 `pending` 操作，会话保持 `awaiting_op`。
+    *   处理该条 `Operation` 并写入对应的工具结果消息后，若当前会话下已无其余 `pending` 操作，会话状态从 `awaiting_op` 回到 `idle`，并立即以更新后的历史自动继续本轮模型循环（置为 `running`，不追加用户消息）；若同一轮拦截了多条写工具且仍有未处理的 `pending` 操作，会话保持 `awaiting_op`，等最后一条决议后再续跑。
 
 ## 工具循环与拦截规则
 

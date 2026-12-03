@@ -1,15 +1,18 @@
 # SSE 流式协议契约
 
-> 本文约定 `StartSession` 与 `Chat` 在 HTTP 层使用 Server-Sent Events（SSE）流式返回时的事件帧形状与顺序。非流式读写接口约定见 [../../api.md](../../api.md)。
+> 本文约定 `StartSession`、`Chat`、`ApproveOperation` 与 `DiscardOperation` 在 HTTP 层使用 Server-Sent Events（SSE）流式返回时的事件帧形状与顺序。非流式读写接口约定见 [../../api.md](../../api.md)。
 
 ## 端点与传输格式
 
 *   `POST /api/projects/{project_id}/agent/sessions`（对应 `StartSession`）
 *   `POST /api/agent/sessions/{session_id}/chat`（对应 `Chat`）
+*   `POST /api/agent/operations/{operation_id}/approve`（对应 `ApproveOperation`）
+*   `POST /api/agent/operations/{operation_id}/discard`（对应 `DiscardOperation`）
 
 请求头与错误前置校验遵循 [../../api.md](../../api.md)：
 *   若请求在进入模型循环前即失败（如缺少 `X-Actor-Id`、项目不存在、会话正处于 `running` 报 `409 SESSION_BUSY`），**直接返回标准 HTTP 错误状态码与 `{"error": {"code": "...", "message": "..."}}` JSON 响应**，不开启 SSE 流。
 *   前置校验通过、会话置为 `running` 后，响应头返回 `200 OK` 与 `Content-Type: text/event-stream; charset=utf-8`，随后按序推送 SSE 事件帧。
+*   审批/丢弃接口先同步完成操作决议（写库或拒绝回执）并落库，再开启 SSE 流推送后续模型输出；决议阶段的失败（操作不存在、已处理、会话忙）仍返回标准 JSON 错误，不开启流。
 
 每个 SSE 事件帧由两行组成，帧与帧之间以空行（`\n\n`）分隔：
 
@@ -23,6 +26,8 @@ data: <单行 JSON 字符串>
 ## 事件帧目录
 
 一条流按时间顺序由以下事件帧构成：
+
+审批/丢弃的流有两种形态：若决议后仍有其他 `pending` 操作，或续跑无法启动，流只包含 `session_started` 和 `done` 两帧，`session_started.status` 为当前会话状态（通常是 `awaiting_op`）；若决议后已无挂起操作，服务端自动续跑本轮模型循环，其余帧与 `Chat` 相同。操作决议结果与续跑产生的消息在 `done` 推送前已落库，前端收到 `done` 后可重新读取 `get_session` 刷新完整状态。
 
 ### 1. `session_started`（每条流的第一帧）
 

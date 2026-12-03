@@ -26,12 +26,12 @@ Agent 自己定义只读端口与用例库写端口，具体适配在 `stsd.inte
 
 ## 写操作
 
-生成类写操作（`StartSession`、`Chat`）在应用门面上既支持同步返回完整 `SessionView`，也支持以生成器形式产出流事件供 HTTP 层封装为 SSE 流（见 [stream.md](stream.md)）。审批类写操作同步返回更新后的 `SessionView`。
+生成类与审批类写操作（`StartSession`、`Chat`、`ApproveOperation`、`DiscardOperation`）在应用门面上都同时支持同步返回完整 `SessionView` 与事件流两种形态；HTTP 层对四者统一使用 SSE 返回（见 [stream.md](stream.md)），审批后续跑的事件帧与 `Chat` 相同。
 
 *   `StartSession(actor_id, project_id, prompt, references=())` 创建新会话并立即执行首轮模型循环。`project_id` 经 `ProjectContextReader` 确认存在；`references` 可选，按 [context.md](context.md) 展开为首轮引用的实体上下文。
 *   `Chat(actor_id, session_id, prompt, references=())` 在已有会话中追加用户指令并执行新一轮模型循环。`references` 可选，为本轮补充实体上下文；若该会话下存在尚未处理的 `pending` 操作，先自动将其全部置为 `discarded` 再进入本轮推理。
-*   `ApproveOperation(actor_id, operation_id)` 审批同意一条 `pending` 操作。立即通过 `LibraryWriter` 执行对应的用例库写操作，并将执行结果（成功产出的标识或业务错误）作为工具返回写回会话历史。
-*   `DiscardOperation(actor_id, operation_id)` 放弃一条 `pending` 操作，不触碰用例库，向会话历史写回 `rejected by user` 的拒绝回执。
+*   `ApproveOperation(actor_id, operation_id)` 审批同意一条 `pending` 操作。立即通过工具注册表执行对应的用例库写操作，并将执行结果（成功产出的标识或业务错误）作为工具返回写回会话历史；若处理完已无其他 `pending` 操作，自动用更新后的历史继续本轮模型循环（不追加用户消息），返回的 `SessionView` 已包含续跑产生的消息与新的待审批操作。
+*   `DiscardOperation(actor_id, operation_id)` 放弃一条 `pending` 操作，不触碰用例库，向会话历史写回 `rejected by user` 的拒绝回执；若已无其他 `pending` 操作，同样自动继续本轮模型循环。
 
 ## 读接口
 

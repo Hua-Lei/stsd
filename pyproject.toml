@@ -1,7 +1,7 @@
 [project]
-name = "stsd-demo"
+name = "stsd"
 version = "0.1.0"
-description = "Add your description here"
+description = "Smart Test Scenario Director: LLM-Based Test Manage Platform"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -19,3 +19,14 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
 ]
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = { "" = "backend" }
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+include = ["stsd*"]

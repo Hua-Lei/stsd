@@ -1,0 +1,123 @@
+{
+  "project": {
+    "id": "demo-project",
+    "name": "Project Name",
+    "initial": "L",
+    "versions": [
+      { "value": "v0.1", "label": "Ver." },
+      { "value": "v0.2", "label": "v0.2" }
+    ]
+  },
+  "initialExpandedIds": ["section-1", "section-1-1", "section-2"],
+  "tree": [
+    {
+      "id": "section-1",
+      "name": "Section 1",
+      "children": [
+        {
+          "id": "section-1-1",
+          "name": "Sub Section 1.1",
+          "children": [
+            { "id": "point-1", "name": "Test Point 1" },
+            { "id": "point-2", "name": "Test Point 2" },
+            { "id": "point-3", "name": "Test Point 3" },
+            { "id": "point-4", "name": "Test Point 4" },
+            { "id": "point-5", "name": "Test Point 5" },
+            { "id": "point-6", "name": "Test Point 6" },
+            { "id": "point-7", "name": "Test Point 7" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "section-2",
+      "name": "Section 2",
+      "children": [{ "id": "point-8", "name": "Test Point 8" }]
+    },
+    {
+      "id": "section-3",
+      "name": "Section 3",
+      "children": [
+        { "id": "point-9", "name": "Test Point 9" },
+        { "id": "point-10", "name": "Test Point 10" }
+      ]
+    }
+  ],
+  "testPoints": {
+    "point-1": {
+      "status": "frozen",
+      "description": "验证用户列表接口能够返回正确的分页结果。响应应包含用户列表、总条数和当前页码，且状态码为 200。",
+      "json": {
+        "name": "List users",
+        "request": { "method": "GET", "path": "/users", "query": { "page": 1, "page_size": 10 } },
+        "expect": { "status": 200, "body": { "items": "array", "total": "number" } }
+      },
+      "revisions": [
+        { "version": "r2", "status": "frozen", "date": "2026-12-03", "summary": "补充分页字段校验" },
+        { "version": "r1", "status": "frozen", "date": "2026-12-02", "summary": "创建用户列表测试点" }
+      ]
+    },
+    "point-2": {
+      "status": "frozen",
+      "description": "验证使用合法的用户名和邮箱可以创建用户，并返回新用户的唯一标识。所有请求和结果均为本地示例数据。",
+      "json": {
+        "name": "Create a user",
+        "request": { "method": "POST", "path": "/users", "body": { "name": "Annie", "email": "annie@example.test" } },
+        "expect": { "status": 201, "body": { "id": "string" } }
+      },
+      "revisions": [{ "version": "r1", "status": "frozen", "date": "2026-12-02", "summary": "完成创建用户的基础校验" }]
+    },
+    "point-3": {
+      "status": "draft",
+      "description": "验证登录失败时返回明确的错误信息。目前正在修订密码错误和用户不存在两种场景。",
+      "json": {
+        "name": "Reject an invalid login",
+        "request": { "method": "POST", "path": "/login", "body": { "username": "demo", "password": "incorrect" } },
+        "expect": { "status": 401, "body": { "message": "Invalid credentials" } }
+      },
+      "revisions": [{ "version": "r2", "status": "draft", "date": "2026-12-03", "summary": "补充登录失败场景，等待冻结" }]
+    },
+    "point-4": {
+      "status": null,
+      "description": "验证查询不存在的用户时返回 404。本测试点尚未补充完整的实现。",
+      "json": { "name": "Find a missing user", "request": { "method": "GET", "path": "/users/not-found" }, "expect": { "status": 404 } },
+      "revisions": [{ "version": "r1", "status": null, "date": "2026-12-03", "summary": "建立测试点，待补充实现" }]
+    },
+    "point-5": {
+      "status": null,
+      "description": "验证修改用户信息后，再次查询可以获得更新后的内容。",
+      "json": { "name": "Update a user", "request": { "method": "PATCH", "path": "/users/demo-user", "body": { "name": "Updated name" } }, "expect": { "status": 200 } },
+      "revisions": []
+    },
+    "point-6": {
+      "status": null,
+      "description": "验证删除用户后，用户不再出现在列表中。",
+      "json": { "name": "Delete a user", "request": { "method": "DELETE", "path": "/users/demo-user" }, "expect": { "status": 200 } },
+      "revisions": []
+    },
+    "point-7": {
+      "status": null,
+      "description": "验证创建用户时缺失必填参数会返回参数校验错误。",
+      "json": { "name": "Validate required fields", "request": { "method": "POST", "path": "/users", "body": {} }, "expect": { "status": 422 } },
+      "revisions": []
+    },
+    "point-8": {
+      "status": null,
+      "description": "验证项目列表可以按名称筛选，并返回匹配的项目。",
+      "json": { "name": "Search projects", "request": { "method": "GET", "path": "/projects", "query": { "name": "demo" } }, "expect": { "status": 200 } },
+      "revisions": [{ "version": "r1", "status": null, "date": "2026-12-03", "summary": "创建项目筛选测试点" }]
+    },
+    "point-9": {
+      "status": "frozen",
+      "description": "验证运行结果列表可以按时间排序。",
+      "json": { "name": "Sort results", "request": { "method": "GET", "path": "/results", "query": { "sort": "created_at" } }, "expect": { "status": 200 } },
+      "revisions": [{ "version": "r1", "status": "frozen", "date": "2026-12-03", "summary": "完成排序校验" }]
+    },
+    "point-10": {
+      "status": "draft",
+      "description": "验证报告详情包含摘要、通过数和失败数。",
+      "json": { "name": "Read a report", "request": { "method": "GET", "path": "/reports/demo-report" }, "expect": { "status": 200 } },
+      "revisions": [{ "version": "r1", "status": "draft", "date": "2026-12-03", "summary": "初步定义报告校验内容" }]
+    }
+  }
+}

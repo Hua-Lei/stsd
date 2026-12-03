@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from stsd.access import AccessError
+from stsd.agent.errors import AgentError
 from stsd.executor import ExecError
 from stsd.executor import errors as exec_errors
 from stsd.library import LibraryError
@@ -29,8 +30,10 @@ _ERROR_CODE_CONFLICT = frozenset(
         'DUPLICATE_PROJECT_VERSION',
         'EMPTY_TASK',
         'NODE_DELETED',
+        'OPERATION_NOT_PENDING',
         'REVISION_CONFLICT',
         'REVISION_FROZEN',
+        'SESSION_BUSY',
         'TASK_LOCKED',
         'TASK_NOT_EXECUTABLE',
         'TASK_NOT_LOCKED',
@@ -50,6 +53,7 @@ _ERROR_CODE_SERVER = frozenset(
     {
         'IMPLEMENTATION_FILE_MISSING',
         'IMPLEMENTATION_STORAGE_ERROR',
+        'LLM_PROVIDER_ERROR',
     }
 )
 
@@ -81,7 +85,13 @@ class ApiError(Exception):
 def install_error_handlers(app: FastAPI) -> None:
     '''把所有可预期的失败收敛成 ``{"error": {...}}``。'''
 
-    for error_type in (AccessError, LibraryError, PlanningError, ResultError):
+    for error_type in (
+        AccessError,
+        AgentError,
+        LibraryError,
+        PlanningError,
+        ResultError,
+    ):
         app.add_exception_handler(error_type, _handle_business_error)
     app.add_exception_handler(ExecError, _handle_exec_error)
     app.add_exception_handler(ApiError, _handle_api_error)

@@ -7,7 +7,7 @@
 1.  **界面多选提问**：在用例树或列表中勾选若干个测试点、目录或某次运行结果，输入 `"帮我把这几个测试点升级到 v0.2"`。
 2.  **单点快捷动作**：在某条草稿修订页点击 `"生成 pytest 实现"`，或在运行报告页点击 `"分析失败原因"`。
 
-这两类场景统一通过 `StartSession` 与 `Chat` 的 `references` 参数传递实体标识列表（`Sequence[ContextReference]`），前端只传 ID，不自行拼接业务文本。
+这两类场景统一通过 `StartSession` 与 `Chat` 的 `references: Sequence[ContextReference]` 参数传递实体标识列表，前端只传 ID，不自行拼接业务文本。
 
 ## ContextReference 形状
 
@@ -19,7 +19,7 @@
 | `"section"` | 目录节点 ID（`node_id`） | 必须为空 | 用户选中某个目录要求规划用例；注入该目录路径及其直接子节点列表 |
 | `"testpoint"` | 测试点 ID（`testpoint_id`） | 必须为空 | 用户在树上多选一个或多个测试点；默认按各测试点的**最新修订**读取详情注入 |
 | `"testpoint_revision"` | 测试点 ID（`testpoint_id`） | 必填（正整数） | 单点快捷生成实现或针对特定历史修订提问；注入该指定修订的详情、已绑定的实现声明与代码文件，并附带其所属 `proj_ver` 的接口文档 |
-|  |  |  |  |
+| `"task_run"` | 运行记录 ID（`run_id`） | 必须为空 | 在运行报告页要求分析失败原因；注入该次运行的汇总统计与逐修订的 `status`、`output` |
 
 校验规则：
 

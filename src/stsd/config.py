@@ -45,6 +45,30 @@ class ExecutionSettings(BaseSettings):
     docker_network: str | None = None
 
 
+class LLMSettings(BaseSettings):
+    '''模型服务配置：STSD_LLM_BASE_URL / STSD_LLM_API_KEY /
+    STSD_LLM_MODEL / STSD_LLM_TIMEOUT。'''
+    model_config = SettingsConfigDict(env_prefix='STSD_')
+
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    llm_model: str = ''
+    llm_timeout: float = 60.0
+
+
+class AgentRuntimeSettings(BaseSettings):
+    '''Agent 运行时阈值：STSD_MAX_STEPS / STSD_INLINE_REFERENCE_LIMIT /
+    STSD_DOCS_CHAR_LIMIT / STSD_TOOL_OUTPUT_CHAR_LIMIT /
+    STSD_STALE_TURN_SECONDS。'''
+    model_config = SettingsConfigDict(env_prefix='STSD_')
+
+    max_steps: int = 6
+    inline_reference_limit: int = 5
+    docs_char_limit: int = 20_000
+    tool_output_char_limit: int = 4_000
+    stale_turn_seconds: float = 600.0
+
+
 def get_engine(url: str | None = None) -> Engine:
     '''url 缺省时取 STSD_DB_URL。测试可传 "sqlite://" 得到内存库。'''
     db_url = url or DbSettings().db_url

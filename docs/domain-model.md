@@ -23,7 +23,7 @@
 | Task | 把已冻结的修订组装成可以启动的任务清单 | [task/](modules/task/) |
 | 执行器 | 领取已启动的任务，运行修订的实现，产出执行结果 | [exec/](modules/exec/) |
 | 结果系统 | 保存执行结果并提供读取 | [result.md](modules/result.md) |
-| Agent | 长流程生成器，经人工审批后向用例库写入。设计待定 | [agent.md](modules/agent.md) |
+| Agent | 管理项目内 AI 会话，工具调用产生对用例库的写意图经人工审批后才写入 | [agent/](modules/agent/) |
 
 ## 依赖与交互
 
@@ -38,7 +38,10 @@
 | 执行器 | Task、用例库、Access | 读接口 |
 | 执行器 | Task | 订阅 `TaskStarted` |
 | 结果系统 | 执行器 | 订阅 `TaskExecCompleted` |
-| Agent | 用例库 | 待定 |
+| Agent | Access | 读接口（项目与版本文档） |
+| Agent | 用例库 | 读接口 + 审批后的写接口 |
+| Agent | 结果系统 | 读接口（运行记录） |
+| Agent | Task | 读接口（校验运行记录所属项目） |
 
 ## 模块之外的代码
 

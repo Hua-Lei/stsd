@@ -23,7 +23,22 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.access import AccessApp, build_access_app
 from stsd.access.adapters import orm as access_orm
-from stsd.config import ExecutionSettings, StorageSettings
+from stsd.agent import (
+    AgentApp,
+    AgentDeps,
+    AgentSettings,
+    LLMClient,
+    build_agent_app,
+)
+from stsd.agent import store as agent_store
+from stsd.agent.adapters import OpenAICompatibleClient
+from stsd.agent.store import recover_interrupted as recover_agent_turns
+from stsd.config import (
+    AgentRuntimeSettings,
+    ExecutionSettings,
+    LLMSettings,
+    StorageSettings,
+)
 from stsd.executor import ExecutionStore, Executor, RevisionRunner
 from stsd.executor.adapters.platform import default_platforms
 from stsd.executor.adapters.sandbox import LocalSandboxFactory
@@ -32,6 +47,13 @@ from stsd.executor.ports import PlatformAdapter, SandboxFactory
 from stsd.integration.access import (
     AccessProjectConfigLookup,
     AccessProjectVersionLookup,
+)
+from stsd.integration.agent import (
+    AccessProjectContextReader,
+    LibraryAgentReader,
+    LibraryWriterAdapter,
+    ResultsAgentRunReader,
+    TrialRunnerAdapter,
 )
 from stsd.integration.library import LibraryTestPointAdapter
 from stsd.integration.library_reader import LibraryRevisionReader
@@ -47,7 +69,7 @@ from stsd.shared.events import (
     TaskStarted,
 )
 from stsd.task import TaskApp
-from stsd.task.planning import build_planning_app
+from stsd.task.planning import PlanningApp, build_planning_app
 from stsd.task.planning.adapters import orm as planning_orm
 from stsd.task.results import (
     ResultRecordingSubscriber,
@@ -67,6 +89,7 @@ class AppContext:
     library: LibraryApp
     task: TaskApp
     executor: Executor
+    agent: AgentApp
 
     def shutdown(self) -> None:
         self.executor.stop()
@@ -76,7 +99,7 @@ class AppContext:
 # 进程级 ORM 生命周期
 # ---------------------------------------------------------------------------
 def start_mappers() -> None:
-    '''启动 Access、用例库和 Task 的 ORM 映射。重复调用安全。'''
+    '''启动 Access、用例库与 Task 的 ORM 映射。重复调用安全。'''
 
     access_orm.start_mappers()
     library_orm.start_mappers()
@@ -105,6 +128,7 @@ def bootstrap(
     work_root: str | Path | None = None,
     sandbox_factory: SandboxFactory | None = None,
     platform: PlatformAdapter | PlatformRegistry | None = None,
+    llm: LLMClient | None = None,
 ) -> AppContext:
     '''按依赖顺序装配模块与执行器；显式传入的依赖替换默认实现。'''
 
@@ -115,6 +139,8 @@ def bootstrap(
     engine = _engine_from_session_factory(session_factory)
     start_mappers()
     _create_schema(engine)
+    # Agent 没有 ORM mapper；进程启动时回收上次退出留下的 running 会话与占位。
+    recover_agent_turns(session_factory)
 
     # ---- Access 与用例库 ----
     access = build_access_app(session_factory, publisher)
@@ -166,12 +192,18 @@ def bootstrap(
     # ---- 事件订阅 ----
     _subscribe_handlers(publisher, executor, results)
 
+    # ---- Agent ----
+    agent = _build_agent_app(
+        session_factory, access, library, planning, results, executor, llm
+    )
+
     return AppContext(
         publisher=publisher,
         access=access,
         library=library,
         task=task,
         executor=executor,
+        agent=agent,
     )
 
 
@@ -200,7 +232,13 @@ def _engine_from_session_factory(
 
 
 def _create_schema(engine: Engine) -> None:
-    for orm_module in (access_orm, library_orm, planning_orm, results_orm):
+    for orm_module in (
+        access_orm,
+        library_orm,
+        planning_orm,
+        results_orm,
+        agent_store,
+    ):
         orm_module.metadata.create_all(engine)
 
 
@@ -243,6 +281,48 @@ def _build_platform_registry(
     if isinstance(platform, PlatformRegistry):
         return platform
     return PlatformRegistry([platform])
+
+
+def _build_agent_app(
+    session_factory: sessionmaker[Session],
+    access: AccessApp,
+    library: LibraryApp,
+    planning: PlanningApp,
+    results: ResultsApp,
+    executor: Executor,
+    llm: LLMClient | None,
+) -> AgentApp:
+    '''装配 Agent：跨模块端口走集成层，模型客户端默认为 OpenAI 兼容实现。
+
+    默认模型客户端在首次调用时才构造底层连接，没有模型配置也能完成装配；
+    真正的模型调用会在那时报 ``LLM_PROVIDER_ERROR``。
+    '''
+
+    runtime = AgentRuntimeSettings()
+    if llm is None:
+        llm_settings = LLMSettings()
+        llm = OpenAICompatibleClient(
+            model=llm_settings.llm_model,
+            base_url=llm_settings.llm_base_url,
+            api_key=llm_settings.llm_api_key,
+            timeout=llm_settings.llm_timeout,
+        )
+    deps = AgentDeps(
+        projects=AccessProjectContextReader(access),
+        library=LibraryAgentReader(library),
+        runs=ResultsAgentRunReader(results, planning.get_task_detail),
+        writer=LibraryWriterAdapter(library),
+        llm=llm,
+        settings=AgentSettings(
+            max_steps=runtime.max_steps,
+            inline_reference_limit=runtime.inline_reference_limit,
+            docs_char_limit=runtime.docs_char_limit,
+            tool_output_char_limit=runtime.tool_output_char_limit,
+            stale_turn_seconds=runtime.stale_turn_seconds,
+        ),
+        trials=TrialRunnerAdapter(executor.exec_testcase_for_test),
+    )
+    return build_agent_app(session_factory, deps)
 
 
 def _subscribe_handlers(

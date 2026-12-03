@@ -1,0 +1,67 @@
+'''Agent 服务层的命令与查询对象。
+
+生成类写操作（``StartSession``、``Chat``）既支持同步返回完整读模型，也支持
+以生成器形式产出流事件；命令本身只携带调用方必须提供的数据，工作单元、
+端口和模型客户端由应用装配注入。
+'''
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from stsd.agent.state import ContextReference
+
+
+# ---------------------------------------------------------------------------
+# 写命令
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class StartSession:
+    '''创建会话并立即执行首轮模型循环。'''
+
+    actor_id: str
+    project_id: str
+    prompt: str
+    references: Sequence[ContextReference] = ()
+
+
+@dataclass(frozen=True)
+class Chat:
+    '''在已有会话中追加用户指令并执行新一轮模型循环。'''
+
+    actor_id: str
+    session_id: str
+    prompt: str
+    references: Sequence[ContextReference] = ()
+
+
+@dataclass(frozen=True)
+class ApproveOperation:
+    '''审批同意一条 pending 操作，立即写入用例库。'''
+
+    actor_id: str
+    operation_id: str
+
+
+@dataclass(frozen=True)
+class DiscardOperation:
+    '''放弃一条 pending 操作，不触碰用例库。'''
+
+    actor_id: str
+    operation_id: str
+
+
+# ---------------------------------------------------------------------------
+# 读请求
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class GetSession:
+    actor_id: str
+    session_id: str
+
+
+@dataclass(frozen=True)
+class ListSessions:
+    actor_id: str
+    project_id: str

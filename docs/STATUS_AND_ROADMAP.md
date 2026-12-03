@@ -8,6 +8,7 @@
 3. 执行器的 Job 队列、worker 循环、本地子进程与 Docker SDK 沙箱、pytest 平台适配器已落地；装配收进 `bootstrap`
 4. 执行器的 TaskReader 已由规划子模块的 `get_task_detail` 适配；真实 Docker 环境尚未验证；结果系统已订阅 `TaskExecCompleted`，Task 启动事件已接通
 5. FastAPI HTTP 入口层已落地：Access、用例库、Task、执行器与结果的读写路由，操作者头与统一错误响应
+6. Agent 模块已落地：会话与操作状态机、只读工具循环与写工具拦截审批、上下文引用装配、OpenAI 兼容模型适配、SSE 路由与跨模块集成适配
 
 ## Roadmap
 
@@ -18,4 +19,5 @@
 - [x] 结果持久化
 - [ ] 结果分析
 - [x] HTTP 入口层（FastAPI）
-- [ ] Agent 模块接入
+- [x] Agent 模块接入
+- [ ] Agent：真实模型联调与提示词调优

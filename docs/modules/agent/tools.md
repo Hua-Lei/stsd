@@ -15,6 +15,10 @@
 | `get_implementation_files` | `testpoint_id: str`, `revision_ver: int` | 该修订的实现文件路径到代码文本映射 | `LibraryReader` |
 | `get_run_detail` | `run_id: str` | 某次任务执行的汇总统计及各修订的状态与 `output` 输出 | `RunReader` |
 
+## 可选工具
+
+`run_trial(testpoint_id, revision_ver)` 在装配了与执行器同一套 `TrialRunner` 端口时会话内可用：它同步试跑一条修订，返回该次试跑的 `status`、`output` 与 `duration_ms`，结果不进入结果系统。未装配该端口时不挂载这个工具。
+
 ## 需审批写工具（拦截为 Operation）
 
 模型调用以下工具时被拦截为 `Operation`。前端根据 `operation.kind` 与 `operation.payload` 渲染待审批卡片；用户调用 `ApproveOperation` 时，按下列规则映射到 `LibraryWriter`：
@@ -52,7 +56,7 @@
 *   **载荷（`payload`）**：
     *   `testpoint_id: str`
     *   `revision_ver: int`（目标草稿修订号）
-    *   `implementation: dict`（遵循 [contracts/implementation-spec.md](../../contracts/implementation-spec.md)，pytest 平台默认 `inputs: ["base_url"]`，被测地址从环境变量 `STSD_BASE_URL` 读取）
+    *   `implementation: dict`（遵循 [contracts/implementation-spec.md](../../contracts/implementation-spec.md)；`kind` 缺省 `pytest`、`inputs` 缺省 `["base_url"]`，`source` 可由 `files` 自动生成，模型不必自己计算内容哈希；被测地址从环境变量 `STSD_BASE_URL` 读取）
     *   `files: dict[str, str]`（包内相对路径到文件内容的映射）
 *   **审批动作**：调用用例库 `SetImplementation(actor_id, testpoint_id, revision_ver, implementation, files)` 整包写入草稿修订。
 *   **成功回执（`result`）**：`{"testpoint_id": "...", "revision_ver": ...}`。

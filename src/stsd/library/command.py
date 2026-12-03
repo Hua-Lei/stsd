@@ -84,6 +84,13 @@ class GetTestPointDetail:
 
 
 @dataclass(frozen=True)
+class GetTestPointLatestRevision:
+    '''读测试点的最新修订，不区分草稿或已冻结。'''
+
+    testpoint_id: str
+
+
+@dataclass(frozen=True)
 class GetImplementationFiles:
     testpoint_id: str
     revision_ver: int

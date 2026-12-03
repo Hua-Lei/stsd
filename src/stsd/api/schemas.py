@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from stsd.access import DocumentKind
+from stsd.agent.state import ContextKind
 
 
 class RequestBody(BaseModel):
@@ -114,6 +115,31 @@ class TaskItemsRequest(RequestBody):
     '''批量加入或移除任务条目。'''
 
     testpoint_ids: list[str]
+
+
+# ---------------------------------------------------------------------------
+# Agent
+# ---------------------------------------------------------------------------
+class ContextReferenceRequest(RequestBody):
+    '''用户带指代的一条结构化引用；只传标识，不传展开后的文本。'''
+
+    kind: ContextKind
+    target_id: str
+    revision_ver: int | None = None
+
+
+class StartSessionRequest(RequestBody):
+    '''创建会话并立即执行首轮模型循环。'''
+
+    prompt: str
+    references: list[ContextReferenceRequest] = Field(default_factory=list)
+
+
+class ChatRequest(RequestBody):
+    '''在已有会话中追加用户指令并执行新一轮模型循环。'''
+
+    prompt: str
+    references: list[ContextReferenceRequest] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

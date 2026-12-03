@@ -30,6 +30,7 @@ from stsd.library.command import (
     GetImplementationFiles,
     GetSectionTree,
     GetTestPointDetail,
+    GetTestPointLatestRevision,
     ReviseTestPoint,
     SetImplementation,
 )
@@ -288,6 +289,24 @@ def get_testpoint_detail(uow: AbstractUnitOfWork,
                 raise RevisionNotFound(
                     command.testpoint_id, command.revision_ver
                 )
+        return _detail(testpoint, revision)
+
+
+def get_testpoint_latest_revision(
+    uow: AbstractUnitOfWork, command: GetTestPointLatestRevision
+) -> TestPointDetail:
+    '''get_testpoint_latest_revision：读取测试点的最新修订，不论状态。
+
+    与 ``get_testpoint_detail`` 省略 ``revision_ver`` 不同，这里返回草稿也
+    返回已冻结，取 ``revision_ver`` 最大的那条。已删除的测试点仍然可读。
+    '''
+    with uow:
+        testpoint = _require_node(uow, command.testpoint_id)
+        if not isinstance(testpoint, TestPoint):
+            raise NotATestPoint(command.testpoint_id)
+        revision = testpoint.latest_revision
+        if revision is None:  # pragma: no cover - add_testpoint 保证至少一条
+            raise RevisionNotFound(command.testpoint_id, None)
         return _detail(testpoint, revision)
 
 

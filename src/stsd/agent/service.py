@@ -1,0 +1,286 @@
+'''应用服务：会话用例与审批服务。
+
+每个用例只做四类事：校验命令、用 ``AgentStore`` 的短事务推进状态、在事务外
+做长耗时工作（上下文取数、模型循环、审批写库）、把读模型交回调用方。
+审批服务从工具注册表按 ``operation.kind`` 取出 ``ToolSpec`` 并执行它，
+因此新增写工具不需要修改本文件的分派逻辑。
+
+本轮对话被中断（客户端断开、进程崩溃）留下的 ``running`` 会话会在下一次
+写请求进入时按超时阈值回收；进程启动时还有一次全量回收
+（``bootstrap`` 调 ``store.recover_interrupted``）。
+
+写用例库与最终落库之间没有跨模块原子性：进程若在写库成功后、结果落库前
+崩溃，操作会因占位过期重新可审批，非幂等写入可能重复一次，需要调用方或
+后续的幂等/对账机制兜底。
+'''
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import timedelta
+
+from stsd.agent import tools, views
+from stsd.agent.command import (
+    ApproveOperation,
+    Chat,
+    DiscardOperation,
+    GetSession,
+    ListSessions,
+    StartSession,
+)
+from stsd.agent.context import ContextAssembler
+from stsd.agent.deps import AgentDeps
+from stsd.agent.engine import AgentLoopEngine
+from stsd.agent.errors import (
+    AgentError,
+    LLMProviderError,
+    OperationNotFound,
+    OperationNotPending,
+    SessionBusy,
+    SessionNotFound,
+    ToolFailure,
+)
+from stsd.agent.events import AgentEvent, TurnFailed
+from stsd.agent.ids import new_id, now_utc
+from stsd.agent.state import (
+    Approved,
+    Operation,
+    Rejected,
+    SessionState,
+    references_from,
+    require_actor,
+    require_text,
+)
+from stsd.agent.store import AgentStore
+from stsd.agent.tools import ToolArgumentError, ToolContext
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class SessionTurn:
+    '''一次生成类写操作的同步返回部分。
+
+    ``events`` 是单次消费的迭代器：HTTP 层把它封装成 SSE，同步门面把它收干
+    后返回 ``SessionView``。前置校验失败在这个对象返回之前抛出。
+    '''
+
+    session_id: str
+    project_id: str
+    events: Iterator[AgentEvent]
+
+
+class AgentService:
+    '''会话用例与审批服务的应用层。'''
+
+    def __init__(self, deps: AgentDeps, store: AgentStore) -> None:
+        self._deps = deps
+        self._store = store
+        self._assembler = ContextAssembler(deps)
+        self._engine = AgentLoopEngine(deps, store)
+
+    # ------------------------------------------------------------------
+    # 生成类写操作
+    # ------------------------------------------------------------------
+    def start_session_stream(self, command: StartSession) -> SessionTurn:
+        actor_id = require_actor(command.actor_id)
+        project_id = require_text(command.project_id, 'project_id')
+        prompt = require_text(command.prompt, 'prompt')
+        references = references_from(command.references)
+        self._recover_stale()
+        prepared = self._assembler.assemble(project_id, references)
+
+        state = SessionState.start(
+            session_id=new_id('ses'),
+            actor_id=actor_id,
+            project_id=project_id,
+            prompt=prompt,
+            references=references,
+            user_message_id=new_id('msg'),
+            now=now_utc(),
+        )
+        self._store.create_session(state)
+        return SessionTurn(
+            session_id=state.session_id,
+            project_id=project_id,
+            events=self._engine.run(state, prepared),
+        )
+
+    def chat_stream(self, command: Chat) -> SessionTurn:
+        actor_id = require_actor(command.actor_id)
+        session_id = require_text(command.session_id, 'session_id')
+        prompt = require_text(command.prompt, 'prompt')
+        references = references_from(command.references)
+        self._recover_stale()
+
+        state = self._require_state(session_id)
+        state.ensure_owned(actor_id)
+        state.ensure_not_running()
+        project_id = state.project_id
+        prepared = self._assembler.assemble(project_id, references)
+
+        current = self._store.acquire_turn(
+            session_id,
+            prompt,
+            references,
+            user_message_id=new_id('msg'),
+            now=now_utc(),
+            new_id=new_id,
+        )
+        return SessionTurn(
+            session_id=session_id,
+            project_id=project_id,
+            events=self._engine.run(current, prepared),
+        )
+
+    def start_session(self, command: StartSession) -> views.SessionView:
+        return self._drain_turn(self.start_session_stream(command))
+
+    def chat(self, command: Chat) -> views.SessionView:
+        return self._drain_turn(self.chat_stream(command))
+
+    # ------------------------------------------------------------------
+    # 审批
+    # ------------------------------------------------------------------
+    def approve_operation(
+        self, command: ApproveOperation
+    ) -> views.SessionView:
+        actor_id = require_actor(command.actor_id)
+        operation_id = require_text(command.operation_id, 'operation_id')
+        operation, state = self._require_operation(actor_id, operation_id)
+        state.approval_plan(operation_id)
+        if self._store.has_claimed(state.session_id):
+            raise SessionBusy(state.session_id)
+        if not self._store.claim_operation(operation_id, now=now_utc()):
+            raise OperationNotPending(operation_id)
+
+        try:
+            outcome = self._execute_write(operation, state)
+        except Exception:
+            self._store.release_claim(operation_id)
+            raise
+
+        current = self._store.resolve_operation(
+            operation_id, outcome, now=now_utc(), new_id=new_id
+        )
+        return views.session_view(current)
+
+    def discard_operation(
+        self, command: DiscardOperation
+    ) -> views.SessionView:
+        actor_id = require_actor(command.actor_id)
+        operation_id = require_text(command.operation_id, 'operation_id')
+        _operation, state = self._require_operation(actor_id, operation_id)
+        state.approval_plan(operation_id)
+        if self._store.has_claimed(state.session_id):
+            raise SessionBusy(state.session_id)
+        if not self._store.claim_operation(operation_id, now=now_utc()):
+            raise OperationNotPending(operation_id)
+        current = self._store.resolve_operation(
+            operation_id, Rejected(), now=now_utc(), new_id=new_id
+        )
+        return views.session_view(current)
+
+    # ------------------------------------------------------------------
+    # 读接口
+    # ------------------------------------------------------------------
+    def get_session(self, command: GetSession) -> views.SessionView:
+        actor_id = require_actor(command.actor_id)
+        session_id = require_text(command.session_id, 'session_id')
+        state = self._require_state(session_id)
+        state.ensure_owned(actor_id)
+        return views.session_view(state)
+
+    def list_sessions(
+        self, command: ListSessions
+    ) -> list[views.SessionSummary]:
+        actor_id = require_actor(command.actor_id)
+        project_id = require_text(command.project_id, 'project_id')
+        return [
+            views.session_summary(state)
+            for state in self._store.list_sessions(project_id, actor_id)
+        ]
+
+    # ------------------------------------------------------------------
+    # 内部辅助
+    # ------------------------------------------------------------------
+    def _require_state(self, session_id: str) -> SessionState:
+        state = self._store.get_session(session_id)
+        if state is None:
+            raise SessionNotFound(session_id)
+        return state
+
+    def _require_operation(
+        self, actor_id: str, operation_id: str
+    ) -> tuple[Operation, SessionState]:
+        operation = self._store.get_operation(operation_id)
+        if operation is None:
+            raise OperationNotFound(operation_id)
+        state = self._store.get_session(operation.session_id)
+        if state is None or state.actor_id != actor_id:
+            raise OperationNotFound(operation_id)
+        return operation, state
+
+    def _execute_write(
+        self, operation: Operation, state: SessionState
+    ) -> Approved | Rejected:
+        '''从工具注册表取写工具并执行；业务错误变成被丢弃的操作。'''
+
+        spec = tools.find_tool(operation.kind)
+        if spec is None or not spec.requires_approval:  # pragma: no cover
+            raise AgentError(
+                f'operation kind {operation.kind!r} has no tool'
+            )
+        context = self._tool_context(state)
+        try:
+            result = spec.execute(context, dict(operation.payload))
+        except ToolFailure as exc:
+            return Rejected(error_code=exc.code, error_message=exc.message)
+        except ToolArgumentError as exc:
+            return Rejected(
+                error_code='INVALID_ARGUMENT', error_message=str(exc)
+            )
+        return Approved(result=result)
+
+    def _tool_context(self, state: SessionState) -> ToolContext:
+        deps = self._deps
+        return ToolContext(
+            actor_id=state.actor_id,
+            project_id=state.project_id,
+            projects=deps.projects,
+            library=deps.library,
+            runs=deps.runs,
+            writer=deps.writer,
+            settings=deps.settings,
+            trials=deps.trials,
+        )
+
+    def _drain_turn(self, turn: SessionTurn) -> views.SessionView:
+        failure: TurnFailed | None = None
+        for event in turn.events:
+            if isinstance(event, TurnFailed):
+                failure = event
+        if failure is not None:
+            raise_turn_failure(failure)
+        return views.session_view(self._require_state(turn.session_id))
+
+    def _recover_stale(self) -> None:
+        '''回收超时未收尾的 running 会话与遗留审批占位。'''
+
+        threshold = now_utc() - timedelta(
+            seconds=self._deps.settings.stale_turn_seconds
+        )
+        try:
+            self._store.recover_interrupted(
+                running_before=threshold, claims_before=threshold
+            )
+        except Exception:  # pragma: no cover - 环境问题只记日志
+            logger.exception('failed to recover stale agent turns')
+
+
+def raise_turn_failure(failure: TurnFailed) -> None:
+    if failure.code == LLMProviderError.code:
+        raise LLMProviderError(failure.message)
+    raise AgentError(failure.message)

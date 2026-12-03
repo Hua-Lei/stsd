@@ -19,6 +19,7 @@ from stsd.library.command import (
     GetImplementationFiles,
     GetSectionTree,
     GetTestPointDetail,
+    GetTestPointLatestRevision,
     ReviseTestPoint,
     SetImplementation,
 )
@@ -51,6 +52,7 @@ from stsd.library.service_layer.service import (
     get_implementation_files,
     get_section_tree,
     get_testpoint_detail,
+    get_testpoint_latest_revision,
     revise_testpoint,
     set_implementation,
 )
@@ -74,6 +76,7 @@ __all__ = [
     'GetImplementationFiles',
     'GetSectionTree',
     'GetTestPointDetail',
+    'GetTestPointLatestRevision',
     'ImplementationFileMissing',
     'ImplementationFileStore',
     'ImplementationInvalid',
@@ -108,6 +111,7 @@ __all__ = [
     'get_implementation_files',
     'get_section_tree',
     'get_testpoint_detail',
+    'get_testpoint_latest_revision',
     'revise_testpoint',
     'set_implementation',
 ]

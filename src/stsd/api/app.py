@@ -18,9 +18,11 @@ from fastapi import FastAPI
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from stsd.agent.ports import LLMClient
 from stsd.api.errors import install_error_handlers
 from stsd.api.routers import (
     access,
+    agent,
     execution,
     library,
     results,
@@ -37,6 +39,7 @@ def create_app(
     engine: Engine | None = None,
     session_factory: sessionmaker[Session] | None = None,
     file_store: ImplementationFileStore | None = None,
+    llm: LLMClient | None = None,
     start_worker: bool = True,
 ) -> FastAPI:
     '''装配 FastAPI 应用；不传数据库时使用 ``STSD_DB_URL``。'''
@@ -51,7 +54,11 @@ def create_app(
     if session_factory is None:
         session_factory = get_session_factory(engine)
 
-    context = bootstrap(session_factory=session_factory, file_store=file_store)
+    context = bootstrap(
+        session_factory=session_factory,
+        file_store=file_store,
+        llm=llm,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -82,6 +89,7 @@ def create_app(
         tasks.router,
         execution.router,
         results.router,
+        agent.router,
     ):
         app.include_router(router)
 

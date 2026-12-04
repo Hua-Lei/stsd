@@ -1,6 +1,12 @@
-import StatusMark from './StatusMark.jsx'
+import StatusMark from './StatusMark'
+import type { CaseAction, TestPoint } from '../features/library/types'
 
-export default function CaseDetails({ point, onAction }) {
+interface CaseDetailsProps {
+  point: TestPoint | null
+  onAction: (action: CaseAction) => void
+}
+
+export default function CaseDetails({ point, onAction }: CaseDetailsProps) {
   return (
     <div className="details-column">
       <div className="action-toolbar" aria-label="用例操作">

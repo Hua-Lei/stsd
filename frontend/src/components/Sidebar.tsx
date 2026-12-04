@@ -1,8 +1,17 @@
-import { Chevron } from './Icons.jsx'
+import type { ChangeEvent } from 'react'
+import { Chevron } from './Icons'
+import type { Project } from '../features/library/types'
 
-const navigation = ['Project Overview', 'UseCase Repository', 'Task & Result', 'AI Session']
+const navigation = ['Project Overview', 'UseCase Repository', 'Task & Result', 'AI Session'] as const
 
-export default function Sidebar({ project, version, onVersionChange, onNotice }) {
+interface SidebarProps {
+  project: Project
+  version: string
+  onVersionChange: (value: string) => void
+  onNotice: (message: string) => void
+}
+
+export default function Sidebar({ project, version, onVersionChange, onNotice }: SidebarProps) {
   return (
     <aside className="sidebar" aria-label="项目导航">
       <div className="project-switcher">
@@ -10,7 +19,10 @@ export default function Sidebar({ project, version, onVersionChange, onNotice })
         <button className="project-name" onClick={() => onNotice(`当前项目：${project.name}`)}>{project.name}<Chevron /></button>
         <label className="version-switcher">
           <span className="sr-only">项目版本</span>
-          <select value={version} onChange={(event) => onVersionChange(event.target.value)}>
+          <select
+            value={version}
+            onChange={(event: ChangeEvent<HTMLSelectElement>) => onVersionChange(event.target.value)}
+          >
             {project.versions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
           <Chevron />

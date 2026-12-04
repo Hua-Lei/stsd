@@ -1,7 +1,13 @@
-import { useState } from 'react'
-import { Chevron, UserAvatar } from './Icons.jsx'
+import { useState, type ChangeEvent } from 'react'
+import { Chevron, UserAvatar } from './Icons'
 
-export default function TopBar({ query, onQueryChange, onNotice }) {
+interface TopBarProps {
+  query: string
+  onQueryChange: (value: string) => void
+  onNotice: (message: string) => void
+}
+
+export default function TopBar({ query, onQueryChange, onNotice }: TopBarProps) {
   const [newMenuOpen, setNewMenuOpen] = useState(false)
 
   return (
@@ -22,7 +28,12 @@ export default function TopBar({ query, onQueryChange, onNotice }) {
         )}
       </div>
       <div className="search-box">
-        <input aria-label="搜索用例" placeholder="Search ..." value={query} onChange={(event) => onQueryChange(event.target.value)} />
+        <input
+          aria-label="搜索用例"
+          placeholder="Search ..."
+          value={query}
+          onChange={(event: ChangeEvent<HTMLInputElement>) => onQueryChange(event.target.value)}
+        />
         {query && <button className="search-clear" aria-label="清空搜索" onClick={() => onQueryChange('')}>×</button>}
       </div>
       <div className="account-tools">

@@ -1,14 +1,39 @@
-import { useState } from 'react'
-import TopBar from './TopBar.jsx'
-import Sidebar from './Sidebar.jsx'
+import { useState, type FormEvent, type ReactNode } from 'react'
+import TopBar from './TopBar'
+import Sidebar from './Sidebar'
+import type { Project } from '../features/library/types'
+
+interface AppLayoutProps {
+  project: Project
+  version: string
+  query: string
+  onQueryChange: (value: string) => void
+  onVersionChange: (value: string) => void
+  notice: string
+  onNotice: (message: string) => void
+  onDismissNotice: () => void
+  pointCount: number
+  children: ReactNode
+}
 
 /** 共用外框放置顶栏、侧栏、提示与 AI 演示入口；children 提供具体页面。 */
-export default function AppLayout({ project, version, query, onQueryChange, onVersionChange, notice, onNotice, onDismissNotice, pointCount, children }) {
+export default function AppLayout({
+  project,
+  version,
+  query,
+  onQueryChange,
+  onVersionChange,
+  notice,
+  onNotice,
+  onDismissNotice,
+  pointCount,
+  children,
+}: AppLayoutProps) {
   const [chatOpen, setChatOpen] = useState(false)
   const [message, setMessage] = useState('')
   const [chatReply, setChatReply] = useState('这是本地演示。你可以先选择一个测试点，再描述希望补充的测试场景。')
 
-  function sendMessage(event) {
+  function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!message.trim()) return
     setChatReply(`已记录你的想法：“${message.trim()}”。这是本地示例回复，没有调用 AI 服务。`)

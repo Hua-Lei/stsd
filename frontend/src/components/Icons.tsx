@@ -1,4 +1,8 @@
-export function Chevron({ open = true }) {
+interface ChevronProps {
+  open?: boolean
+}
+
+export function Chevron({ open = true }: ChevronProps) {
   return (
     <svg className={`chevron ${open ? '' : 'chevron--closed'}`} viewBox="0 0 20 20" aria-hidden="true">
       <path d="m4 7 6 6 6-6" />
@@ -15,4 +19,3 @@ export function UserAvatar() {
     </svg>
   )
 }
-

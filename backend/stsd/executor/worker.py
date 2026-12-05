@@ -65,26 +65,32 @@ class TaskQueueWorker:
             # 先发布事件，再把队列行标为完成；重复执行是 at-least-once。
             self._publisher.publish(event)
             if not self._store.mark_done(
-                task_id=entry.task_id,
+                task_run_id=entry.task_run_id,
                 worker_id=self._worker_id,
                 now=self._clock(),
             ):
                 logger.warning(
-                    'task %s finished but its lease was already lost',
-                    entry.task_id,
+                    'task run %s finished but its lease was already lost',
+                    entry.task_run_id,
                 )
         except Exception as exc:
-            logger.exception('execution of task %s failed', entry.task_id)
+            logger.exception(
+                'execution of task %s run %s failed',
+                entry.task_id,
+                entry.task_run_id,
+            )
             try:
                 self._store.mark_failed(
-                    task_id=entry.task_id,
+                    task_run_id=entry.task_run_id,
                     worker_id=self._worker_id,
                     error=f'{type(exc).__name__}: {exc}',
                     now=self._clock(),
                 )
             except Exception:
                 logger.exception(
-                    'failed to mark task %s as failed', entry.task_id
+                    'failed to mark task %s run %s as failed',
+                    entry.task_id,
+                    entry.task_run_id,
                 )
         return True
 

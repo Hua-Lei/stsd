@@ -2,7 +2,10 @@
 
 这里只保存排队和调度状态，不保存修订级执行结果。执行结论由 Worker 在
 内存里收集，随 ``TaskExecCompleted`` 事件交给下游；进程崩溃后租约过期，
-重新领取时整个任务重跑。
+重新领取时整个执行重跑。
+
+一次执行一行，``task_run_id`` 是主键；同一任务可以有多条排队或历史行，
+``task_id`` 只作为普通索引。
 '''
 
 from __future__ import annotations
@@ -47,8 +50,8 @@ class UTCDateTime(TypeDecorator):
 
 exec_queue = Table(
     'exec_queue', metadata,
-    Column('task_id', String, primary_key=True),
-    Column('task_run_id', String, nullable=False, unique=True),
+    Column('task_run_id', String, primary_key=True),
+    Column('task_id', String, nullable=False, index=True),
     Column('project_id', String, nullable=False, index=True),
     Column('status', String, nullable=False, index=True),
     Column('worker_id', String),
@@ -77,6 +80,8 @@ class ExecutionStore:
         self._engine = engine
 
     def create_schema(self) -> None:
+        '''建表；已有旧版 ``exec_queue`` 的主键不会被自动迁移。'''
+
         metadata.create_all(self._engine)
 
     def enqueue(
@@ -88,10 +93,7 @@ class ExecutionStore:
         created_by: str,
         now: datetime | None = None,
     ) -> QueueEntry:
-        '''插入一行待领取任务；同一 task_id 已存在时返回已有行。'''
-        current = self.get(task_id)
-        if current is not None:
-            return current
+        '''插入一次待领取执行；同一 task_run_id 重复投递时返回已有行。'''
 
         created_at = now or utc_now()
         values: dict[str, Any] = {
@@ -106,20 +108,37 @@ class ExecutionStore:
             with self._engine.begin() as connection:
                 connection.execute(exec_queue.insert().values(**values))
         except IntegrityError:
-            current = self.get(task_id)
+            current = self.get_run(task_run_id)
             if current is None:
                 raise
             return current
 
-        entry = self.get(task_id)
+        entry = self.get_run(task_run_id)
         if entry is None:  # pragma: no cover - 插入后必有一行
-            raise RuntimeError(f'queue row for {task_id!r} vanished')
+            raise RuntimeError(f'queue row for {task_run_id!r} vanished')
         return entry
 
-    def get(self, task_id: str) -> QueueEntry | None:
+    def get_run(self, task_run_id: str) -> QueueEntry | None:
         with self._engine.connect() as connection:
             row = connection.execute(
-                select(exec_queue).where(exec_queue.c.task_id == task_id)
+                select(exec_queue).where(
+                    exec_queue.c.task_run_id == task_run_id
+                )
+            ).first()
+        return None if row is None else _entry(row._mapping)
+
+    def get_latest_for_task(self, task_id: str) -> QueueEntry | None:
+        '''读取某任务最近一次入队的执行。'''
+
+        with self._engine.connect() as connection:
+            row = connection.execute(
+                select(exec_queue)
+                .where(exec_queue.c.task_id == task_id)
+                .order_by(
+                    exec_queue.c.created_at.desc(),
+                    exec_queue.c.task_run_id.desc(),
+                )
+                .limit(1)
             ).first()
         return None if row is None else _entry(row._mapping)
 
@@ -154,17 +173,20 @@ class ExecutionStore:
             row = connection.execute(
                 select(exec_queue)
                 .where(claimable)
-                .order_by(exec_queue.c.created_at, exec_queue.c.task_id)
+                .order_by(exec_queue.c.created_at, exec_queue.c.task_run_id)
                 .limit(1)
             ).first()
             if row is None:
                 return None
 
             mapping = row._mapping
-            task_id = mapping['task_id']
+            task_run_id = mapping['task_run_id']
             result = connection.execute(
                 update(exec_queue)
-                .where(exec_queue.c.task_id == task_id, claimable)
+                .where(
+                    exec_queue.c.task_run_id == task_run_id,
+                    claimable,
+                )
                 .values(
                     status='running',
                     worker_id=worker_id,
@@ -178,22 +200,22 @@ class ExecutionStore:
             if result.rowcount != 1:
                 return None
 
-        return self.get(task_id)
+        return self.get_run(task_run_id)
 
     def mark_done(
         self,
         *,
-        task_id: str,
+        task_run_id: str,
         worker_id: str,
         now: datetime | None = None,
     ) -> bool:
-        '''执行和事件都完成之后把任务标为 done，并记录发布时间。'''
+        '''执行和事件都完成之后把这次执行标为 done，并记录发布时间。'''
         current = now or utc_now()
         with self._engine.begin() as connection:
             result = connection.execute(
                 update(exec_queue)
                 .where(
-                    exec_queue.c.task_id == task_id,
+                    exec_queue.c.task_run_id == task_run_id,
                     exec_queue.c.worker_id == worker_id,
                     exec_queue.c.status == 'running',
                 )
@@ -210,18 +232,18 @@ class ExecutionStore:
     def mark_failed(
         self,
         *,
-        task_id: str,
+        task_run_id: str,
         worker_id: str,
         error: str,
         now: datetime | None = None,
     ) -> bool:
-        '''任务级失败；没有可发布的修订结果。'''
+        '''执行级失败；没有可发布的修订结果。'''
         current = now or utc_now()
         with self._engine.begin() as connection:
             result = connection.execute(
                 update(exec_queue)
                 .where(
-                    exec_queue.c.task_id == task_id,
+                    exec_queue.c.task_run_id == task_run_id,
                     exec_queue.c.worker_id == worker_id,
                     exec_queue.c.status == 'running',
                 )

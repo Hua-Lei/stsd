@@ -1,21 +1,35 @@
-interface ChevronProps {
-  open?: boolean
-}
+import type { SVGProps } from 'react'
 
-export function Chevron({ open = true }: ChevronProps) {
+export function CatIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg className={`chevron ${open ? '' : 'chevron--closed'}`} viewBox="0 0 20 20" aria-hidden="true">
-      <path d="m4 7 6 6 6-6" />
-    </svg>
-  )
-}
-
-export function UserAvatar() {
-  return (
-    <svg className="user-avatar" viewBox="0 0 52 52" aria-hidden="true">
-      <circle cx="26" cy="26" r="25" fill="white" />
-      <circle cx="26" cy="21" r="9" fill="currentColor" />
-      <path d="M5 43c3-11 12-17 21-17s18 6 21 17v9H5Z" fill="currentColor" />
+    <svg viewBox="0 0 64 58" fill="none" aria-hidden="true" {...props}>
+      <path
+        d="M10 27 13 4 27 17Q32 15 38 17L52 4 55 28Q61 35 57 45C51 57 14 57 7 46Q2 36 10 27Z"
+        fill="currentColor"
+        fillOpacity=".1"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+      <path
+        d="m15 21 1-10 8 8m17 0 8-8 1 11"
+        fill="#efb7bc"
+        fillOpacity=".5"
+        stroke="currentColor"
+        strokeOpacity=".5"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <circle cx="22" cy="33" r="2.5" fill="currentColor" />
+      <circle cx="42" cy="33" r="2.5" fill="currentColor" />
+      <circle cx="18" cy="40" r="4" fill="#efb7bc" fillOpacity=".38" />
+      <circle cx="46" cy="40" r="4" fill="#efb7bc" fillOpacity=".38" />
+      <path
+        d="m29 39 3 2 3-2m-3 2v3m0 0q-5 4-8 0m8 0q5 4 8 0M3 34l10 2M1 42l11-1m41-5 10-2m-10 7 10 1"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
     </svg>
   )
 }

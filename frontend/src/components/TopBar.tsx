@@ -1,44 +1,108 @@
-import { useState, type ChangeEvent } from 'react'
-import { Chevron, UserAvatar } from './Icons'
-
-interface TopBarProps {
-  query: string
-  onQueryChange: (value: string) => void
-  onNotice: (message: string) => void
+import { Avatar, Badge, Button, Dropdown, Popover, Tooltip } from 'antd'
+import {
+  AppstoreOutlined,
+  BellOutlined,
+  DownOutlined,
+  PlusOutlined,
+  QuestionCircleOutlined,
+  SettingOutlined,
+} from '@ant-design/icons'
+import type { Account, CreateKind } from '../types/platform'
+interface Props {
+  account: Account | null
+  allowAdd?: boolean
+  unreadCount: number
+  onAdd: (kind: CreateKind) => void
+  onNotifications: () => void
+  onHelp: () => void
+  onSettings: () => void
+  onLogin: () => void
 }
-
-export default function TopBar({ query, onQueryChange, onNotice }: TopBarProps) {
-  const [newMenuOpen, setNewMenuOpen] = useState(false)
-
+export default function TopBar({
+  account,
+  allowAdd = true,
+  unreadCount,
+  onAdd,
+  onNotifications,
+  onHelp,
+  onSettings,
+  onLogin,
+}: Props) {
   return (
     <header className="topbar">
-      <span className="brand">TestPlatform</span>
-      <div className="new-control">
-        <button className="new-button" aria-expanded={newMenuOpen} onClick={() => setNewMenuOpen(!newMenuOpen)}>
-          New <Chevron />
-        </button>
-        {newMenuOpen && (
-          <div className="new-menu">
-            {['Section', 'Test Point'].map((label) => (
-              <button key={label} onClick={() => { setNewMenuOpen(false); onNotice(`New ${label}：当前为本地页面演示。`) }}>
-                New {label}
-              </button>
-            ))}
-          </div>
+      <a href="#welcome" className="brand" aria-label="TestFlow 欢迎页">
+        <span className="brand-icon">
+          <AppstoreOutlined aria-hidden="true" />
+        </span>
+        <strong>
+          Test<span>Flow</span>
+        </strong>
+      </a>
+      {allowAdd && (
+        <Dropdown
+          menu={{
+            items: [
+              { key: 'project', label: '项目' },
+              { key: 'task', label: '任务' },
+              { key: 'case', label: '用例' },
+              { key: 'document', label: '需求 / 接口文档' },
+            ],
+            onClick: ({ key }) => onAdd(key as CreateKind),
+          }}
+          trigger={['click']}
+        >
+          <Button className="global-add" icon={<PlusOutlined aria-hidden="true" />}>
+            添加 <DownOutlined aria-hidden="true" />
+          </Button>
+        </Dropdown>
+      )}
+      <div className="topbar-tools">
+        <span className="demo-badge">
+          <i />
+          本地演示
+        </span>
+        <Tooltip title="通知中心">
+          <Badge dot={unreadCount > 0} offset={[-5, 5]}>
+            <Button
+              type="text"
+              aria-label="通知中心"
+              icon={<BellOutlined aria-hidden="true" />}
+              onClick={onNotifications}
+            />
+          </Badge>
+        </Tooltip>
+        <Tooltip title="帮助文档">
+          <Button
+            type="text"
+            aria-label="帮助文档"
+            icon={<QuestionCircleOutlined aria-hidden="true" />}
+            onClick={onHelp}
+          />
+        </Tooltip>
+        {account ? (
+          <Popover
+            trigger="click"
+            placement="bottomRight"
+            content={
+              <div className="account-popover">
+                <Avatar size={42}>{account.name.slice(0, 1)}</Avatar>
+                <strong>{account.name}</strong>
+                <span>{account.email}</span>
+                <Button icon={<SettingOutlined aria-hidden="true" />} onClick={onSettings}>
+                  设置
+                </Button>
+              </div>
+            }
+          >
+            <button className="avatar-button" aria-label="账户信息">
+              <Avatar size={32} className="user-avatar">
+                {account.name.slice(0, 1)}
+              </Avatar>
+            </button>
+          </Popover>
+        ) : (
+          <Button onClick={onLogin}>登录</Button>
         )}
-      </div>
-      <div className="search-box">
-        <input
-          aria-label="搜索用例"
-          placeholder="Search ..."
-          value={query}
-          onChange={(event: ChangeEvent<HTMLInputElement>) => onQueryChange(event.target.value)}
-        />
-        {query && <button className="search-clear" aria-label="清空搜索" onClick={() => onQueryChange('')}>×</button>}
-      </div>
-      <div className="account-tools">
-        <button className="help-button" aria-label="查看用例库帮助" onClick={() => onNotice('点击名称查看详情；勾选用于批量选择。蓝色为 Frozen，红色为 In revision。')}>?</button>
-        <button className="avatar-button" aria-label="当前用户" onClick={() => onNotice('本地演示用户：Annie')}><UserAvatar /></button>
       </div>
     </header>
   )

@@ -1,0 +1,250 @@
+{
+  "baseUrl": "https://demo.testflow.local",
+  "createdAt": "2026-12-01 10:00:00",
+  "members": [
+    {
+      "name": "Annie",
+      "email": "annie@example.test"
+    },
+    {
+      "name": "Hua",
+      "email": "hua@example.test"
+    },
+    {
+      "name": "Lin",
+      "email": "lin@example.test"
+    }
+  ],
+  "versions": [
+    {
+      "id": "v1.2",
+      "createdAt": "2026-12-04 09:00:00",
+      "requirements": [
+        {
+          "id": "req12",
+          "name": "用户与订单服务需求说明.md",
+          "text": "# 用户与订单服务需求说明\n\n## 1. 项目概述\n为用户管理和订单流转提供可验证的接口服务。所有页面中的请求、账号和结果均为展示用的示例数据。\n\n## 2. 用户管理\n支持用户列表查询、新增、修改和删除。列表接口支持分页，用户邮箱应符合格式要求。\n\n### 2.1 分页与检索\n默认每页返回20条数据，page从1开始。无匹配结果时返回空列表，并保留总数与分页信息。\n\n### 2.2 资料维护\n更新用户资料后应能够查询到最新数据。删除用户后再次访问应返回明确的不存在提示。\n\n## 3. 鉴权与权限\n有效令牌可以访问个人资料，过期令牌应返回401。错误响应应提供可理解的原因。\n\n## 4. 订单管理\n订单创建后可以查询详情。未支付订单允许取消，重复支付应被拒绝。\n\n## 5. 验收关注点\n重点检查正常请求、参数边界、异常响应和数据一致性。"
+        }
+      ],
+      "openapi": {
+        "openapi": "3.0.3",
+        "info": {
+          "title": "用户与订单服务",
+          "version": "1.2.0"
+        },
+        "paths": {
+          "/api/users": {
+            "get": {
+              "summary": "查询用户列表",
+              "tags": ["用户管理"],
+              "parameters": [
+                {
+                  "name": "page",
+                  "in": "query",
+                  "required": false,
+                  "schema": {
+                    "type": "integer"
+                  }
+                },
+                {
+                  "name": "pageSize",
+                  "in": "query",
+                  "schema": {
+                    "type": "integer"
+                  }
+                }
+              ],
+              "responses": {
+                "200": {
+                  "description": "成功返回用户列表"
+                }
+              }
+            },
+            "post": {
+              "summary": "新增用户",
+              "tags": ["用户管理"],
+              "requestBody": {
+                "description": "用户名和邮箱"
+              },
+              "responses": {
+                "201": {
+                  "description": "用户创建成功"
+                }
+              }
+            }
+          },
+          "/api/users/{id}": {
+            "patch": {
+              "summary": "修改用户资料",
+              "tags": ["用户管理"],
+              "parameters": [
+                {
+                  "name": "id",
+                  "in": "path",
+                  "required": true,
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ],
+              "responses": {
+                "200": {
+                  "description": "用户信息已更新"
+                }
+              }
+            },
+            "delete": {
+              "summary": "删除用户",
+              "tags": ["用户管理"],
+              "responses": {
+                "204": {
+                  "description": "删除成功"
+                }
+              }
+            }
+          },
+          "/api/profile": {
+            "get": {
+              "summary": "查看个人资料",
+              "tags": ["鉴权与权限"],
+              "responses": {
+                "200": {
+                  "description": "返回当前用户"
+                },
+                "401": {
+                  "description": "令牌无效"
+                }
+              }
+            }
+          },
+          "/api/orders": {
+            "post": {
+              "summary": "创建订单",
+              "tags": ["订单管理"],
+              "responses": {
+                "201": {
+                  "description": "订单已创建"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "v1.1",
+      "createdAt": "2026-12-02 10:00:00",
+      "requirements": [
+        {
+          "id": "req11",
+          "name": "服务需求说明 v1.1.md",
+          "text": "# 用户与订单服务需求说明\n\n## 1. 项目概述\n为用户管理和订单流转提供可验证的接口服务。所有页面中的请求、账号和结果均为展示用的示例数据。\n\n## 2. 用户管理\n支持用户列表查询、新增、修改和删除。列表接口支持分页，用户邮箱应符合格式要求。\n\n### 2.1 分页与检索\n默认每页返回10条数据，page从1开始。无匹配结果时返回空列表，并保留总数与分页信息。\n\n### 2.2 资料维护\n更新用户资料后应能够查询到最新数据。删除用户后再次访问应返回明确的不存在提示。\n\n## 3. 鉴权与权限\n有效令牌可以访问个人资料，过期令牌应返回401。错误响应应提供可理解的原因。\n\n## 4. 订单管理\n订单创建后可以查询详情。未支付订单允许取消，重复支付应被拒绝。\n\n## 5. 验收关注点\n重点检查正常请求、参数边界、异常响应和数据一致性。"
+        }
+      ],
+      "openapi": {
+        "openapi": "3.0.3",
+        "info": {
+          "title": "用户与订单服务",
+          "version": "1.1.0"
+        },
+        "paths": {
+          "/api/users": {
+            "get": {
+              "summary": "查询用户列表",
+              "tags": ["用户管理"],
+              "parameters": [
+                {
+                  "name": "page",
+                  "in": "query",
+                  "required": false,
+                  "schema": {
+                    "type": "integer"
+                  }
+                },
+                {
+                  "name": "pageSize",
+                  "in": "query",
+                  "schema": {
+                    "type": "integer"
+                  }
+                }
+              ],
+              "responses": {
+                "200": {
+                  "description": "成功返回用户列表"
+                }
+              }
+            },
+            "post": {
+              "summary": "新增用户",
+              "tags": ["用户管理"],
+              "requestBody": {
+                "description": "用户名和邮箱"
+              },
+              "responses": {
+                "201": {
+                  "description": "用户创建成功"
+                }
+              }
+            }
+          },
+          "/api/users/{id}": {
+            "patch": {
+              "summary": "修改用户资料",
+              "tags": ["用户管理"],
+              "parameters": [
+                {
+                  "name": "id",
+                  "in": "path",
+                  "required": true,
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ],
+              "responses": {
+                "200": {
+                  "description": "用户信息已更新"
+                }
+              }
+            },
+            "delete": {
+              "summary": "删除用户",
+              "tags": ["用户管理"],
+              "responses": {
+                "204": {
+                  "description": "删除成功"
+                }
+              }
+            }
+          },
+          "/api/profile": {
+            "get": {
+              "summary": "查看个人资料",
+              "tags": ["鉴权与权限"],
+              "responses": {
+                "200": {
+                  "description": "返回当前用户"
+                },
+                "401": {
+                  "description": "令牌无效"
+                }
+              }
+            }
+          },
+          "/api/orders": {
+            "post": {
+              "summary": "创建订单",
+              "tags": ["订单管理"],
+              "responses": {
+                "201": {
+                  "description": "订单已创建"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

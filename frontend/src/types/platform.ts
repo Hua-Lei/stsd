@@ -1,0 +1,82 @@
+import type { JsonObject, LibraryData } from './library'
+export type PageId =
+  'welcome' | 'start' | 'auth' | 'help' | 'project' | 'library' | 'tasks' | 'ai' | 'settings'
+export type CreateKind = 'project' | 'task' | 'case' | 'document'
+export interface Account {
+  name: string
+  email: string
+  avatar?: string
+}
+export interface DocumentAsset {
+  id: string
+  name: string
+  text: string
+}
+export interface ProjectVersion {
+  id: string
+  createdAt: string
+  requirements: DocumentAsset[]
+  openapi: JsonObject
+}
+export interface Member {
+  name: string
+  email: string
+}
+export interface RunItem {
+  id: string
+  name: string
+  revision: number
+  status: 'passed' | 'failed' | 'error' | 'not_run'
+  duration: number
+  output: string
+  request: JsonObject
+}
+export interface DemoRun {
+  id: string
+  taskId: string
+  taskName: string
+  projectVersion: string
+  createdAt: string
+  status: 'running' | 'done'
+  results: RunItem[]
+  analysis?: string
+}
+export interface ProjectWorkspace {
+  id: string
+  name: string
+  baseUrl: string
+  createdAt: string
+  owner: string
+  members: Member[]
+  versions: ProjectVersion[]
+  library: LibraryData
+  runs: DemoRun[]
+}
+export interface Notice {
+  id: string
+  title: string
+  detail: string
+  page: PageId
+  projectId?: string
+  targetId?: string
+  createdAt: string
+  read: boolean
+  kind: 'success' | 'info' | 'error'
+}
+export interface Preferences {
+  navWidth: number
+  notifyTasks: boolean
+  notifyAI: boolean
+  notifyUpdates: boolean
+  modelName: string
+  modelUrl: string
+  promptTemplates: { id: string; name: string; text: string }[]
+}
+export interface PlatformState {
+  schemaVersion: 1
+  projects: ProjectWorkspace[]
+  activeProjectId: string
+  account: Account | null
+  notifications: Notice[]
+  preferences: Preferences
+}

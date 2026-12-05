@@ -32,6 +32,8 @@ runs = Table(
     metadata,
     Column("run_id", String, primary_key=True),
     Column("task_id", String, nullable=False, index=True),
+    Column("task_name", String, nullable=False, default=""),
+    Column("project_version", String, nullable=False, default=""),
     Column("received_at", UTCDateTime, nullable=False),
 )
 
@@ -47,6 +49,7 @@ run_results = Table(
     Column("position", Integer, nullable=False),
     Column("testpoint_id", String, nullable=False),
     Column("revision_ver", Integer, nullable=False),
+    Column("testpoint_name", String, nullable=False, default=""),
     Column(
         "status",
         Enum(

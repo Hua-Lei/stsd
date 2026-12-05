@@ -31,12 +31,17 @@ def record_task_results(
                 result.status,
                 result.output,
                 result.duration_ms,
+                command.testpoint_names.get(
+                    (result.testpoint_id, result.revision_ver), ""
+                ),
             )
             for position, result in enumerate(command.results)
         ]
         run = RunRecord.create(
             run_id=command.run_id,
             task_id=command.task_id,
+            task_name=command.task_name or command.task_id,
+            project_version=command.project_version,
             results=records,
         )
         uow.runs.add(run)

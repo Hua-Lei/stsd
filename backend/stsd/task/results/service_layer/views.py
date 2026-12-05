@@ -13,6 +13,7 @@ class RevisionResultView:
     position: int
     testpoint_id: str
     revision_ver: int
+    testpoint_name: str
     status: str
     output: str
     duration_ms: float
@@ -22,6 +23,8 @@ class RevisionResultView:
 class RunSummary:
     run_id: str
     task_id: str
+    task_name: str
+    project_version: str
     received_at: str | None
     counts: dict[str, int]
 
@@ -35,6 +38,8 @@ def summary(run: RunRecord) -> RunSummary:
     return RunSummary(
         run_id=run.run_id,
         task_id=run.task_id,
+        task_name=run.task_name,
+        project_version=run.project_version,
         received_at=to_iso(run.received_at),
         counts=run.counts(),
     )
@@ -52,6 +57,7 @@ def detail(run: RunRecord) -> RunView:
                 position=result.position,
                 testpoint_id=result.testpoint_id,
                 revision_ver=result.revision_ver,
+                testpoint_name=result.testpoint_name,
                 status=result.status.value,
                 output=result.output,
                 duration_ms=result.duration_ms,

@@ -28,7 +28,12 @@ from .domain.errors import (
     TaskNotLocked,
 )
 from .domain.model import Status, Task, TaskItem
-from .ports import ProjectVersionLookup, RevisionKey, TestPointCatalog
+from .ports import (
+    FrozenRevision,
+    ProjectVersionLookup,
+    RevisionKey,
+    TestPointCatalog,
+)
 from .service_layer.service import (
     add_items,
     create_task,
@@ -65,6 +70,7 @@ __all__ = [
     "CreateTaskResult",
     "DuplicateItem",
     "EmptyTask",
+    "FrozenRevision",
     "GetTask",
     "InvalidArgument",
     "ListTasks",

@@ -30,7 +30,7 @@ from ..domain.errors import (
     TaskNotFound,
 )
 from ..domain.model import Status, Task, normalize_project_version
-from ..ports import ProjectVersionLookup
+from ..ports import FrozenRevision, ProjectVersionLookup, TestPointCatalog
 from . import views
 from .unit_of_work import AbstractUnitOfWork
 
@@ -71,7 +71,7 @@ def rename_task(
         uow.tasks.save(task)
         uow.commit()
         return views.RenameTaskResult(
-            task_id=task.task_id, title=task.title
+            task_id=task.task_id, title=task.title, rev=task.rev
         )
 
 
@@ -135,9 +135,9 @@ def add_items(
         task.ensure_draft()
 
         existing = {item.testpoint_id for item in task.items}
-        latest = uow.testpoints.latest_frozen(task.project_id, ids)
+        latest = _latest_frozen(uow.testpoints, task.project_id, ids)
 
-        accepted: list[tuple[str, int]] = []
+        accepted: list[tuple[str, int, str]] = []
         rejected: list[views.RejectedItem] = []
         seen: set[str] = set()
         for testpoint_id in ids:
@@ -150,8 +150,9 @@ def add_items(
                     views.RejectedItem(testpoint_id, "NOT_FOUND")
                 )
             else:
+                frozen = latest[testpoint_id]
                 accepted.append(
-                    (testpoint_id, latest[testpoint_id])
+                    (testpoint_id, frozen.revision_ver, frozen.name)
                 )
             seen.add(testpoint_id)
 
@@ -242,6 +243,24 @@ def _require_task(uow: AbstractUnitOfWork, task_id: str) -> Task:
     if task is None:
         raise TaskNotFound(task_id)
     return task
+
+
+def _latest_frozen(
+    catalog: TestPointCatalog,
+    project_id: str,
+    testpoint_ids: Sequence[str],
+) -> dict[str, FrozenRevision]:
+    """优先读取带标题的目录实现，旧实现只给修订号时标题留空。"""
+
+    loader = getattr(catalog, "latest_frozen_details", None)
+    if callable(loader):
+        return dict(loader(project_id, testpoint_ids))
+    return {
+        testpoint_id: FrozenRevision(revision_ver=revision_ver)
+        for testpoint_id, revision_ver in catalog.latest_frozen(
+            project_id, testpoint_ids
+        ).items()
+    }
 
 
 def _normalize_ids(

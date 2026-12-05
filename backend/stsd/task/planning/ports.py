@@ -7,9 +7,18 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 RevisionKey = tuple[str, int]
+
+
+@dataclass(frozen=True)
+class FrozenRevision:
+    """可加入任务的冻结修订：修订号与冻结时的标题。"""
+
+    revision_ver: int
+    name: str = ""
 
 
 class ProjectVersionLookup(Protocol):
@@ -24,6 +33,10 @@ class TestPointCatalog(Protocol):
     ``latest_frozen`` 只返回该项目下有已冻结修订的测试点；``frozen_refs``
     只返回该项目中确实存在且仍处于冻结状态的引用。调用方据此判断加入或
     锁定是否成立，并保证任务不会引用其他项目的测试点。
+
+    适配器如果可以一并提供冻结时的标题，可额外实现
+    ``latest_frozen_details(project_id, ids) -> dict[str, FrozenRevision]``；
+    规划会优先使用它，否则标题快照留空。
     """
 
     def latest_frozen(

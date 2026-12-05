@@ -59,6 +59,7 @@ task_items = Table(
     ),
     Column("testpoint_id", String, primary_key=True),
     Column("revision_ver", Integer, nullable=False),
+    Column("name", String, nullable=False, default=""),
     Column("seq", Integer, nullable=False),
     UniqueConstraint("task_id", "seq", name="uq_task_items_seq"),
 )

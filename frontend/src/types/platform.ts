@@ -38,6 +38,7 @@ export interface DemoRun {
   projectVersion: string
   createdAt: string
   status: 'running' | 'done'
+  executionStatus?: 'pending' | 'running' | 'done' | 'failed'
   results: RunItem[]
   counts?: {
     total?: number

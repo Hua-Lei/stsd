@@ -2,6 +2,7 @@ import { request, type RequestOptions } from '../../api/http'
 import type {
   AddItemsResult,
   CreateTaskResult,
+  ExecutionStatus,
   LockTaskResult,
   RemoveItemsResult,
   RenameTaskResult,
@@ -112,6 +113,20 @@ export function startTask(
     method: 'POST',
     actorId,
   })
+}
+
+export function getLatestExecution(
+  projectId: string,
+  taskId: string,
+  options: RequestOptions = {},
+): Promise<ExecutionStatus> {
+  return request<ExecutionStatus>(
+    `${taskPath(projectId, taskId)}/executions/latest`,
+    {
+      ...options,
+      method: 'GET',
+    },
+  )
 }
 
 export function listRuns(

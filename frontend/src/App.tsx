@@ -648,6 +648,7 @@ export default function App() {
       projectVersion: task.projectVersion ?? project.versions[0]?.id ?? '',
       createdAt: now(),
       status: 'running',
+      executionStatus: 'pending',
       results: [],
       counts: { total: 0, passed: 0, failed: 0, error: 0, not_run: 0 },
     }
@@ -661,19 +662,48 @@ export default function App() {
     }))
     const hideLoading = message.loading('任务已提交，等待执行结果…', 0)
     try {
-      const view = await startTaskAndWait(
+      const result = await startTaskAndWait(
         project.id,
         task.id,
         state.account?.email || 'web-console',
         knownRunIds,
+        (status) => {
+          setState((current) => ({
+            ...current,
+            projects: current.projects.map((item) =>
+              item.id === project.id
+                ? {
+                    ...item,
+                    runs: item.runs.map((entry) =>
+                      entry.id === placeholderId
+                        ? { ...entry, executionStatus: status.status }
+                        : entry,
+                    ),
+                  }
+                : item,
+            ),
+          }))
+        },
       )
       hideLoading()
-      if (!view) {
+      if (!result) {
         removePendingRun(project.id, placeholderId)
         void message.warning('已提交执行，但暂未收到结果，请稍后刷新')
         return
       }
-      const run = toDemoRun(view)
+      if (result.status.status === 'failed') {
+        removePendingRun(project.id, placeholderId)
+        void message.error(
+          `执行失败：${result.status.last_error ?? '未知错误'}`,
+        )
+        return
+      }
+      if (!result.run) {
+        removePendingRun(project.id, placeholderId)
+        void message.warning('执行已结束，但暂未取到结果明细')
+        return
+      }
+      const run = toDemoRun(result.run)
       setState((current) => ({
         ...current,
         projects: current.projects.map((item) =>

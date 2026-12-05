@@ -1,8 +1,21 @@
 import { request } from '../../api/http'
 import type { LocalTask } from '../../types/library'
 import type { DemoRun, RunItem } from '../../types/platform'
-import { getRun, getTask, listRuns, listTasks, startTask } from './api'
-import type { RunSummary, RunView, TaskSummary, TaskView } from './types'
+import {
+  getLatestExecution,
+  getRun,
+  getTask,
+  listRuns,
+  listTasks,
+  startTask,
+} from './api'
+import type {
+  ExecutionStatus,
+  RunSummary,
+  RunView,
+  TaskSummary,
+  TaskView,
+} from './types'
 
 /** 判断项目是否已经存在于后端；网络或 404 都视为尚未接入。 */
 export async function projectExists(projectId: string): Promise<boolean> {
@@ -83,6 +96,7 @@ export function toDemoRunSummary(summary: RunSummary): DemoRun {
     projectVersion: summary.project_version,
     createdAt: summary.received_at ?? '',
     status: 'done',
+    executionStatus: 'done',
     counts: summary.counts,
     results: [],
   }
@@ -96,6 +110,7 @@ export function toDemoRun(view: RunView): DemoRun {
     projectVersion: view.project_version,
     createdAt: view.received_at ?? '',
     status: 'done',
+    executionStatus: 'done',
     counts: view.counts,
     results: view.results.map((result) => ({
       id: result.testpoint_id,
@@ -109,30 +124,46 @@ export function toDemoRun(view: RunView): DemoRun {
   }
 }
 
+export interface TaskExecutionWait {
+  status: ExecutionStatus
+  run: RunView | null
+}
+
 /**
- * 启动已锁定的任务并等待新执行记录出现。
- * 后端 start 是异步的且不返回 run_id，因此这里轮询该任务的执行记录。
+ * 启动已锁定的任务并等待新执行出现。
+ * 状态轮询走 executions/latest；只有 done 才去取执行结果。
  */
 export async function startTaskAndWait(
   projectId: string,
   taskId: string,
   actorId: string,
   knownRunIds: string[],
-  timeoutMs = 90_000,
-): Promise<RunView | null> {
+  onStatus?: (status: ExecutionStatus) => void,
+  timeoutMs = 180_000,
+): Promise<TaskExecutionWait | null> {
   await startTask(projectId, taskId, actorId)
   const known = new Set(knownRunIds)
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    await sleep(1_500)
-    let runs: RunSummary[]
+    await sleep(1_000)
+    let status: ExecutionStatus
     try {
-      runs = await listRuns(taskId, 50)
+      status = await getLatestExecution(projectId, taskId)
     } catch {
       continue
     }
-    const fresh = runs.find((run) => !known.has(run.run_id))
-    if (fresh) return getRun(fresh.run_id)
+    if (known.has(status.task_run_id)) continue
+    onStatus?.(status)
+    if (status.status === 'failed') {
+      return { status, run: null }
+    }
+    if (status.status === 'done') {
+      try {
+        return { status, run: await getRun(status.task_run_id) }
+      } catch {
+        continue
+      }
+    }
   }
   return null
 }

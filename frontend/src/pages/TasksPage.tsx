@@ -106,7 +106,7 @@ export default function TasksPage({
     detail = tab === '任务' ? !!task : !!run,
     item = run?.results.find((r) => r.id === itemId) ?? run?.results[0]
   useEffect(() => {
-    if (!run || run.results.length) return
+    if (!run || run.status !== 'done' || run.results.length) return
     if (requestedRuns.current.has(run.id)) return
     requestedRuns.current.add(run.id)
     onLoadRun(run.id)
@@ -469,7 +469,9 @@ export default function TasksPage({
                           }
                         >
                           {r.status === 'running'
-                            ? '执行中'
+                            ? r.executionStatus === 'pending'
+                              ? '排队中'
+                              : '执行中'
                             : `${runCounts(r).passed}/${r.counts?.total ?? r.results.length} 通过`}
                         </Tag>
                       </button>
@@ -524,7 +526,14 @@ export default function TasksPage({
                       {
                         key: 'status',
                         label: '执行状态',
-                        children: run.status === 'done' ? '已完成' : '执行中',
+                        children:
+                          run.status === 'done'
+                            ? '已完成'
+                            : run.executionStatus === 'pending'
+                              ? '排队中'
+                              : run.executionStatus === 'failed'
+                                ? '失败'
+                                : '执行中',
                       },
                       { key: 'task', label: '任务编号', children: run.taskId },
                     ]}

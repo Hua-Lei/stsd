@@ -65,6 +65,19 @@ export interface StartTaskResult {
   status: string
 }
 
+export type ExecutionStatusValue = 'pending' | 'running' | 'done' | 'failed'
+
+export interface ExecutionStatus {
+  task_run_id: string
+  task_id: string
+  project_id: string
+  status: ExecutionStatusValue
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  last_error: string | null
+}
+
 export type RunStatus = 'passed' | 'failed' | 'error' | 'not_run'
 
 export interface RunCounts {

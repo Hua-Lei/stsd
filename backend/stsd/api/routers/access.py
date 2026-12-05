@@ -24,7 +24,6 @@ from stsd.access import (
     UserView,
 )
 from stsd.api.deps import ActorDep, ContextDep
-from stsd.api.errors import ApiError
 from stsd.api.schemas import (
     ERROR_RESPONSES,
     AddProjectMemberRequest,
@@ -96,27 +95,11 @@ def add_project_member(
     context: ContextDep,
     actor: ActorDep,
 ) -> ProjectMemberView:
-    user_info = None
-    if payload.name is not None:
-        if payload.email is None or not payload.email.strip():
-            raise ApiError(
-                422,
-                'INVALID_ARGUMENT',
-                'email is required when name is provided',
-            )
-        user_info = UserInfo(name=payload.name, email=payload.email)
-    elif payload.email is not None:
-        raise ApiError(
-            422,
-            'INVALID_ARGUMENT',
-            'name is required when email is provided',
-        )
     return context.access.add_user_to_project(
         AddUserToProject(
             actor_id=actor,
             project_id=project_id,
             target_user_id=payload.user_id,
-            user_info=user_info,
         )
     )
 

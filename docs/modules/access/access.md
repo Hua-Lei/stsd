@@ -7,7 +7,7 @@
 *   `CreateUser(actor_id, user_info)`，`user_info` 包含非空的 `name` 和可选的 `email`
 *   `CreateProject(actor_id, project_name, web_config)`，`web_config` 必须是可 JSON 序列化的对象
 *   `AddProjectVersion(actor_id, project_id, proj_ver, docs)`，`docs` 是文档列表，每份文档包含类型 `kind`（`requirements` 表示需求文档，`openapi` 表示接口文档）和非空原文 `text`；可以为空列表
-*   `AddUserToProject(actor_id, project_id, target_user_id, user_info=None)`：用户不存在且提供 `user_info` 时，在同一事务内创建用户再加入项目；用户已存在时沿用已有资料，不覆盖。重复添加按幂等处理，返回已有的成员关系
+*   `AddUserToProject(actor_id, project_id, target_user_id)`：用户必须已经存在；重复添加按幂等处理，返回已有的成员关系
 *   `RemoveUserFromProject(actor_id, project_id, target_user_id)`：只删除成员关系，不删除用户；关系不存在时按幂等处理，返回 `removed=False`
 
 ## 读接口
@@ -41,5 +41,4 @@
 3.  用例库确认项目版本是否存在时，通过 `ProjectVersionLookup` 端口调用 `get_project_version`；
 4.  创建项目不会自动把创建者加入项目成员，成员关系只由 `AddUserToProject` 建立。
 5.  `actor_id` 只用于记录操作者，不做成员或权限校验。
-6.  `AddUserToProject` 携带 `user_info` 时只用于创建缺失用户；不会更新已存在用户的姓名或邮箱。
-7.  `RemoveUserFromProject` 不移除用户本身，也不影响该用户在其他项目中的成员关系。
+6.  `RemoveUserFromProject` 不移除用户本身，也不影响该用户在其他项目中的成员关系。

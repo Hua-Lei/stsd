@@ -52,11 +52,9 @@ class AddProjectVersionRequest(RequestBody):
 
 
 class AddProjectMemberRequest(RequestBody):
-    '''把用户加入项目；用户不存在时可携带姓名和邮箱一起创建。'''
+    '''把已有用户加入项目。'''
 
     user_id: str
-    name: str | None = None
-    email: str | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -39,6 +39,13 @@ export interface DemoRun {
   createdAt: string
   status: 'running' | 'done'
   results: RunItem[]
+  counts?: {
+    total?: number
+    passed?: number
+    failed?: number
+    error?: number
+    not_run?: number
+  }
   analysis?: string
 }
 export interface ProjectWorkspace {

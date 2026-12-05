@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   App,
   Button,
@@ -51,29 +51,37 @@ export function ResultTag({ status }: { status: RunItem['status'] }) {
 }
 function runCounts(run: DemoRun) {
   return {
-    passed: run.results.filter((r) => r.status === 'passed').length,
-    failed: run.results.filter((r) => r.status === 'failed').length,
-    error: run.results.filter((r) => r.status === 'error').length,
-    not_run: run.results.filter((r) => r.status === 'not_run').length,
+    passed: run.counts?.passed ?? run.results.filter((r) => r.status === 'passed').length,
+    failed: run.counts?.failed ?? run.results.filter((r) => r.status === 'failed').length,
+    error: run.counts?.error ?? run.results.filter((r) => r.status === 'error').length,
+    not_run: run.counts?.not_run ?? run.results.filter((r) => r.status === 'not_run').length,
   }
 }
 interface Props {
   project: ProjectWorkspace
   targetId?: string
-  onChange: (project: ProjectWorkspace) => void
   onCreate: () => void
   onRun: (id: string) => void
   onAnalyze: (run: DemoRun) => void
   onCase: (id: string) => void
+  onRenameTask: (taskId: string, title: string) => void
+  onLockTask: (taskId: string) => void
+  onAddItems: (taskId: string, testpointIds: string[]) => void
+  onRemoveItems: (taskId: string, testpointIds: string[]) => void
+  onLoadRun: (runId: string) => void
 }
 export default function TasksPage({
   project,
   targetId,
-  onChange,
   onCreate,
   onRun,
   onAnalyze,
   onCase,
+  onRenameTask,
+  onLockTask,
+  onAddItems,
+  onRemoveItems,
+  onLoadRun,
 }: Props) {
   const targetRun = project.runs.find((r) => r.id === targetId),
     [tab, setTab] = useState(targetRun ? '执行记录' : '任务'),
@@ -91,21 +99,18 @@ export default function TasksPage({
     [newPoints, setNewPoints] = useState<string[]>([]),
     [removeIds, setRemoveIds] = useState<React.Key[]>([]),
     [form] = Form.useForm(),
-    { message, modal } = App.useApp()
+    { message, modal } = App.useApp(),
+    requestedRuns = useRef(new Set<string>())
   const task = project.library.tasks.find((t) => t.id === taskId),
     run = project.runs.find((r) => r.id === runId),
     detail = tab === '任务' ? !!task : !!run,
     item = run?.results.find((r) => r.id === itemId) ?? run?.results[0]
-  function updateTask(change: (task: LocalTask) => LocalTask) {
-    if (!task) return
-    onChange({
-      ...project,
-      library: {
-        ...project.library,
-        tasks: project.library.tasks.map((t) => (t.id === task.id ? change(t) : t)),
-      },
-    })
-  }
+  useEffect(() => {
+    if (!run || run.results.length) return
+    if (requestedRuns.current.has(run.id)) return
+    requestedRuns.current.add(run.id)
+    onLoadRun(run.id)
+  }, [run, onLoadRun])
   function lock() {
     if (!task) return
     if (!task.snapshots?.length) {
@@ -116,7 +121,7 @@ export default function TasksPage({
       title: '锁定任务清单？',
       content: '锁定后清单及引用的修订不再修改，可以反复执行并查看每次的独立记录。',
       okText: '确认锁定',
-      onOk: () => updateTask((t) => ({ ...t, status: 'locked' })),
+      onOk: () => onLockTask(task.id),
     })
   }
   function showRun(id: string) {
@@ -149,7 +154,9 @@ export default function TasksPage({
       width: 90,
       render: (_: unknown, t: LocalTask) => {
         const last = project.runs.find((r) => r.taskId === t.id)
-        return last ? `${runCounts(last).passed}/${last.results.length}` : '—'
+        return last
+          ? `${runCounts(last).passed}/${last.counts?.total ?? last.results.length}`
+          : '—'
       },
     },
   ]
@@ -157,7 +164,11 @@ export default function TasksPage({
     { title: '执行编号', dataIndex: 'id', width: 115 },
     { title: '所属任务', dataIndex: 'taskName', width: 200 },
     { title: '记录时间', dataIndex: 'createdAt', width: 170 },
-    { title: '总数', width: 60, render: (_: unknown, r: DemoRun) => r.results.length },
+    {
+      title: '总数',
+      width: 60,
+      render: (_: unknown, r: DemoRun) => r.counts?.total ?? r.results.length,
+    },
     ...(['passed', 'failed', 'error', 'not_run'] as const).map((s) => ({
       title: resultLabels[s],
       width: 65,
@@ -290,13 +301,13 @@ export default function TasksPage({
           )}
           <footer className="table-footer">
             {tab === '任务'
-              ? `已选择 ${selected.length} 项 · 右键条目查看详情`
+              ? `已选择 ${selected.length} 项 · 点击条目查看详情`
               : '每次执行保留独立的配置与结果快照'}
-            <span>本地演示数据</span>
           </footer>
         </section>
         {detail && (
           <section
+            key={tab === '任务' ? taskId : runId}
             className="glass-card task-detail-panel"
             aria-label={tab === '任务' ? '任务详细信息' : '执行记录详细信息'}
           >
@@ -362,7 +373,11 @@ export default function TasksPage({
                           items={[
                             { key: 'version', label: '项目版本', children: task.projectVersion },
                             { key: 'created', label: '创建时间', children: task.createdAt },
-                            { key: 'revision', label: '清单修订', children: `r${task.revision}` },
+                            {
+                              key: 'revision',
+                              label: '清单修订',
+                              children: `r${task.revision ?? 0}`,
+                            },
                           ]}
                         />
                       ),
@@ -390,12 +405,7 @@ export default function TasksPage({
                       icon={<DeleteOutlined aria-hidden="true" />}
                       disabled={task.status === 'locked' || !removeIds.length}
                       onClick={() => {
-                        updateTask((t) => ({
-                          ...t,
-                          pointIds: t.pointIds.filter((id) => !removeIds.includes(id)),
-                          snapshots: t.snapshots?.filter((s) => !removeIds.includes(s.id)),
-                          revision: (t.revision ?? 1) + 1,
-                        }))
+                        onRemoveItems(task.id, removeIds.map(String))
                         setRemoveIds([])
                       }}
                     >
@@ -452,14 +462,15 @@ export default function TasksPage({
                           color={
                             r.status === 'running'
                               ? 'processing'
-                              : runCounts(r).passed === r.results.length
+                              : runCounts(r).passed ===
+                                  (r.counts?.total ?? r.results.length)
                                 ? 'success'
                                 : 'warning'
                           }
                         >
                           {r.status === 'running'
                             ? '执行中'
-                            : `${runCounts(r).passed}/${r.results.length} 通过`}
+                            : `${runCounts(r).passed}/${r.counts?.total ?? r.results.length} 通过`}
                         </Tag>
                       </button>
                     ))}
@@ -609,7 +620,7 @@ export default function TasksPage({
           form={form}
           layout="vertical"
           onFinish={({ name }: { name: string }) => {
-            updateTask((t) => ({ ...t, name: name.trim(), revision: (t.revision ?? 1) + 1 }))
+            if (task) onRenameTask(task.id, name.trim())
             setEdit(false)
           }}
         >
@@ -628,16 +639,7 @@ export default function TasksPage({
         onCancel={() => setAdd(false)}
         okText="加入任务"
         onOk={() => {
-          const snapshots = newPoints.flatMap((id) => {
-            const s = frozenSnapshot(project.library, id)
-            return s ? [s] : []
-          })
-          updateTask((t) => ({
-            ...t,
-            pointIds: [...t.pointIds, ...snapshots.map((s) => s.id)],
-            snapshots: [...(t.snapshots ?? []), ...snapshots],
-            revision: (t.revision ?? 1) + 1,
-          }))
+          if (task) onAddItems(task.id, newPoints)
           setAdd(false)
         }}
         okButtonProps={{ disabled: !newPoints.length }}

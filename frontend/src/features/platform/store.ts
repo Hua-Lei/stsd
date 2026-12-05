@@ -19,7 +19,7 @@ export function normalizeTasks(library: LibraryData): LibraryData {
       ...task,
       status: task.status ?? 'draft',
       projectVersion: task.projectVersion ?? 'v1.2',
-      revision: task.revision ?? 1,
+      revision: task.revision ?? 0,
       createdAt: task.createdAt ?? now(),
       snapshots: task.pointIds.flatMap((id) => {
         const existing = task.snapshots?.find((s) => s.id === id)

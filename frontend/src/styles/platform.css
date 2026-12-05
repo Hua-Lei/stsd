@@ -569,6 +569,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 .tasks-split {
   display: grid;
@@ -642,6 +643,25 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: task-detail-slide-in 0.42s cubic-bezier(0.22, 0.8, 0.26, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes task-detail-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-detail-panel {
+    animation: none;
+  }
 }
 .detail-panel-heading {
   display: flex;

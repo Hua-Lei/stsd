@@ -67,8 +67,11 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
       `${e.path} ${e.operation.summary ?? ''}`.toLowerCase().includes(query.toLowerCase()),
   )
   const latest = project.runs[0],
-    passed = latest?.results.filter((r) => r.status === 'passed').length ?? 0,
-    total = latest?.results.length ?? 0,
+    passed =
+      latest?.counts?.passed ??
+      latest?.results.filter((r) => r.status === 'passed').length ??
+      0,
+    total = latest?.counts?.total ?? latest?.results.length ?? 0,
     percent = total ? Math.round((passed / total) * 100) : 0
   return (
     <div className="project-page">

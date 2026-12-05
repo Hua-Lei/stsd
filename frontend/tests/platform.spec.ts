@@ -109,7 +109,7 @@ test('添加框创建项目、用例和任务，冻结清单后执行，刷新�
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByRole('button', { name: '任务 & 结果', exact: true }).click()
   await page.getByRole('row').filter({ hasText: '服务冒烟检查' }).click()
-  await expect(page.getByRole('region', { name: '任务详细信息' })).toContainText('r1')
+  await expect(page.getByRole('region', { name: '任务详细信息' })).toContainText('r0')
   await page.reload()
   await page.getByRole('row').filter({ hasText: '服务冒烟检查' }).click()
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('stsd.platform.v1')!))

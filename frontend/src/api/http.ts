@@ -1,4 +1,4 @@
-interface RequestOptions extends Omit<RequestInit, 'body'> {
+export interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown
   actorId?: string
 }

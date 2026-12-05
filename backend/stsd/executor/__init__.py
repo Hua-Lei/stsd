@@ -24,6 +24,7 @@ from .errors import (
     BindingUnavailable,
     EnvironmentBuildFailed,
     ExecError,
+    ExecutionNotFound,
     ExecutionTimeout,
     ImplementationMissing,
     InvalidArgument,
@@ -37,6 +38,7 @@ from .errors import (
 from .executor import Executor
 from .platforms import PlatformRegistry
 from .records import (
+    ExecutionStatus,
     PlatformResult,
     QueueEntry,
     RevisionOutcome,
@@ -50,6 +52,8 @@ __all__ = [
     'BindingUnavailable',
     'EnvironmentBuildFailed',
     'ExecError',
+    'ExecutionNotFound',
+    'ExecutionStatus',
     'ExecutionStore',
     'ExecutionTimeout',
     'Executor',

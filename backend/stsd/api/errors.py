@@ -59,6 +59,7 @@ _ERROR_CODE_SERVER = frozenset(
 
 _EXEC_ERRORS: tuple[tuple[type[ExecError], int, str], ...] = (
     (exec_errors.TaskNotFound, 404, 'TASK_NOT_FOUND'),
+    (exec_errors.ExecutionNotFound, 404, 'EXECUTION_NOT_FOUND'),
     (exec_errors.TaskNotExecutable, 409, 'TASK_NOT_EXECUTABLE'),
     (exec_errors.RevisionNotFound, 404, 'REVISION_NOT_FOUND'),
     (exec_errors.RevisionNotFrozen, 409, 'REVISION_NOT_FROZEN'),

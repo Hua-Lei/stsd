@@ -5,19 +5,32 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "tsc --noEmit && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test",
+    "format": "prettier --write src tests *.ts *.json *.md index.html",
+    "format:check": "prettier --check src tests *.ts *.json *.md index.html"
   },
   "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lint": "^6.9.8",
+    "@uiw/react-codemirror": "^4.25.14",
+    "antd": "^6.7.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "oxlint": "^1.94.0",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2",
     "vite": "^8.4.0"
   }
 }

@@ -1,0 +1,557 @@
+{
+  "tasks": [
+    {
+      "id": "regression",
+      "name": "用户接口 · 回归测试",
+      "status": "locked",
+      "pointIds": ["point-1", "point-2", "point-4", "point-5"],
+      "projectVersion": "v1.2",
+      "revision": 1,
+      "createdAt": "2026-12-04 10:00:00"
+    },
+    {
+      "id": "smoke",
+      "name": "发布前 · 冒烟测试",
+      "status": "draft",
+      "pointIds": ["point-2", "point-5"],
+      "projectVersion": "v1.2",
+      "revision": 2,
+      "createdAt": "2026-12-04 11:00:00"
+    },
+    {
+      "id": "orders-check",
+      "name": "订单链路 · 验收测试",
+      "status": "locked",
+      "pointIds": ["point-9", "point-10"],
+      "projectVersion": "v1.2",
+      "revision": 3,
+      "createdAt": "2026-12-04 12:00:00"
+    },
+    {
+      "id": "boundary-check",
+      "name": "边界场景 · 补充清单",
+      "status": "draft",
+      "pointIds": ["point-1", "point-6"],
+      "projectVersion": "v1.2",
+      "revision": 4,
+      "createdAt": "2026-12-04 13:00:00"
+    }
+  ],
+  "runs": [
+    {
+      "id": "run-105",
+      "taskId": "regression",
+      "taskName": "用户接口 · 回归测试",
+      "projectVersion": "v1.2",
+      "createdAt": "2026-12-04 15:24:10",
+      "status": "done",
+      "analysis": "本次执行主要关注用户接口。删除用户场景出现断言失败，建议核对删除后的状态码与响应体；其余用例符合预期。",
+      "results": [
+        {
+          "id": "point-1",
+          "name": "查询用户列表",
+          "revision": 3,
+          "status": "passed",
+          "duration": 320,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "查询用户列表",
+            "request": {
+              "method": "GET",
+              "path": "/api/users",
+              "query": {
+                "page": 1,
+                "pageSize": 20
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-2",
+          "name": "新增用户",
+          "revision": 2,
+          "status": "passed",
+          "duration": 467,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "新增用户",
+            "request": {
+              "method": "POST",
+              "path": "/api/users",
+              "body": {
+                "name": "示例用户",
+                "email": "demo@example.test"
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-4",
+          "name": "删除用户",
+          "revision": 2,
+          "status": "failed",
+          "duration": 614,
+          "output": "AssertionError: expected status 204, received 200\n响应体：{\"message\":\"deleted\"}",
+          "request": {
+            "name": "删除用户",
+            "request": {
+              "method": "DELETE",
+              "path": "/api/users/{id}",
+              "body": {
+                "name": "示例用户",
+                "email": "demo@example.test"
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-5",
+          "name": "正确令牌访问",
+          "revision": 2,
+          "status": "passed",
+          "duration": 761,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "正确令牌访问",
+            "request": {
+              "method": "GET",
+              "path": "/api/profile",
+              "query": {
+                "page": 1,
+                "pageSize": 20
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "run-104",
+      "taskId": "orders-check",
+      "taskName": "订单链路 · 验收测试",
+      "projectVersion": "v1.2",
+      "createdAt": "2026-12-04 14:24:10",
+      "status": "done",
+      "results": [
+        {
+          "id": "point-9",
+          "name": "创建订单",
+          "revision": 2,
+          "status": "passed",
+          "duration": 320,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "创建订单",
+            "request": {
+              "method": "POST",
+              "path": "/api/orders",
+              "body": {
+                "name": "示例用户",
+                "email": "demo@example.test"
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-10",
+          "name": "查询订单详情",
+          "revision": 2,
+          "status": "passed",
+          "duration": 467,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "查询订单详情",
+            "request": {
+              "method": "GET",
+              "path": "/api/orders/{id}",
+              "query": {
+                "page": 1,
+                "pageSize": 20
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "run-103",
+      "taskId": "regression",
+      "taskName": "用户接口 · 回归测试",
+      "projectVersion": "v1.2",
+      "createdAt": "2026-12-04 13:24:10",
+      "status": "done",
+      "results": [
+        {
+          "id": "point-1",
+          "name": "查询用户列表",
+          "revision": 3,
+          "status": "passed",
+          "duration": 320,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "查询用户列表",
+            "request": {
+              "method": "GET",
+              "path": "/api/users",
+              "query": {
+                "page": 1,
+                "pageSize": 20
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-2",
+          "name": "新增用户",
+          "revision": 2,
+          "status": "error",
+          "duration": 467,
+          "output": "ConnectionError: 模拟服务连接超时",
+          "request": {
+            "name": "新增用户",
+            "request": {
+              "method": "POST",
+              "path": "/api/users",
+              "body": {
+                "name": "示例用户",
+                "email": "demo@example.test"
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-4",
+          "name": "删除用户",
+          "revision": 2,
+          "status": "passed",
+          "duration": 614,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "删除用户",
+            "request": {
+              "method": "DELETE",
+              "path": "/api/users/{id}",
+              "body": {
+                "name": "示例用户",
+                "email": "demo@example.test"
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-5",
+          "name": "正确令牌访问",
+          "revision": 2,
+          "status": "passed",
+          "duration": 761,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "正确令牌访问",
+            "request": {
+              "method": "GET",
+              "path": "/api/profile",
+              "query": {
+                "page": 1,
+                "pageSize": 20
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "run-102",
+      "taskId": "orders-check",
+      "taskName": "订单链路 · 验收测试",
+      "projectVersion": "v1.2",
+      "createdAt": "2026-12-04 12:24:10",
+      "status": "done",
+      "results": [
+        {
+          "id": "point-9",
+          "name": "创建订单",
+          "revision": 2,
+          "status": "passed",
+          "duration": 320,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "创建订单",
+            "request": {
+              "method": "POST",
+              "path": "/api/orders",
+              "body": {
+                "name": "示例用户",
+                "email": "demo@example.test"
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-10",
+          "name": "查询订单详情",
+          "revision": 2,
+          "status": "passed",
+          "duration": 467,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "查询订单详情",
+            "request": {
+              "method": "GET",
+              "path": "/api/orders/{id}",
+              "query": {
+                "page": 1,
+                "pageSize": 20
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "run-101",
+      "taskId": "regression",
+      "taskName": "用户接口 · 回归测试",
+      "projectVersion": "v1.2",
+      "createdAt": "2026-12-04 11:24:10",
+      "status": "done",
+      "results": [
+        {
+          "id": "point-1",
+          "name": "查询用户列表",
+          "revision": 3,
+          "status": "passed",
+          "duration": 320,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "查询用户列表",
+            "request": {
+              "method": "GET",
+              "path": "/api/users",
+              "query": {
+                "page": 1,
+                "pageSize": 20
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-2",
+          "name": "新增用户",
+          "revision": 2,
+          "status": "passed",
+          "duration": 467,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "新增用户",
+            "request": {
+              "method": "POST",
+              "path": "/api/users",
+              "body": {
+                "name": "示例用户",
+                "email": "demo@example.test"
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-4",
+          "name": "删除用户",
+          "revision": 2,
+          "status": "passed",
+          "duration": 614,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "删除用户",
+            "request": {
+              "method": "DELETE",
+              "path": "/api/users/{id}",
+              "body": {
+                "name": "示例用户",
+                "email": "demo@example.test"
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        },
+        {
+          "id": "point-5",
+          "name": "正确令牌访问",
+          "revision": 2,
+          "status": "passed",
+          "duration": 761,
+          "output": "PASSED · 请求和响应断言检查通过\nHTTP 200 · 本地展示数据",
+          "request": {
+            "name": "正确令牌访问",
+            "request": {
+              "method": "GET",
+              "path": "/api/profile",
+              "query": {
+                "page": 1,
+                "pageSize": 20
+              }
+            },
+            "assertions": [
+              {
+                "field": "status",
+                "equals": 200
+              },
+              {
+                "field": "data.items",
+                "type": "array"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,257 @@
+import { useState } from 'react'
+import { Alert, App, Button, Form, Input, Segmented, Select } from 'antd'
+import {
+  AppstoreOutlined,
+  ArrowRightOutlined,
+  BookOutlined,
+  ExperimentOutlined,
+  PlusOutlined,
+} from '@ant-design/icons'
+import type { Account, PageId } from '../types/platform'
+
+/** 居中的项目字标；小玻璃块只占很小面积，背景里的猫仍能大面积露出。 */
+function LandingLogo({ heading = false }: { heading?: boolean }) {
+  const word = heading ? (
+    <h1 className="landing-wordmark">STSD</h1>
+  ) : (
+    <strong className="landing-wordmark">STSD</strong>
+  )
+  return (
+    <div className="landing-logo" aria-label="STSD">
+      <span className="landing-logo-mark" aria-hidden="true">
+        <AppstoreOutlined />
+      </span>
+      {word}
+    </div>
+  )
+}
+
+export function WelcomePage({ onNavigate }: { onNavigate: (page: PageId) => void }) {
+  const [language, setLanguage] = useState('中文'),
+    en = language === 'English'
+  return (
+    <div className="welcome-page">
+      <span className="landing-corner-label">STSD / WORKSPACE</span>
+      <Select
+        className="welcome-language"
+        aria-label="语言"
+        value={language}
+        onChange={setLanguage}
+        options={['中文', 'English'].map((value) => ({ value, label: value }))}
+      />
+      <section className="landing-hero">
+        <LandingLogo heading />
+        <p className="landing-tagline">
+          {en ? 'From an idea to a test you can trust.' : '让每一个想法，都有可靠的验证。'}
+        </p>
+        <div className="landing-actions">
+          <Button
+            size="large"
+            icon={<BookOutlined aria-hidden="true" />}
+            onClick={() => onNavigate('help')}
+          >
+            {en ? 'Guide' : '帮助文档'}
+          </Button>
+          <Button
+            size="large"
+            type="primary"
+            icon={<ArrowRightOutlined aria-hidden="true" />}
+            onClick={() => onNavigate('start')}
+          >
+            {en ? 'Quick start' : '快速开始'}
+          </Button>
+          <Button size="large" onClick={() => onNavigate('auth')}>
+            {en ? 'Sign in' : '登录'}
+          </Button>
+        </div>
+      </section>
+    </div>
+  )
+}
+export function StartPage({
+  hasProject,
+  onExample,
+  onCreate,
+  onContinue,
+}: {
+  hasProject: boolean
+  onExample: () => void
+  onCreate: () => void
+  onContinue: () => void
+}) {
+  return (
+    <div className="start-page">
+      <section className="landing-hero landing-hero--start">
+        <LandingLogo />
+        <h1 className="start-heading">{hasProject ? '欢迎回到工作空间' : '当前还没有项目'}</h1>
+        <p className="start-lead">
+          {hasProject
+            ? '继续上次的工作，或从一个新的项目开始。'
+            : '先用一个示例探索，也可以直接创建自己的项目。'}
+        </p>
+        <div className="landing-actions">
+          {hasProject && (
+            <Button
+              size="large"
+              type="primary"
+              icon={<ArrowRightOutlined aria-hidden="true" />}
+              onClick={onContinue}
+            >
+              进入工作区
+            </Button>
+          )}
+          <Button
+            size="large"
+            type={hasProject ? 'default' : 'primary'}
+            icon={<ExperimentOutlined aria-hidden="true" />}
+            onClick={onExample}
+          >
+            使用示例项目
+          </Button>
+          <Button size="large" icon={<PlusOutlined aria-hidden="true" />} onClick={onCreate}>
+            创建我的项目
+          </Button>
+        </div>
+        <span className="landing-note">游客模式 · 无需配置服务即可体验 · 数据保存在当前浏览器</span>
+      </section>
+    </div>
+  )
+}
+export function AuthPage({
+  onLogin,
+  onNavigate,
+}: {
+  onLogin: (account: Account) => void
+  onNavigate: (page: PageId) => void
+}) {
+  const [tab, setTab] = useState('登录'),
+    [registered, setRegistered] = useState<Account | null>(null),
+    [form] = Form.useForm(),
+    { modal } = App.useApp()
+  return (
+    <div className="auth-page">
+      <div className="auth-intro">
+        <span className="eyebrow">WELCOME TO TESTFLOW</span>
+        <h1>
+          有条不紊，
+          <br />
+          一起向前。
+        </h1>
+        <p>
+          从项目文档到每一次执行，
+          <br />
+          为团队保留清晰的工作脉络。
+        </p>
+        <Button type="text" onClick={() => onNavigate('welcome')}>
+          返回欢迎页 <ArrowRightOutlined aria-hidden="true" />
+        </Button>
+      </div>
+      <section className="glass-card auth-card">
+        <Segmented
+          block
+          value={tab}
+          options={['注册新账号', '登录']}
+          onChange={(v) => {
+            setTab(v)
+            form.resetFields()
+          }}
+        />
+        <h2>{tab === '登录' ? '欢迎回来' : '创建你的账号'}</h2>
+        <Alert
+          type="info"
+          showIcon
+          title="本地账户演示"
+          description="体验账户流程与游客项目迁移，不保存密码。"
+        />
+        <Form
+          name="local-account"
+          form={form}
+          layout="vertical"
+          onFinish={(values: { name?: string; email: string; password: string }) => {
+            if (tab === '注册新账号') {
+              setRegistered({ name: values.name!.trim(), email: values.email })
+              modal.success({
+                okText: '确定',
+                title: '本地注册流程已完成',
+                content: '当前游客项目将在登录后归入该演示账户。点击确定继续登录。',
+                onOk: () => {
+                  setTab('登录')
+                  form.resetFields()
+                  form.setFieldsValue({ email: values.email })
+                },
+              })
+            } else {
+              onLogin(
+                registered?.email === values.email
+                  ? registered
+                  : { name: values.email.split('@')[0], email: values.email },
+              )
+            }
+          }}
+        >
+          {tab === '注册新账号' && (
+            <Form.Item
+              name="name"
+              label="用户名"
+              rules={[{ required: true, whitespace: true, message: '请输入用户名' }]}
+            >
+              <Input maxLength={32} />
+            </Form.Item>
+          )}
+          <Form.Item
+            name="email"
+            label="邮箱"
+            rules={[
+              { required: true, message: '请输入邮箱' },
+              { type: 'email', message: '请输入有效邮箱' },
+            ]}
+          >
+            <Input autoComplete="email" />
+          </Form.Item>
+          <Form.Item
+            name="password"
+            label="密码"
+            rules={[
+              { required: true, message: '请输入密码' },
+              { min: 6, message: '至少填写 6 个字符' },
+            ]}
+          >
+            <Input.Password autoComplete={tab === '登录' ? 'current-password' : 'new-password'} />
+          </Form.Item>
+          {tab === '注册新账号' && (
+            <Form.Item
+              name="confirm"
+              label="再次输入密码"
+              dependencies={['password']}
+              rules={[
+                { required: true, message: '请再次输入密码' },
+                ({ getFieldValue }) => ({
+                  validator: (_, value) =>
+                    !value || value === getFieldValue('password')
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('两次密码不一致')),
+                }),
+              ]}
+            >
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+          )}
+          <Button block type="primary" htmlType="submit" size="large">
+            {tab === '登录' ? '登录' : '完成注册'}
+          </Button>
+        </Form>
+        {tab !== '登录' && (
+          <Button
+            type="link"
+            onClick={() => {
+              setTab('登录')
+              form.resetFields()
+            }}
+          >
+            已有账号去登录
+          </Button>
+        )}
+      </section>
+    </div>
+  )
+}

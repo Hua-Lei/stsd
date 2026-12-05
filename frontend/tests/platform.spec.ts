@@ -46,7 +46,7 @@ test('欢迎、项目、任务、AI 和帮助可跳转，保留整体布局', as
   await page.getByText('/api/users', { exact: true }).first().click()
   await expect(page.getByRole('heading', { name: '响应示例', exact: true }).first()).toBeVisible()
   await page.getByRole('button', { name: '收起概览', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '项目资产统计' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '项目资产统计' })).not.toBeVisible()
   await select(page, '需求文档版本', 'v1.1')
   await expect(page.locator('.project-assets .document-body').first()).toContainText('每页返回10条')
   await page.getByRole('button', { name: '任务 & 结果', exact: true }).click()

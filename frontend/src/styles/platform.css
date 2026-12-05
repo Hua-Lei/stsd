@@ -280,11 +280,39 @@
 .overview-actions .ant-select {
   min-width: 82px;
 }
+.overview-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  margin-top: 20px;
+  opacity: 1;
+  transition:
+    grid-template-rows 0.75s cubic-bezier(0.22, 0.8, 0.26, 1),
+    margin-top 0.75s cubic-bezier(0.22, 0.8, 0.26, 1),
+    opacity 0.5s ease;
+}
+.overview-collapse.is-collapsed {
+  grid-template-rows: 0fr;
+  margin-top: 0;
+  opacity: 0;
+}
+.overview-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+  transition: transform 0.75s cubic-bezier(0.22, 0.8, 0.26, 1);
+}
+.overview-collapse.is-collapsed .overview-collapse-inner {
+  transform: translateY(-20px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .overview-collapse,
+  .overview-collapse-inner {
+    transition: none;
+  }
+}
 .overview-cards {
   display: grid;
   grid-template-columns: 1fr 1.1fr 1fr;
   gap: 18px;
-  margin-top: 20px;
 }
 .overview-tile {
   border-top: 1px solid #e6ebf4;
@@ -323,6 +351,70 @@
 .member-list strong {
   font-size: 11px;
   font-weight: 500;
+}
+.member-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow: auto;
+  padding-right: 2px;
+}
+.member-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #e6ebf3;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.7);
+  text-align: left;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.member-pick:hover {
+  background: #fff;
+}
+.member-pick.is-selected {
+  background: rgba(64, 132, 230, 0.12);
+  border-color: rgba(64, 132, 230, 0.42);
+  box-shadow: inset 3px 0 #4b86d9;
+}
+.member-pick .member-avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #e8f0fb;
+  color: #3e6fa8;
+  font-size: 12px;
+  font-weight: 600;
+}
+.member-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.member-name {
+  color: var(--ink-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+.member-email {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+}
+.member-pick .member-id {
+  margin-left: auto;
+  color: #8aa1ba;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 10px;
 }
 .asset-stats {
   display: grid;

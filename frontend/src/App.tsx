@@ -904,7 +904,8 @@ export default function App() {
         key={project.id}
         project={project}
         onChange={changeProject}
-        onUpload={() => openCreate('document')}
+        onCreateProject={() => openCreate('project')}
+        actorId={state.account?.email || 'web-console'}
       />
     )
   else if (project && page === 'library')

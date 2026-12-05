@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   App,
   Avatar,
@@ -22,12 +22,20 @@ import {
   SearchOutlined,
   TeamOutlined,
   UpOutlined,
-  UploadOutlined,
+  UserAddOutlined,
+  UserDeleteOutlined,
 } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
 import type { ProjectWorkspace } from '../types/platform'
 import type { JsonObject } from '../types/library'
 import { now, pretty } from '../features/library/workspace'
+import {
+  addProjectMember,
+  listProjectMembers,
+  removeProjectMember,
+  type ProjectMemberView,
+} from '../features/access/api'
+import { ApiError } from '../api/http'
 function apiEntries(document: JsonObject) {
   const paths = (document.paths ?? {}) as Record<string, Record<string, JsonObject>>
   return Object.entries(paths).flatMap(([path, methods]) =>
@@ -41,9 +49,15 @@ function apiEntries(document: JsonObject) {
 interface Props {
   project: ProjectWorkspace
   onChange: (project: ProjectWorkspace) => void
-  onUpload: () => void
+  onCreateProject: () => void
+  actorId: string
 }
-export default function ProjectPage({ project, onChange, onUpload }: Props) {
+export default function ProjectPage({
+  project,
+  onChange,
+  onCreateProject,
+  actorId,
+}: Props) {
   const [collapsed, setCollapsed] = useState(false),
     [version, setVersion] = useState(project.versions[0].id),
     [reqVersion, setReqVersion] = useState(version),
@@ -54,9 +68,39 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
     [edit, setEdit] = useState(false),
     [newVersion, setNewVersion] = useState(false),
     [documentId, setDocumentId] = useState(''),
+    [memberDialog, setMemberDialog] = useState<'add' | 'remove' | null>(null),
+    [removeMemberId, setRemoveMemberId] = useState(''),
     [form] = Form.useForm(),
     [versionForm] = Form.useForm(),
-    { message } = App.useApp()
+    [memberForm] = Form.useForm<{ id: string }>(),
+    { message } = App.useApp(),
+    latestProject = useRef(project),
+    changeRef = useRef(onChange)
+  useEffect(() => {
+    latestProject.current = project
+    changeRef.current = onChange
+  })
+  useEffect(() => {
+    let cancelled = false
+    void listProjectMembers(project.id)
+      .then((members) => {
+        if (cancelled) return
+        changeRef.current({
+          ...latestProject.current,
+          members: members.map((member) => ({
+            id: member.user_id,
+            name: member.name,
+            email: member.email ?? '',
+          })),
+        })
+      })
+      .catch(() => {
+        /* 本地项目或后端未启动时保留现有成员。 */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [project.id])
   const versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
     req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0],
     api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0],
@@ -73,6 +117,93 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
       0,
     total = latest?.counts?.total ?? latest?.results.length ?? 0,
     percent = total ? Math.round((passed / total) * 100) : 0
+  function openAddMember() {
+    memberForm.resetFields()
+    setMemberDialog('add')
+  }
+  function isLocalMemberMode(error: unknown): boolean {
+    return (
+      error instanceof ApiError &&
+      (error.code === 'NETWORK_ERROR' || error.code === 'PROJECT_NOT_FOUND')
+    )
+  }
+  function memberFromView(view: ProjectMemberView) {
+    return {
+      id: view.user_id,
+      name: view.name,
+      email: view.email ?? '',
+    }
+  }
+  async function addMember(values: { id: string }) {
+    const id = values.id.trim()
+    if (!id) return
+    if (project.members.some((member) => member.id === id)) {
+      void message.warning('成员已在项目中')
+      return
+    }
+    try {
+      const member = memberFromView(
+        await addProjectMember(project.id, id, actorId),
+      )
+      onChange({
+        ...project,
+        members: [
+          ...project.members.filter(
+            (entry) => (entry.id ?? entry.email) !== member.id,
+          ),
+          member,
+        ],
+      })
+      setMemberDialog(null)
+      void message.success('成员已添加')
+    } catch (error) {
+      if (isLocalMemberMode(error)) {
+        onChange({
+          ...project,
+          members: [...project.members, { id, name: id, email: '' }],
+        })
+        setMemberDialog(null)
+        void message.info('后端项目不可用，已在本地添加成员')
+        return
+      }
+      if (error instanceof ApiError && error.code === 'USER_NOT_FOUND') {
+        void message.error('用户 ID 不存在，请确认该用户已创建')
+        return
+      }
+      void message.error(error instanceof Error ? error.message : '添加成员失败')
+    }
+  }
+  async function removeMember() {
+    if (!removeMemberId) return
+    const member = project.members.find(
+      (entry) => (entry.id ?? entry.email) === removeMemberId,
+    )
+    const settle = (text: string) => {
+      onChange({
+        ...project,
+        members: project.members.filter(
+          (entry) => (entry.id ?? entry.email) !== removeMemberId,
+        ),
+      })
+      setMemberDialog(null)
+      setRemoveMemberId('')
+      void message.success(text)
+    }
+    try {
+      const result = await removeProjectMember(
+        project.id,
+        member?.id ?? removeMemberId,
+        actorId,
+      )
+      settle(result.removed ? '成员已移除' : '成员已不在项目中')
+    } catch (error) {
+      if (isLocalMemberMode(error)) {
+        settle('已在本地移除成员')
+        return
+      }
+      void message.error(error instanceof Error ? error.message : '移除成员失败')
+    }
+  }
   return (
     <div className="project-page">
       <section className="glass-card project-overview">
@@ -83,16 +214,6 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
             <span className="muted service-address">被测服务：{project.baseUrl}</span>
           </div>
           <div className="overview-actions">
-            <Select
-              aria-label="项目版本"
-              value={version}
-              options={versions}
-              onChange={(id) => {
-                setVersion(id)
-                setReqVersion(id)
-                setApiVersion(id)
-              }}
-            />
             <Button
               icon={
                 collapsed ? <DownOutlined aria-hidden="true" /> : <UpOutlined aria-hidden="true" />
@@ -101,6 +222,9 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
             >
               {collapsed ? '展开概览' : '收起概览'}
             </Button>
+            <Button icon={<PlusOutlined aria-hidden="true" />} onClick={onCreateProject}>
+              新建项目
+            </Button>
             <Button
               icon={<EditOutlined aria-hidden="true" />}
               onClick={() => {
@@ -108,7 +232,19 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
                 setEdit(true)
               }}
             >
-              编辑项目
+              修改项目
+            </Button>
+            <Button icon={<UserAddOutlined aria-hidden="true" />} onClick={openAddMember}>
+              添加成员
+            </Button>
+            <Button
+              icon={<UserDeleteOutlined aria-hidden="true" />}
+              onClick={() => {
+                setRemoveMemberId('')
+                setMemberDialog('remove')
+              }}
+            >
+              移除成员
             </Button>
             <Button
               icon={<PlusOutlined aria-hidden="true" />}
@@ -119,11 +255,25 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
             >
               新建版本
             </Button>
+            <Select
+              aria-label="项目版本"
+              value={version}
+              options={versions}
+              onChange={(id) => {
+                setVersion(id)
+                setReqVersion(id)
+                setApiVersion(id)
+              }}
+            />
           </div>
         </div>
-        {!collapsed && (
-          <div className="overview-cards">
-            <div className="overview-tile">
+        <div
+          className={`overview-collapse ${collapsed ? 'is-collapsed' : ''}`}
+          aria-hidden={collapsed}
+        >
+          <div className="overview-collapse-inner">
+            <div className="overview-cards">
+              <div className="overview-tile">
               <h3>
                 <TeamOutlined aria-hidden="true" />
                 项目成员 <span>{project.members.length} 人</span>
@@ -131,10 +281,10 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
               <div className="member-list">
                 {project.members.length ? (
                   project.members.map((m) => (
-                    <div key={m.email}>
+                    <div key={m.id ?? m.email}>
                       <Avatar size={27}>{m.name.slice(0, 1)}</Avatar>
                       <strong>{m.name}</strong>
-                      <span>{m.email}</span>
+                      <span>{m.email || '未提供邮箱'}</span>
                     </div>
                   ))
                 ) : (
@@ -194,19 +344,20 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
                 />
                 <div>
                   <p>
-                    <i className="legend-dot passed" />
-                    通过 <strong>{passed}</strong>
-                  </p>
-                  <p>
                     <i className="legend-dot failed" />
                     其他 <strong>{total - passed}</strong>
+                  </p>
+                  <p>
+                    <i className="legend-dot passed" />
+                    通过 <strong>{passed}</strong>
                   </p>
                   <span className="muted">共 {total} 条用例</span>
                 </div>
               </div>
             </div>
+            </div>
           </div>
-        )}
+        </div>
       </section>
       <div className="project-assets">
         <section className="glass-card asset-panel">
@@ -216,9 +367,6 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
               需求文档资产
             </h2>
             <div>
-              <Button icon={<UploadOutlined aria-hidden="true" />} onClick={onUpload}>
-                上传
-              </Button>
               <Select
                 aria-label="需求文档版本"
                 value={reqVersion}
@@ -259,9 +407,6 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
               onChange={setView}
               options={['接口列表', '文档原文']}
             />
-            <Button type="text" icon={<UploadOutlined aria-hidden="true" />} onClick={onUpload}>
-              上传
-            </Button>
           </div>
           <div className="api-filters">
             <Input
@@ -420,6 +565,68 @@ export default function ProjectPage({ project, onChange, onUpload }: Props) {
             <Input maxLength={24} placeholder="例如 v1.3" />
           </Form.Item>
         </Form>
+      </Modal>
+      <Modal
+        title="添加成员"
+        open={memberDialog === 'add'}
+        onCancel={() => setMemberDialog(null)}
+        onOk={() => memberForm.submit()}
+      >
+        <p className="muted">输入已有成员的 ID，确认后加入当前项目。</p>
+        <Form
+          name="add-project-member"
+          form={memberForm}
+          layout="vertical"
+          onFinish={addMember}
+        >
+          <Form.Item
+            name="id"
+            label="成员 ID"
+            rules={[{ required: true, whitespace: true, message: '请输入成员 ID' }]}
+          >
+            <Input maxLength={64} placeholder="例如 u-1006" />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title="移除成员"
+        open={memberDialog === 'remove'}
+        onCancel={() => setMemberDialog(null)}
+        okText="确认删除"
+        okButtonProps={{ danger: true, disabled: !removeMemberId }}
+        onOk={removeMember}
+      >
+        {project.members.length ? (
+          <>
+            <p className="muted">选择要移出项目的成员。</p>
+            <div className="member-pick-list">
+              {project.members.map((member) => {
+                const key = member.id ?? member.email
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`member-pick ${
+                      removeMemberId === key ? 'is-selected' : ''
+                    }`}
+                    onClick={() => setRemoveMemberId(key)}
+                  >
+                    <span className="member-avatar">{member.name.slice(0, 1)}</span>
+                    <span className="member-text">
+                      <span className="member-name">{member.name}</span>
+                      <span className="member-email">
+                        {member.email || '未提供邮箱'}
+                      </span>
+                    </span>
+                    <span className="member-id">{member.id ?? '—'}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        ) : (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="项目中暂无成员" />
+        )}
       </Modal>
     </div>
   )

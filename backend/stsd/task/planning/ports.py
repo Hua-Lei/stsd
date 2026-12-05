@@ -30,20 +30,17 @@ class ProjectVersionLookup(Protocol):
 class TestPointCatalog(Protocol):
     """用例库中“可供任务引用”的修订。
 
-    ``latest_frozen`` 只返回该项目下有已冻结修订的测试点；``frozen_refs``
-    只返回该项目中确实存在且仍处于冻结状态的引用。调用方据此判断加入或
-    锁定是否成立，并保证任务不会引用其他项目的测试点。
-
-    适配器如果可以一并提供冻结时的标题，可额外实现
-    ``latest_frozen_details(project_id, ids) -> dict[str, FrozenRevision]``；
-    规划会优先使用它，否则标题快照留空。
+    ``latest_frozen_details`` 只返回该项目下有已冻结修订的测试点，并带
+    冻结时的标题；``frozen_refs`` 只返回该项目中确实存在且仍处于冻结
+    状态的引用。调用方据此判断加入或锁定是否成立，并保证任务不会引用
+    其他项目的测试点。
     """
 
-    def latest_frozen(
+    def latest_frozen_details(
         self, project_id: str, testpoint_ids: Sequence[str]
-    ) -> dict[str, int]:
-        """返回 ``{testpoint_id: 最新已冻结修订号}``；不属于该项目的
-        测试点不出现。"""
+    ) -> dict[str, FrozenRevision]:
+        """返回 ``{testpoint_id: 最新冻结修订}``；不属于该项目的测试点
+        不出现。"""
         ...
 
     def frozen_refs(

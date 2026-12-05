@@ -30,7 +30,7 @@ from ..domain.errors import (
     TaskNotFound,
 )
 from ..domain.model import Status, Task, normalize_project_version
-from ..ports import FrozenRevision, ProjectVersionLookup, TestPointCatalog
+from ..ports import ProjectVersionLookup
 from . import views
 from .unit_of_work import AbstractUnitOfWork
 
@@ -135,7 +135,9 @@ def add_items(
         task.ensure_draft()
 
         existing = {item.testpoint_id for item in task.items}
-        latest = _latest_frozen(uow.testpoints, task.project_id, ids)
+        latest = uow.testpoints.latest_frozen_details(
+            task.project_id, ids
+        )
 
         accepted: list[tuple[str, int, str]] = []
         rejected: list[views.RejectedItem] = []
@@ -243,24 +245,6 @@ def _require_task(uow: AbstractUnitOfWork, task_id: str) -> Task:
     if task is None:
         raise TaskNotFound(task_id)
     return task
-
-
-def _latest_frozen(
-    catalog: TestPointCatalog,
-    project_id: str,
-    testpoint_ids: Sequence[str],
-) -> dict[str, FrozenRevision]:
-    """优先读取带标题的目录实现，旧实现只给修订号时标题留空。"""
-
-    loader = getattr(catalog, "latest_frozen_details", None)
-    if callable(loader):
-        return dict(loader(project_id, testpoint_ids))
-    return {
-        testpoint_id: FrozenRevision(revision_ver=revision_ver)
-        for testpoint_id, revision_ver in catalog.latest_frozen(
-            project_id, testpoint_ids
-        ).items()
-    }
 
 
 def _normalize_ids(

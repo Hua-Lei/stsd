@@ -43,6 +43,14 @@ class AddUserToProject:
     actor_id: str
     project_id: str
     target_user_id: str
+    user_info: UserInfo | None = None
+
+
+@dataclass(frozen=True)
+class RemoveUserFromProject:
+    actor_id: str
+    project_id: str
+    target_user_id: str
 
 
 # ---------------------------------------------------------------------------

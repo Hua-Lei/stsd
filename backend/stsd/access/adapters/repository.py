@@ -26,6 +26,10 @@ class AccessRepository(Protocol):
     def get_member(self, project_id: str, user_id: str) -> ProjectMember | None:
         ...
 
+    def delete_member(self, project_id: str, user_id: str) -> bool:
+        '''删除成员关系；不存在时返回 False。'''
+        ...
+
     def list_user_projects(self, user_id: str) -> list[Project]: ...
 
     def list_project_versions(self, project_id: str) -> list[str]: ...
@@ -56,6 +60,14 @@ class SqlAlchemyAccessRepository:
 
     def get_member(self, project_id: str, user_id: str) -> ProjectMember | None:
         return self._session.get(ProjectMember, (project_id, user_id))
+
+    def delete_member(self, project_id: str, user_id: str) -> bool:
+        member = self._session.get(ProjectMember, (project_id, user_id))
+        if member is None:
+            return False
+        self._session.delete(member)
+        self._session.flush()
+        return True
 
     def list_user_projects(self, user_id: str) -> list[Project]:
         stmt = (

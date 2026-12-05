@@ -19,6 +19,7 @@ from stsd.access.command import (
     GetProjectVersion,
     GetUserProjects,
     ListProjectVersions,
+    RemoveUserFromProject,
 )
 from stsd.access.domain.errors import (
     AccessError,
@@ -42,6 +43,7 @@ from stsd.access.service_layer.service import (
     get_project_version,
     get_user_projects,
     list_project_versions,
+    remove_user_from_project,
 )
 from stsd.access.service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -52,6 +54,7 @@ from stsd.access.service_layer.views import (
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
+    RemoveProjectMemberResult,
     UserView,
 )
 
@@ -78,6 +81,8 @@ __all__ = [
     'ProjectVersionNotFound',
     'ProjectVersionView',
     'ProjectView',
+    'RemoveProjectMemberResult',
+    'RemoveUserFromProject',
     'SqlAlchemyUnitOfWork',
     'UserInfo',
     'UserNotFound',
@@ -92,4 +97,5 @@ __all__ = [
     'get_project_version',
     'get_user_projects',
     'list_project_versions',
+    'remove_user_from_project',
 ]

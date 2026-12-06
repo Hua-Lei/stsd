@@ -30,7 +30,7 @@ import {
 import type { DemoRun, ProjectWorkspace, RunItem } from '../types/platform'
 import type { LocalTask } from '../types/library'
 import { frozenSnapshot } from '../features/platform/store'
-import { downloadJson, pretty } from '../features/library/workspace'
+import { downloadJson } from '../features/library/workspace'
 const resultLabels = { passed: '通过', failed: '失败', error: '错误', not_run: '未运行' }
 export function ResultTag({ status }: { status: RunItem['status'] }) {
   return (
@@ -92,7 +92,7 @@ export default function TasksPage({
     [taskFilter, setTaskFilter] = useState('all'),
     [selected, setSelected] = useState<React.Key[]>([]),
     [itemId, setItemId] = useState(''),
-    [raw, setRaw] = useState('解析数据'),
+    [detailView, setDetailView] = useState<'parsed' | 'raw'>('parsed'),
     [config, setConfig] = useState(false),
     [edit, setEdit] = useState(false),
     [add, setAdd] = useState(false),
@@ -578,9 +578,14 @@ export default function TasksPage({
                     <h3>结果明细</h3>
                     <Segmented
                       size="small"
-                      value={raw}
-                      onChange={setRaw}
-                      options={['原始数据', '解析数据']}
+                      value={detailView}
+                      onChange={(value) =>
+                        setDetailView(value as 'parsed' | 'raw')
+                      }
+                      options={[
+                        { value: 'parsed', label: '解析数据' },
+                        { value: 'raw', label: '原始数据' },
+                      ]}
                     />
                   </div>
                   {item ? (
@@ -589,20 +594,49 @@ export default function TasksPage({
                         <strong>{item.name}</strong>{' '}
                         <code>
                           {item.id} · r{item.revision}
-                        </code>{' '}
-                        <ResultTag status={item.status} />
+                        </code>
                       </p>
-                      <span className="muted">耗时 {item.duration} ms</span>
-                      <pre>
-                        {raw === '原始数据'
-                          ? item.output
-                          : pretty({
-                              status: item.status,
-                              durationMs: item.duration,
-                              request: item.request,
-                              output: item.output,
-                            })}
-                      </pre>
+                      {detailView === 'parsed' ? (
+                        <Descriptions
+                          className="result-parsed"
+                          size="small"
+                          column={1}
+                          items={[
+                            {
+                              key: 'status',
+                              label: '结果状态',
+                              children: <ResultTag status={item.status} />,
+                            },
+                            {
+                              key: 'duration',
+                              label: '执行耗时',
+                              children: `${item.duration} ms`,
+                            },
+                            {
+                              key: 'request',
+                              label: '请求',
+                              children: (
+                                <pre
+                                  className="result-request-box"
+                                  aria-label="请求数据"
+                                />
+                              ),
+                            },
+                          ]}
+                        />
+                      ) : (
+                        <>
+                          <div className="result-raw-status">
+                            <span className="muted">结果状态</span>
+                            <ResultTag status={item.status} />
+                            <code>{item.status}</code>
+                            <span className="muted">
+                              耗时 {item.duration} ms
+                            </span>
+                          </div>
+                          <pre aria-label="原始输出">{item.output}</pre>
+                        </>
+                      )}
                     </>
                   ) : (
                     <Empty description="暂无用例结果" />

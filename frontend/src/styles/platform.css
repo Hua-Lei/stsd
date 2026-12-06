@@ -897,6 +897,23 @@
 .result-details .ant-segmented {
   font-size: 11px;
 }
+.result-parsed {
+  margin-top: 12px;
+}
+.result-request-box {
+  min-height: 54px;
+  margin: 0;
+}
+.result-raw-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.result-raw-status code {
+  margin-left: 0;
+}
 .run-config {
   margin-bottom: 18px;
 }

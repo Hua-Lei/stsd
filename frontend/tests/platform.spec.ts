@@ -194,10 +194,14 @@ test('本地注册登录迁移游客项目，窄窗口保持可访问', async ({
   await page.getByRole('button', { name: '登录', exact: true }).last().click()
   await confirmSuccess(page)
   await expect(page.getByRole('button', { name: '账户信息', exact: true })).toBeVisible()
-  const owner = await page.evaluate(
-    () => JSON.parse(localStorage.getItem('stsd.platform.v1')!).projects[0].owner,
-  )
-  expect(owner).toBe('test@example.test')
+  const migrated = await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem('stsd.platform.v1')!)
+    return {
+      ownerId: state.projects[0].ownerId,
+      accountId: state.account.id,
+    }
+  })
+  expect(migrated.ownerId).toBe(migrated.accountId)
   for (const size of [
     { width: 1280, height: 720 },
     { width: 390, height: 844 },

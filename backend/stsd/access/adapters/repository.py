@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from stsd.access.adapters.orm import project_members, project_versions, projects, users
@@ -16,6 +16,8 @@ from stsd.access.domain.model import Project, ProjectMember, ProjectVersion, Use
 
 class AccessRepository(Protocol):
     def get_user(self, user_id: str) -> User | None: ...
+
+    def get_user_by_email(self, email: str) -> User | None: ...
 
     def get_project(self, project_id: str) -> Project | None: ...
 
@@ -49,6 +51,14 @@ class SqlAlchemyAccessRepository:
 
     def get_user(self, user_id: str) -> User | None:
         return self._session.get(User, user_id)
+
+    def get_user_by_email(self, email: str) -> User | None:
+        stmt = (
+            select(User)
+            .where(func.lower(users.c.email) == email.lower())
+            .limit(1)
+        )
+        return self._session.scalars(stmt).first()
 
     def get_project(self, project_id: str) -> Project | None:
         return self._session.get(Project, project_id)

@@ -148,9 +148,7 @@ export default function ProjectPage({
       onChange({
         ...project,
         members: [
-          ...project.members.filter(
-            (entry) => (entry.id ?? entry.email) !== member.id,
-          ),
+          ...project.members.filter((entry) => entry.id !== member.id),
           member,
         ],
       })
@@ -176,13 +174,13 @@ export default function ProjectPage({
   async function removeMember() {
     if (!removeMemberId) return
     const member = project.members.find(
-      (entry) => (entry.id ?? entry.email) === removeMemberId,
+      (entry) => entry.id === removeMemberId,
     )
     const settle = (text: string) => {
       onChange({
         ...project,
         members: project.members.filter(
-          (entry) => (entry.id ?? entry.email) !== removeMemberId,
+          (entry) => entry.id !== removeMemberId,
         ),
       })
       setMemberDialog(null)
@@ -281,7 +279,7 @@ export default function ProjectPage({
               <div className="member-list">
                 {project.members.length ? (
                   project.members.map((m) => (
-                    <div key={m.id ?? m.email}>
+                    <div key={m.id}>
                       <Avatar size={27}>{m.name.slice(0, 1)}</Avatar>
                       <strong>{m.name}</strong>
                       <span>{m.email || '未提供邮箱'}</span>
@@ -593,28 +591,25 @@ export default function ProjectPage({
           <>
             <p className="muted">选择要移出项目的成员。</p>
             <div className="member-pick-list">
-              {project.members.map((member) => {
-                const key = member.id ?? member.email
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`member-pick ${
-                      removeMemberId === key ? 'is-selected' : ''
-                    }`}
-                    onClick={() => setRemoveMemberId(key)}
-                  >
-                    <span className="member-avatar">{member.name.slice(0, 1)}</span>
-                    <span className="member-text">
-                      <span className="member-name">{member.name}</span>
-                      <span className="member-email">
-                        {member.email || '未提供邮箱'}
-                      </span>
+              {project.members.map((member) => (
+                <button
+                  key={member.id}
+                  type="button"
+                  className={`member-pick ${
+                    removeMemberId === member.id ? 'is-selected' : ''
+                  }`}
+                  onClick={() => setRemoveMemberId(member.id)}
+                >
+                  <span className="member-avatar">{member.name.slice(0, 1)}</span>
+                  <span className="member-text">
+                    <span className="member-name">{member.name}</span>
+                    <span className="member-email">
+                      {member.email || '未提供邮箱'}
                     </span>
-                    <span className="member-id">{member.id ?? '—'}</span>
-                  </button>
-                )
-              })}
+                  </span>
+                  <span className="member-id">{member.id}</span>
+                </button>
+              ))}
             </div>
           </>
         ) : (

@@ -69,6 +69,16 @@ import type {
 } from './types/platform'
 
 const workPages: PageId[] = ['project', 'library', 'tasks', 'ai', 'settings']
+function projectVisibleTo(
+  account: Account | null,
+  project: ProjectWorkspace,
+): boolean {
+  if (!account) return true
+  return (
+    project.ownerId === account.id ||
+    project.members.some((member) => member.id === account.id)
+  )
+}
 export default function App() {
   const { message, modal } = AntApp.useApp(),
     [state, setState, storageError] = useLocalStorage(PLATFORM_KEY, initialPlatform, isPlatform),
@@ -88,7 +98,14 @@ export default function App() {
     live.current = state
   }, [state])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
-  const project = state.projects.find((p) => p.id === state.activeProjectId),
+  const visibleProjects = state.projects.filter((p) =>
+      projectVisibleTo(state.account, p),
+    ),
+    project = state.projects.find(
+      (p) =>
+        p.id === state.activeProjectId &&
+        projectVisibleTo(state.account, p),
+    ),
     page = workPages.includes(route) && !project ? 'start' : route,
     workspace = workPages.includes(page),
     library = project?.library,
@@ -186,6 +203,18 @@ export default function App() {
       cancelled = true
     }
   }, [activeProjectId])
+  useEffect(() => {
+    if (!state.account || project) return
+    const first = state.projects.find((item) =>
+      projectVisibleTo(state.account, item),
+    )
+    if (first)
+      setState((current) =>
+        current.activeProjectId === first.id
+          ? current
+          : { ...current, activeProjectId: first.id },
+      )
+  }, [state.account, state.projects, project, setState])
   function changeProject(next: ProjectWorkspace) {
     setState((s) => ({ ...s, projects: s.projects.map((p) => (p.id === next.id ? next : p)) }))
   }
@@ -369,6 +398,8 @@ export default function App() {
     navigate(next)
   }
   function selectProject(id: string) {
+    const target = state.projects.find((item) => item.id === id)
+    if (!target || !projectVisibleTo(state.account, target)) return
     setState((s) => ({ ...s, activeProjectId: id }))
     setActiveId('')
     setQuery('')
@@ -420,7 +451,7 @@ export default function App() {
     if (createKind === 'project') {
       const next = emptyProject(name, values.baseUrl!.trim())
       if (state.account) {
-        next.owner = state.account.email
+        next.ownerId = state.account.id
         next.members = [state.account]
       }
       setState((s) => ({ ...s, projects: [...s.projects, next], activeProjectId: next.id }))
@@ -522,37 +553,73 @@ export default function App() {
     setCreateKind(null)
   }
   function example() {
+    const account = state.account
     const existing = state.projects.find((p) => p.id === 'demo-project')
     if (existing) {
-      selectProject(existing.id)
+      setState((s) => ({
+        ...s,
+        projects: s.projects.map((item) =>
+          item.id === existing.id &&
+          account &&
+          !projectVisibleTo(account, item)
+            ? {
+                ...item,
+                members: [account, ...item.members],
+              }
+            : item,
+        ),
+        activeProjectId: existing.id,
+      }))
       go('project')
       return
     }
     const next = makeDemoProject()
+    if (account) {
+      next.ownerId = account.id
+      next.members = [account]
+    }
     setState((s) => ({ ...s, projects: [...s.projects, next], activeProjectId: next.id }))
     go('project')
   }
   function login(account: Account) {
-    setState((s) => ({
-      ...s,
-      account,
-      projects: s.projects.map((p) =>
-        p.owner === 'guest'
+    setState((s) => {
+      const projects = s.projects.map((p) =>
+        !p.ownerId || p.ownerId === 'guest'
           ? {
               ...p,
-              owner: account.email,
-              members: p.members.some((m) => m.email === account.email)
+              ownerId: account.id,
+              members: p.members.some((m) => m.id === account.id)
                 ? p.members
                 : [account, ...p.members],
             }
           : p,
-      ),
-    }))
+      )
+      const visible = projects.filter((p) =>
+        projectVisibleTo(account, p),
+      )
+      return {
+        ...s,
+        account,
+        projects,
+        activeProjectId: visible.some(
+          (p) => p.id === s.activeProjectId,
+        )
+          ? s.activeProjectId
+          : (visible[0]?.id ?? ''),
+      }
+    })
     modal.success({
       okText: '确定',
       title: '已进入本地演示账户',
       content: '已有游客项目和修改已保留。点击确定进入工作空间。',
-      onOk: () => go(live.current.projects.length ? 'project' : 'start'),
+      onOk: () =>
+        go(
+          live.current.projects.some((p) =>
+            projectVisibleTo(account, p),
+          )
+            ? 'project'
+            : 'start',
+        ),
     })
   }
   function showUpdate(id: string) {
@@ -814,7 +881,7 @@ export default function App() {
     )
   }
   const caseNotices: Notice[] = state.preferences.notifyUpdates
-    ? state.projects.flatMap((p) =>
+    ? visibleProjects.flatMap((p) =>
         Object.values(p.library.testPoints)
           .filter((point) => point.unread && point.update)
           .map((point) => ({
@@ -830,9 +897,15 @@ export default function App() {
           })),
       )
     : []
-  const notices = [...caseNotices, ...state.notifications.filter((n) => !n.read)].sort((a, b) =>
-    b.createdAt.localeCompare(a.createdAt),
-  )
+  const notices = [
+    ...caseNotices,
+    ...state.notifications.filter(
+      (n) =>
+        !n.read &&
+        (!n.projectId ||
+          visibleProjects.some((p) => p.id === n.projectId)),
+    ),
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   function readNotice(notice: Notice) {
     if (notice.projectId) selectProject(notice.projectId)
     setNotifications(false)
@@ -983,7 +1056,12 @@ export default function App() {
       <SettingsPage
         account={state.account}
         preferences={state.preferences}
-        onAccount={(account) => setState((s) => ({ ...s, account }))}
+        onAccount={(account) =>
+          setState((s) => ({
+            ...s,
+            account: { ...account, id: s.account?.id ?? account.id },
+          }))
+        }
         onPreferences={(preferences) => setState((s) => ({ ...s, preferences }))}
         onLogin={() => go('auth')}
         onLogout={() => {
@@ -1002,8 +1080,8 @@ export default function App() {
           workspace ? (
             <Sidebar
               page={page}
-              projects={state.projects}
-              projectId={state.activeProjectId}
+              projects={visibleProjects}
+              projectId={project?.id ?? ''}
               width={state.preferences.navWidth}
               onProject={selectProject}
               onWidth={(width) =>

@@ -15,6 +15,40 @@ export interface RemoveProjectMemberResult {
   removed: boolean
 }
 
+export interface UserView {
+  user_id: string
+  name: string
+  email: string | null
+}
+
+const AUTH_ACTOR_ID = 'web-console'
+
+export function registerUser(
+  name: string,
+  email: string,
+  password: string,
+  options: RequestOptions = {},
+): Promise<UserView> {
+  return request<UserView>('/users', {
+    ...options,
+    method: 'POST',
+    actorId: AUTH_ACTOR_ID,
+    body: { name, email, password },
+  })
+}
+
+export function loginUser(
+  email: string,
+  password: string,
+  options: RequestOptions = {},
+): Promise<UserView> {
+  return request<UserView>('/users/login', {
+    ...options,
+    method: 'POST',
+    body: { email, password },
+  })
+}
+
 function membersPath(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}/members`
 }

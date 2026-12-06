@@ -1,6 +1,7 @@
 from stsd.access.service_layer.service import (
     add_project_version,
     add_user_to_project,
+    authenticate_user,
     create_project,
     create_user,
     get_project_members,
@@ -19,6 +20,7 @@ __all__ = [
     'SqlAlchemyUnitOfWork',
     'add_project_version',
     'add_user_to_project',
+    'authenticate_user',
     'create_project',
     'create_user',
     'get_project_members',

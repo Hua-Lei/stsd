@@ -49,7 +49,7 @@ export function makeDemoProject(existing?: LibraryData): ProjectWorkspace {
     name: library.project.name,
     library,
     runs: structuredClone(taskSeed.runs) as ProjectWorkspace['runs'],
-    owner: 'guest',
+    ownerId: 'guest',
   } as ProjectWorkspace
 }
 export function emptyProject(name: string, baseUrl: string): ProjectWorkspace {
@@ -66,7 +66,7 @@ export function emptyProject(name: string, baseUrl: string): ProjectWorkspace {
     name,
     baseUrl,
     createdAt,
-    owner: 'guest',
+    ownerId: 'guest',
     members: [],
     versions: [firstVersion],
     runs: [],

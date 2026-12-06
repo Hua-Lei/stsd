@@ -8,7 +8,7 @@ Access 没有外部端口，服务函数形状是 ``(uow, command)``。字段只
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from stsd.access.domain.model import Document, UserInfo
@@ -50,6 +50,12 @@ class RemoveUserFromProject:
     actor_id: str
     project_id: str
     target_user_id: str
+
+
+@dataclass(frozen=True)
+class AuthenticateUser:
+    email: str
+    password: str = field(repr=False)
 
 
 # ---------------------------------------------------------------------------

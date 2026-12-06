@@ -24,10 +24,18 @@ class RequestBody(BaseModel):
 # Access
 # ---------------------------------------------------------------------------
 class CreateUserRequest(RequestBody):
-    '''创建用户。'''
+    '''创建用户；密码只用于服务端计算哈希。'''
 
     name: str
+    password: str
     email: str | None = None
+
+
+class LoginRequest(RequestBody):
+    '''用邮箱和密码校验用户身份。'''
+
+    email: str
+    password: str
 
 
 class CreateProjectRequest(RequestBody):

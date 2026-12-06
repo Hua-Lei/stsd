@@ -8,6 +8,11 @@ import {
   PlusOutlined,
 } from '@ant-design/icons'
 import type { Account, PageId } from '../types/platform'
+import {
+  loginUser,
+  registerUser,
+} from '../features/access/api'
+import { ApiError } from '../api/http'
 
 /** 居中的项目字标；小玻璃块只占很小面积，背景里的猫仍能大面积露出。 */
 function LandingLogo({ heading = false }: { heading?: boolean }) {
@@ -125,9 +130,21 @@ export function AuthPage({
   onNavigate: (page: PageId) => void
 }) {
   const [tab, setTab] = useState('登录'),
-    [registered, setRegistered] = useState<Account | null>(null),
+    [busy, setBusy] = useState(false),
     [form] = Form.useForm(),
     { modal } = App.useApp()
+  function errorText(error: unknown) {
+    if (error instanceof ApiError) {
+      if (error.code === 'DUPLICATE_USER_EMAIL')
+        return '该邮箱已被注册，请直接登录。'
+      if (error.code === 'INVALID_CREDENTIALS')
+        return '邮箱或密码不正确。'
+      if (error.code === 'NETWORK_ERROR')
+        return '无法连接后端服务，请确认服务已启动。'
+      return error.message
+    }
+    return error instanceof Error ? error.message : '请求失败'
+  }
   return (
     <div className="auth-page">
       <div className="auth-intro">
@@ -160,32 +177,54 @@ export function AuthPage({
         <Alert
           type="info"
           showIcon
-          title="本地账户演示"
-          description="体验账户流程与游客项目迁移，不保存密码。"
+          title="账户服务"
+          description="注册与登录会请求后端 Access 服务，密码由服务端保存为哈希。"
         />
         <Form
           name="local-account"
           form={form}
           layout="vertical"
-          onFinish={(values: { name?: string; email: string; password: string }) => {
-            if (tab === '注册新账号') {
-              setRegistered({ name: values.name!.trim(), email: values.email })
-              modal.success({
-                okText: '确定',
-                title: '本地注册流程已完成',
-                content: '当前游客项目将在登录后归入该演示账户。点击确定继续登录。',
-                onOk: () => {
-                  setTab('登录')
-                  form.resetFields()
-                  form.setFieldsValue({ email: values.email })
-                },
+          onFinish={async (values: {
+            name?: string
+            email: string
+            password: string
+          }) => {
+            setBusy(true)
+            try {
+              if (tab === '注册新账号') {
+                const user = await registerUser(
+                  values.name!.trim(),
+                  values.email.trim(),
+                  values.password,
+                )
+                modal.success({
+                  okText: '确定',
+                  title: '注册成功',
+                  content: '当前游客项目将在登录后归入该账户。点击确定继续登录。',
+                  onOk: () => {
+                    setTab('登录')
+                    form.resetFields()
+                    form.setFieldsValue({ email: user.email ?? values.email })
+                  },
+                })
+              } else {
+                const user = await loginUser(
+                  values.email.trim(),
+                  values.password,
+                )
+                onLogin({
+                  id: user.user_id,
+                  name: user.name,
+                  email: user.email ?? values.email.trim(),
+                })
+              }
+            } catch (error) {
+              modal.error({
+                title: tab === '登录' ? '登录失败' : '注册失败',
+                content: errorText(error),
               })
-            } else {
-              onLogin(
-                registered?.email === values.email
-                  ? registered
-                  : { name: values.email.split('@')[0], email: values.email },
-              )
+            } finally {
+              setBusy(false)
             }
           }}
         >
@@ -236,7 +275,13 @@ export function AuthPage({
               <Input.Password autoComplete="new-password" />
             </Form.Item>
           )}
-          <Button block type="primary" htmlType="submit" size="large">
+          <Button
+            block
+            type="primary"
+            htmlType="submit"
+            size="large"
+            loading={busy}
+          >
             {tab === '登录' ? '登录' : '完成注册'}
           </Button>
         </Form>

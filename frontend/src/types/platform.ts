@@ -3,6 +3,7 @@ export type PageId =
   'welcome' | 'start' | 'auth' | 'help' | 'project' | 'library' | 'tasks' | 'ai' | 'settings'
 export type CreateKind = 'project' | 'task' | 'case' | 'document'
 export interface Account {
+  id: string
   name: string
   email: string
   avatar?: string
@@ -19,7 +20,7 @@ export interface ProjectVersion {
   openapi: JsonObject
 }
 export interface Member {
-  id?: string
+  id: string
   name: string
   email: string
 }
@@ -55,7 +56,7 @@ export interface ProjectWorkspace {
   name: string
   baseUrl: string
   createdAt: string
-  owner: string
+  ownerId: string
   members: Member[]
   versions: ProjectVersion[]
   library: LibraryData

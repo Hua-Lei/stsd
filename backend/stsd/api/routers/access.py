@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from stsd.access import (
     AddProjectVersion,
     AddUserToProject,
+    AuthenticateUser,
     CreateProject,
     CreateUser,
     Document,
@@ -30,6 +31,7 @@ from stsd.api.schemas import (
     AddProjectVersionRequest,
     CreateProjectRequest,
     CreateUserRequest,
+    LoginRequest,
 )
 
 router = APIRouter(
@@ -44,8 +46,19 @@ def create_user(
     return context.access.create_user(
         CreateUser(
             actor_id=actor,
-            user_info=UserInfo(name=payload.name, email=payload.email),
+            user_info=UserInfo(
+                name=payload.name,
+                password=payload.password,
+                email=payload.email,
+            ),
         )
+    )
+
+
+@router.post('/users/login')
+def login(payload: LoginRequest, context: ContextDep) -> UserView:
+    return context.access.authenticate_user(
+        AuthenticateUser(email=payload.email, password=payload.password)
     )
 
 

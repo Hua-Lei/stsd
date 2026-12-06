@@ -6,7 +6,7 @@ Access 是平台的基础支撑：它持有用户、项目、项目版本及其�
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
@@ -27,14 +27,17 @@ def new_id() -> str:
 
 @dataclass(frozen=True)
 class UserInfo:
-    '''创建用户时提供的信息。'''
+    '''创建用户时提供的信息；密码只用于计算哈希，不进入读模型。'''
 
     name: str
+    password: str = field(repr=False)
     email: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise InvalidArgument('user name must not be empty')
+        if not isinstance(self.password, str) or not self.password:
+            raise InvalidArgument('user password must not be empty')
         if self.email is not None and not isinstance(self.email, str):
             raise InvalidArgument('user email must be a string or None')
 
@@ -61,6 +64,7 @@ class User:
     user_id: str
     name: str
     email: str | None
+    password_hash: str = field(repr=False)
     created_by: str
     created_at: datetime
 

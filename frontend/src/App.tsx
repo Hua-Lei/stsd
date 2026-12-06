@@ -69,11 +69,13 @@ import type {
 } from './types/platform'
 
 const workPages: PageId[] = ['project', 'library', 'tasks', 'ai', 'settings']
+const DEMO_PROJECT_ID = 'demo-project'
 function projectVisibleTo(
   account: Account | null,
   project: ProjectWorkspace,
 ): boolean {
   if (!account) return true
+  if (project.id === DEMO_PROJECT_ID) return false
   return (
     project.ownerId === account.id ||
     project.members.some((member) => member.id === account.id)
@@ -553,38 +555,25 @@ export default function App() {
     setCreateKind(null)
   }
   function example() {
-    const account = state.account
-    const existing = state.projects.find((p) => p.id === 'demo-project')
+    if (state.account) {
+      void message.info('演示项目仅在游客模式下可用')
+      return
+    }
+    const existing = state.projects.find((p) => p.id === DEMO_PROJECT_ID)
     if (existing) {
-      setState((s) => ({
-        ...s,
-        projects: s.projects.map((item) =>
-          item.id === existing.id &&
-          account &&
-          !projectVisibleTo(account, item)
-            ? {
-                ...item,
-                members: [account, ...item.members],
-              }
-            : item,
-        ),
-        activeProjectId: existing.id,
-      }))
+      selectProject(existing.id)
       go('project')
       return
     }
     const next = makeDemoProject()
-    if (account) {
-      next.ownerId = account.id
-      next.members = [account]
-    }
     setState((s) => ({ ...s, projects: [...s.projects, next], activeProjectId: next.id }))
     go('project')
   }
   function login(account: Account) {
     setState((s) => {
       const projects = s.projects.map((p) =>
-        !p.ownerId || p.ownerId === 'guest'
+        p.id !== DEMO_PROJECT_ID &&
+        (!p.ownerId || p.ownerId === 'guest')
           ? {
               ...p,
               ownerId: account.id,
@@ -610,8 +599,8 @@ export default function App() {
     })
     modal.success({
       okText: '确定',
-      title: '已进入本地演示账户',
-      content: '已有游客项目和修改已保留。点击确定进入工作空间。',
+      title: '登录成功',
+      content: '点击确定进入工作空间。',
       onOk: () =>
         go(
           live.current.projects.some((p) =>
@@ -958,6 +947,7 @@ export default function App() {
     content = (
       <StartPage
         hasProject={!!project}
+        guest={!state.account}
         onExample={example}
         onCreate={() => openCreate('project')}
         onContinue={() => go('project')}

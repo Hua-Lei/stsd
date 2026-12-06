@@ -30,13 +30,11 @@ export default function TopBar({
 }: Props) {
   return (
     <header className="topbar">
-      <a href="#welcome" className="brand" aria-label="TestFlow 欢迎页">
+      <a href="#welcome" className="brand" aria-label="STSD 欢迎页">
         <span className="brand-icon">
           <AppstoreOutlined aria-hidden="true" />
         </span>
-        <strong>
-          Test<span>Flow</span>
-        </strong>
+        <strong>STSD</strong>
       </a>
       {allowAdd && (
         <Dropdown

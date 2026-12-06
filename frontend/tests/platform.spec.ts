@@ -66,7 +66,7 @@ test('欢迎、项目、任务、AI 和帮助可跳转，保留整体布局', as
   await expect(page.getByRole('button', { name: '发送 AI 消息' })).toBeDisabled()
   await shot(page, 'ai-page')
   await page.getByRole('button', { name: '帮助文档', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'TestFlow 使用指南' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'STSD 使用指南' })).toBeVisible()
   await page.getByRole('button', { name: '到工作区', exact: true }).click()
   await expect(page.getByRole('heading', { name: '接口测试示例项目', exact: true })).toBeVisible()
   expect(errors).toEqual([])

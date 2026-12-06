@@ -8,7 +8,6 @@ import {
   Form,
   Input,
   Modal,
-  Progress,
   Segmented,
   Select,
   Tag,
@@ -26,6 +25,7 @@ import {
   UserDeleteOutlined,
 } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
+import RatioRing from '../components/RatioRing'
 import type { ProjectWorkspace } from '../types/platform'
 import type { JsonObject } from '../types/library'
 import { now, pretty } from '../features/library/workspace'
@@ -334,14 +334,7 @@ export default function ProjectPage({
                 最新测试结果 <span>{latest?.id.toUpperCase() ?? '暂无执行'}</span>
               </h3>
               <div className="test-summary">
-                <Progress
-                  type="circle"
-                  percent={percent}
-                  size={96}
-                  strokeColor="#69b9b0"
-                  trailColor="#f6d9df"
-                  format={() => `${percent}%`}
-                />
+                <RatioRing percent={percent} />
                 <div>
                   <p>
                     <i className="legend-dot failed" />

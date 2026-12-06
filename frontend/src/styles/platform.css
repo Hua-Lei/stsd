@@ -441,6 +441,20 @@
   font-size: 10px;
   margin-top: 10px;
 }
+.ratio-ring {
+  display: block;
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+}
+.ratio-ring text {
+  fill: var(--ink-strong);
+  font-size: 17px;
+  font-weight: 600;
+}
+.ratio-ring-value {
+  transition: stroke-dasharray 0.45s ease;
+}
 .test-summary {
   display: flex;
   align-items: center;

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, App, Button, Form, Input, Segmented, Select } from 'antd'
+import { App, Button, Form, Input, Segmented, Select } from 'antd'
 import {
   AppstoreOutlined,
   ArrowRightOutlined,
@@ -189,12 +189,6 @@ export function AuthPage({
           }}
         />
         <h2>{tab === '登录' ? '欢迎回来' : '创建你的账号'}</h2>
-        <Alert
-          type="info"
-          showIcon
-          title="账户服务"
-          description="注册与登录会请求后端 Access 服务，密码由服务端保存为哈希。"
-        />
         <Form
           name="local-account"
           form={form}

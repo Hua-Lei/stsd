@@ -305,12 +305,13 @@ export default function TasksPage({
               : '每次执行保留独立的配置与结果快照'}
           </footer>
         </section>
-        {detail && (
-          <section
-            key={tab === '任务' ? taskId : runId}
-            className="glass-card task-detail-panel"
-            aria-label={tab === '任务' ? '任务详细信息' : '执行记录详细信息'}
-          >
+        <section
+          className={`glass-card task-detail-panel ${detail ? 'is-open' : ''}`}
+          aria-hidden={!detail}
+          aria-label={tab === '任务' ? '任务详细信息' : '执行记录详细信息'}
+        >
+          {detail && (
+            <>
             <header className="detail-panel-heading">
               <div>
                 <span className="eyebrow">{tab === '任务' ? 'TASK DETAILS' : 'RUN DETAILS'}</span>
@@ -615,8 +616,9 @@ export default function TasksPage({
                 )}
               </div>
             ) : null}
-          </section>
-        )}
+            </>
+          )}
+        </section>
       </div>
       <Modal
         title="编辑任务名称"

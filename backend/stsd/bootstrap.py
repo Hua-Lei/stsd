@@ -2,8 +2,8 @@
 
 这是把模块装配成应用的地方，只做三件事：
 
-1. 进程级 mapper 的启停与所有模块的建表。``clear_mappers()`` 作用于整个
-   进程，映射的启停不属于任何单个模块。
+1. 进程级 mapper 的启停、所有模块的建表，以及旧数据中创建者成员关系的
+   补齐。``clear_mappers()`` 作用于整个进程，映射的启停不属于任何单个模块。
 2. 跨模块依赖的选择。把 Access 的读接口适配成用例库的版本端口，把用例库
    的读接口适配成执行器的修订读取端口，把任务规划的读接口适配成执行器的
    任务读取端口。
@@ -16,9 +16,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, insert, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.access import AccessApp, build_access_app
@@ -139,6 +140,7 @@ def bootstrap(
     engine = _engine_from_session_factory(session_factory)
     start_mappers()
     _create_schema(engine)
+    _repair_project_memberships(engine)
     # Agent 没有 ORM mapper；进程启动时回收上次退出留下的 running 会话与占位。
     recover_agent_turns(session_factory)
 
@@ -242,6 +244,39 @@ def _create_schema(engine: Engine) -> None:
         agent_store,
     ):
         orm_module.metadata.create_all(engine)
+
+
+def _repair_project_memberships(engine: Engine) -> None:
+    '''补齐旧数据中缺失的创建者成员关系；重复执行安全。'''
+
+    with engine.begin() as connection:
+        rows = connection.execute(
+            select(
+                access_orm.projects.c.project_id,
+                access_orm.users.c.user_id,
+            ).join(
+                access_orm.users,
+                access_orm.users.c.user_id
+                == access_orm.projects.c.created_by,
+            )
+        ).all()
+        for project_id, user_id in rows:
+            exists = connection.execute(
+                select(access_orm.project_members.c.project_id).where(
+                    access_orm.project_members.c.project_id == project_id,
+                    access_orm.project_members.c.user_id == user_id,
+                )
+            ).first()
+            if exists is not None:
+                continue
+            connection.execute(
+                insert(access_orm.project_members).values(
+                    project_id=project_id,
+                    user_id=user_id,
+                    added_by=user_id,
+                    added_at=datetime.now(timezone.utc),
+                )
+            )
 
 
 def _build_testpoint_catalog(library: LibraryApp) -> LibraryTestPointAdapter:

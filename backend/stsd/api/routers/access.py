@@ -21,6 +21,7 @@ from stsd.access import (
     ProjectView,
     RemoveProjectMemberResult,
     RemoveUserFromProject,
+    UpdateProject,
     UserInfo,
     UserView,
 )
@@ -32,6 +33,7 @@ from stsd.api.schemas import (
     CreateProjectRequest,
     CreateUserRequest,
     LoginRequest,
+    UpdateProjectRequest,
 )
 
 router = APIRouter(
@@ -78,6 +80,23 @@ def create_project(
     return context.access.create_project(
         CreateProject(
             actor_id=actor,
+            project_name=payload.name,
+            web_config=payload.web_config,
+        )
+    )
+
+
+@router.patch('/projects/{project_id}')
+def update_project(
+    project_id: str,
+    payload: UpdateProjectRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectView:
+    return context.access.update_project(
+        UpdateProject(
+            actor_id=actor,
+            project_id=project_id,
             project_name=payload.name,
             web_config=payload.web_config,
         )

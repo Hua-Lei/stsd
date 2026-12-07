@@ -45,6 +45,13 @@ class CreateProjectRequest(RequestBody):
     web_config: dict[str, Any] = Field(default_factory=dict)
 
 
+class UpdateProjectRequest(RequestBody):
+    '''修改项目名称和/或 Web 配置；至少提供一个字段。'''
+
+    name: str | None = None
+    web_config: dict[str, Any] | None = None
+
+
 class DocumentRequest(RequestBody):
     '''项目版本附带的一份文档。'''
 

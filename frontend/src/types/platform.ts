@@ -1,7 +1,7 @@
 import type { JsonObject, LibraryData } from './library'
 export type PageId =
   'welcome' | 'start' | 'auth' | 'help' | 'project' | 'library' | 'tasks' | 'ai' | 'settings'
-export type CreateKind = 'project' | 'task' | 'case' | 'document'
+export type CreateKind = 'project' | 'task' | 'case'
 export interface Account {
   id: string
   name: string
@@ -55,6 +55,7 @@ export interface ProjectWorkspace {
   id: string
   name: string
   baseUrl: string
+  webConfig?: Record<string, unknown>
   createdAt: string
   ownerId: string
   members: Member[]

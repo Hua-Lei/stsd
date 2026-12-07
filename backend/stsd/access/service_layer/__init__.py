@@ -9,6 +9,7 @@ from stsd.access.service_layer.service import (
     get_user_projects,
     list_project_versions,
     remove_user_from_project,
+    update_project,
 )
 from stsd.access.service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -28,4 +29,5 @@ __all__ = [
     'get_user_projects',
     'list_project_versions',
     'remove_user_from_project',
+    'update_project',
 ]

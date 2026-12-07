@@ -45,7 +45,6 @@ export default function TopBar({
               { key: 'project', label: '项目' },
               { key: 'task', label: '任务' },
               { key: 'case', label: '用例' },
-              { key: 'document', label: '需求 / 接口文档' },
             ],
             onClick: ({ key }) => onAdd(key as CreateKind),
           }}
@@ -88,6 +87,11 @@ export default function TopBar({
                 <Avatar size={42}>{account.name.slice(0, 1)}</Avatar>
                 <strong>{account.name}</strong>
                 <span>{account.email}</span>
+                {account.id && (
+                  <span className="account-id" title="用户 ID">
+                    ID {account.id}
+                  </span>
+                )}
                 <Button icon={<SettingOutlined aria-hidden="true" />} onClick={onSettings}>
                   设置
                 </Button>

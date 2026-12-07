@@ -19,4 +19,5 @@ tests/
 # 本地 uv 缓存
 .uv-cache/
 
-/stsd.db
+# 数据库
+*.db

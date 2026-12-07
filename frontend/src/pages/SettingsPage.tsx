@@ -52,6 +52,9 @@ export default function SettingsPage({
                         void message.success('账户显示信息已更新')
                       }}
                     >
+                      <Form.Item label="用户 ID" extra="他人添加你为项目成员时需要填写此 ID">
+                        <Input className="readonly-id" value={account.id} readOnly />
+                      </Form.Item>
                       <Form.Item
                         name="name"
                         label="用户名"
@@ -85,7 +88,7 @@ export default function SettingsPage({
                       </Button>
                     </>
                   )}
-                  <p className="muted">本地账户仅用于展示流程，不提供身份验证。</p>
+                  <p className="muted">用户名和邮箱的修改只保存在本机，登录凭据不变。</p>
                 </div>
               ),
             },

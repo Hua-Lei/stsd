@@ -31,6 +31,7 @@ from stsd.access.command import (
     GetUserProjects,
     ListProjectVersions,
     RemoveUserFromProject,
+    UpdateProject,
 )
 from stsd.access.domain.errors import (
     DuplicateProjectVersion,
@@ -122,6 +123,41 @@ def create_project(uow: AbstractUnitOfWork,
         created_at=now_utc(),
     )
     with uow:
+        uow.access.save(project)
+        if uow.access.get_user(command.actor_id) is not None:
+            uow.access.save(ProjectMember(
+                project_id=project.project_id,
+                user_id=command.actor_id,
+                added_by=command.actor_id,
+                added_at=now_utc(),
+            ))
+        uow.commit()
+        return _project_view(project)
+
+
+def update_project(uow: AbstractUnitOfWork,
+                   command: UpdateProject) -> ProjectView:
+    '''UpdateProject：修改项目名称和/或 Web 配置。'''
+    _require_actor(command.actor_id)
+    if command.project_name is None and command.web_config is None:
+        raise InvalidArgument(
+            'project_name or web_config is required'
+        )
+    name = (
+        _require_text(command.project_name, 'project_name')
+        if command.project_name is not None else None
+    )
+    config = (
+        _normalize_web_config(command.web_config)
+        if command.web_config is not None else None
+    )
+
+    with uow:
+        project = _require_project(uow, command.project_id)
+        if name is not None:
+            project.name = name
+        if config is not None:
+            project.web_config = config
         uow.access.save(project)
         uow.commit()
         return _project_view(project)

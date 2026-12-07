@@ -11,6 +11,7 @@ import {
   Segmented,
   Select,
   Tag,
+  Upload,
 } from 'antd'
 import {
   ApiOutlined,
@@ -21,6 +22,7 @@ import {
   SearchOutlined,
   TeamOutlined,
   UpOutlined,
+  UploadOutlined,
   UserAddOutlined,
   UserDeleteOutlined,
 } from '@ant-design/icons'
@@ -36,6 +38,10 @@ import {
   type ProjectMemberView,
 } from '../features/access/api'
 import { ApiError } from '../api/http'
+import {
+  addBackendProjectVersion,
+  updateBackendProject,
+} from '../features/access/projects'
 function apiEntries(document: JsonObject) {
   const paths = (document.paths ?? {}) as Record<string, Record<string, JsonObject>>
   return Object.entries(paths).flatMap(([path, methods]) =>
@@ -71,7 +77,12 @@ export default function ProjectPage({
     [memberDialog, setMemberDialog] = useState<'add' | 'remove' | null>(null),
     [removeMemberId, setRemoveMemberId] = useState(''),
     [form] = Form.useForm(),
-    [versionForm] = Form.useForm(),
+    [versionForm] = Form.useForm<{
+      name: string
+      requirements?: string
+      requirementsName?: string
+      openapi?: string
+    }>(),
     [memberForm] = Form.useForm<{ id: string }>(),
     { message } = App.useApp(),
     latestProject = useRef(project),
@@ -121,7 +132,7 @@ export default function ProjectPage({
     memberForm.resetFields()
     setMemberDialog('add')
   }
-  function isLocalMemberMode(error: unknown): boolean {
+  function backendUnavailable(error: unknown): boolean {
     return (
       error instanceof ApiError &&
       (error.code === 'NETWORK_ERROR' || error.code === 'PROJECT_NOT_FOUND')
@@ -155,7 +166,7 @@ export default function ProjectPage({
       setMemberDialog(null)
       void message.success('成员已添加')
     } catch (error) {
-      if (isLocalMemberMode(error)) {
+      if (backendUnavailable(error)) {
         onChange({
           ...project,
           members: [...project.members, { id, name: id, email: '' }],
@@ -195,7 +206,7 @@ export default function ProjectPage({
       )
       settle(result.removed ? '成员已移除' : '成员已不在项目中')
     } catch (error) {
-      if (isLocalMemberMode(error)) {
+      if (backendUnavailable(error)) {
         settle('已在本地移除成员')
         return
       }
@@ -476,14 +487,36 @@ export default function ProjectPage({
           name="edit-project"
           form={form}
           layout="vertical"
-          onFinish={({ name, baseUrl }: { name: string; baseUrl: string }) => {
+          onFinish={async ({ name, baseUrl }: { name: string; baseUrl: string }) => {
+            const nextName = name.trim()
+            if (actorId !== 'web-console') {
+              try {
+                const saved = await updateBackendProject(
+                  project,
+                  nextName,
+                  baseUrl,
+                  actorId,
+                )
+                onChange(saved)
+                setEdit(false)
+                void message.success('项目基本信息已保存')
+                return
+              } catch (error) {
+                if (!backendUnavailable(error)) {
+                  void message.error(
+                    error instanceof Error ? error.message : '项目保存失败',
+                  )
+                  return
+                }
+              }
+            }
             onChange({
               ...project,
-              name: name.trim(),
+              name: nextName,
               baseUrl,
               library: {
                 ...project.library,
-                project: { ...project.library.project, name: name.trim() },
+                project: { ...project.library.project, name: nextName },
               },
             })
             setEdit(false)
@@ -515,18 +548,89 @@ export default function ProjectPage({
         onCancel={() => setNewVersion(false)}
         onOk={() => versionForm.submit()}
       >
-        <p className="muted">复制当前查看版本的文档资产，旧版本保持独立。</p>
+        <p className="muted">
+          新版本继承当前查看版本的文档，旧版本保持独立；可以在下方补充需求文档或替换 OpenAPI 文档。
+        </p>
         <Form
           name="create-project-version"
           form={versionForm}
           layout="vertical"
-          onFinish={({ name }: { name: string }) => {
-            if (project.versions.some((v) => v.id === name.trim())) {
+          onFinish={async ({
+            name,
+            requirements,
+            requirementsName,
+            openapi,
+          }: {
+            name: string
+            requirements?: string
+            requirementsName?: string
+            openapi?: string
+          }) => {
+            const nextName = name.trim()
+            if (project.versions.some((v) => v.id === nextName)) {
               void message.error('版本名称已存在')
               return
             }
             const source = project.versions.find((v) => v.id === version)!
-            const next = { ...structuredClone(source), id: name.trim(), createdAt: now() }
+            let nextOpenapi = structuredClone(source.openapi)
+            if (openapi?.trim()) {
+              try {
+                const parsed: unknown = JSON.parse(openapi)
+                if (
+                  !parsed ||
+                  typeof parsed !== 'object' ||
+                  Array.isArray(parsed) ||
+                  !('paths' in parsed) ||
+                  typeof parsed.paths !== 'object' ||
+                  !parsed.paths ||
+                  Array.isArray(parsed.paths)
+                )
+                  throw new Error('需要包含 paths 对象的 OpenAPI 文档')
+                nextOpenapi = parsed as JsonObject
+              } catch (error) {
+                void message.error(
+                  error instanceof Error
+                    ? error.message
+                    : '接口文档不是有效的 JSON',
+                )
+                return
+              }
+            }
+            const next = {
+              ...structuredClone(source),
+              id: nextName,
+              createdAt: now(),
+              requirements: requirements?.trim()
+                ? [
+                    ...structuredClone(source.requirements),
+                    {
+                      id: crypto.randomUUID(),
+                      name:
+                        requirementsName?.trim() ||
+                        `需求文档 ${nextName}`,
+                      text: requirements.trim(),
+                    },
+                  ]
+                : structuredClone(source.requirements),
+              openapi: nextOpenapi,
+            }
+            if (actorId !== 'web-console') {
+              try {
+                await addBackendProjectVersion(
+                  project,
+                  nextName,
+                  next,
+                  actorId,
+                )
+              } catch (error) {
+                if (!backendUnavailable(error)) {
+                  void message.error(
+                    error instanceof Error ? error.message : '版本创建失败',
+                  )
+                  return
+                }
+              }
+            }
             onChange({
               ...project,
               versions: [next, ...project.versions],
@@ -554,6 +658,45 @@ export default function ProjectPage({
             rules={[{ required: true, whitespace: true, message: '请输入版本名称' }]}
           >
             <Input maxLength={24} placeholder="例如 v1.3" />
+          </Form.Item>
+          <Upload
+            accept=".md,.txt"
+            showUploadList={false}
+            beforeUpload={async (file) => {
+              versionForm.setFieldsValue({
+                requirements: await file.text(),
+                requirementsName: file.name,
+              })
+              return false
+            }}
+          >
+            <Button size="small" icon={<UploadOutlined aria-hidden="true" />}>
+              上传需求文档
+            </Button>
+          </Upload>
+          <Form.Item name="requirements" label="需求文档（可选）">
+            <Input.TextArea
+              rows={4}
+              placeholder="粘贴 Markdown 或文本，作为新版本的需求文档追加"
+            />
+          </Form.Item>
+          <Upload
+            accept=".json"
+            showUploadList={false}
+            beforeUpload={async (file) => {
+              versionForm.setFieldValue('openapi', await file.text())
+              return false
+            }}
+          >
+            <Button size="small" icon={<UploadOutlined aria-hidden="true" />}>
+              上传 OpenAPI JSON
+            </Button>
+          </Upload>
+          <Form.Item name="openapi" label="接口文档 OpenAPI JSON（可选）">
+            <Input.TextArea
+              rows={4}
+              placeholder='留空则继承当前版本；填写时需包含 "paths" 对象'
+            />
           </Form.Item>
         </Form>
       </Modal>

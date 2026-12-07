@@ -3,14 +3,17 @@
   "createdAt": "2026-12-01 10:00:00",
   "members": [
     {
+      "id": "user-annie",
       "name": "Annie",
       "email": "annie@example.test"
     },
     {
+      "id": "user-hua",
       "name": "Hua",
       "email": "hua@example.test"
     },
     {
+      "id": "user-lin",
       "name": "Lin",
       "email": "lin@example.test"
     }

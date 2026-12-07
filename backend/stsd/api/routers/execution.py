@@ -6,11 +6,22 @@ from fastapi import APIRouter
 
 from stsd.api.deps import ActorDep, ContextDep
 from stsd.api.schemas import ERROR_RESPONSES
-from stsd.executor import RevisionOutcome
+from stsd.executor import ExecutionStatus, RevisionOutcome
 
 router = APIRouter(
     prefix='/api', tags=['execution'], responses=ERROR_RESPONSES
 )
+
+
+@router.get(
+    '/projects/{project_id}/tasks/{task_id}/executions/latest',
+)
+def get_latest_execution(
+    project_id: str, task_id: str, context: ContextDep
+) -> ExecutionStatus:
+    '''读取任务最近一次执行在队列中的状态。'''
+
+    return context.executor.get_task_execution(project_id, task_id)
 
 
 @router.post(

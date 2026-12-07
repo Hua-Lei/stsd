@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from stsd.access.command import (
     AddProjectVersion,
     AddUserToProject,
+    AuthenticateUser,
     CreateProject,
     CreateUser,
     GetProject,
@@ -29,14 +30,18 @@ from stsd.access.command import (
     GetProjectVersion,
     GetUserProjects,
     ListProjectVersions,
+    RemoveUserFromProject,
 )
 from stsd.access.domain.errors import (
     DuplicateProjectVersion,
+    DuplicateUserEmail,
     InvalidArgument,
+    InvalidCredentials,
     ProjectNotFound,
     ProjectVersionNotFound,
     UserNotFound,
 )
+from stsd.access.domain.passwords import hash_password, verify_password
 from stsd.access.domain.model import (
     Document,
     Project,
@@ -53,6 +58,7 @@ from stsd.access.service_layer.views import (
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
+    RemoveProjectMemberResult,
     UserView,
 )
 
@@ -62,22 +68,42 @@ from stsd.access.service_layer.views import (
 # ---------------------------------------------------------------------------
 def create_user(uow: AbstractUnitOfWork,
                 command: CreateUser) -> UserView:
-    '''CreateUser：创建平台账号。'''
+    '''CreateUser：创建平台账号；密码只保存哈希。'''
     _require_actor(command.actor_id)
     if not isinstance(command.user_info, UserInfo):
         raise InvalidArgument('command.user_info must be a UserInfo')
 
     email = command.user_info.email.strip() if command.user_info.email else None
-    user = User(
-        user_id=new_id(),
-        name=command.user_info.name.strip(),
-        email=email or None,
-        created_by=command.actor_id,
-        created_at=now_utc(),
-    )
     with uow:
+        if email is not None and uow.access.get_user_by_email(email) is not None:
+            raise DuplicateUserEmail(email)
+        user = User(
+            user_id=new_id(),
+            name=command.user_info.name.strip(),
+            email=email or None,
+            password_hash=hash_password(command.user_info.password),
+            created_by=command.actor_id,
+            created_at=now_utc(),
+        )
         uow.access.save(user)
         uow.commit()
+        return _user_view(user)
+
+
+def authenticate_user(uow: AbstractUnitOfWork,
+                      command: AuthenticateUser) -> UserView:
+    '''AuthenticateUser：按邮箱和密码校验用户身份。'''
+
+    email = _require_text(command.email, 'email')
+    if not isinstance(command.password, str) or not command.password:
+        raise InvalidCredentials()
+
+    with uow:
+        user = uow.access.get_user_by_email(email)
+        if user is None or not verify_password(
+            command.password, user.password_hash
+        ):
+            raise InvalidCredentials()
         return _user_view(user)
 
 
@@ -136,27 +162,30 @@ def add_project_version(uow: AbstractUnitOfWork,
 
 def add_user_to_project(uow: AbstractUnitOfWork,
                         command: AddUserToProject) -> ProjectMemberView:
-    '''AddUserToProject：把用户加入项目。
+    '''AddUserToProject：把已有用户加入项目。
 
-    重复添加按幂等处理，返回已有的成员关系。
+    用户必须已经存在；重复添加按幂等处理，返回已有的成员关系。
     '''
     _require_actor(command.actor_id)
+    target_user_id = _require_text(
+        command.target_user_id, 'target_user_id'
+    )
 
     with uow:
         _require_project(uow, command.project_id)
-        user = uow.access.get_user(command.target_user_id)
+        user = uow.access.get_user(target_user_id)
         if user is None:
-            raise UserNotFound(command.target_user_id)
+            raise UserNotFound(target_user_id)
 
         existing = uow.access.get_member(
-            command.project_id, command.target_user_id
+            command.project_id, target_user_id
         )
         if existing is not None:
             return _member_view(user, existing)
 
         member = ProjectMember(
             project_id=command.project_id,
-            user_id=command.target_user_id,
+            user_id=target_user_id,
             added_by=command.actor_id,
             added_at=now_utc(),
         )
@@ -167,12 +196,40 @@ def add_user_to_project(uow: AbstractUnitOfWork,
             # 并发重复添加：回滚后读取已存在的成员关系。
             uow.rollback()
             existing = uow.access.get_member(
-                command.project_id, command.target_user_id
+                command.project_id, target_user_id
             )
             if existing is None:
                 raise
             return _member_view(user, existing)
         return _member_view(user, member)
+
+
+def remove_user_from_project(
+    uow: AbstractUnitOfWork,
+    command: RemoveUserFromProject,
+) -> RemoveProjectMemberResult:
+    '''RemoveUserFromProject：把用户移出项目，不删除用户本身。
+
+    成员关系不存在时按幂等处理，返回 ``removed=False``。
+    '''
+
+    _require_actor(command.actor_id)
+    target_user_id = _require_text(
+        command.target_user_id, 'target_user_id'
+    )
+
+    with uow:
+        _require_project(uow, command.project_id)
+        removed = uow.access.delete_member(
+            command.project_id, target_user_id
+        )
+        if removed:
+            uow.commit()
+        return RemoveProjectMemberResult(
+            project_id=command.project_id,
+            user_id=target_user_id,
+            removed=removed,
+        )
 
 
 # ---------------------------------------------------------------------------

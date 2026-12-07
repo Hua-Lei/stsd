@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from stsd.access.command import (
     AddProjectVersion,
     AddUserToProject,
+    AuthenticateUser,
     CreateProject,
     CreateUser,
     GetProject,
@@ -28,10 +29,12 @@ from stsd.access.command import (
     GetProjectVersion,
     GetUserProjects,
     ListProjectVersions,
+    RemoveUserFromProject,
 )
 from stsd.access.service_layer.service import (
     add_project_version,
     add_user_to_project,
+    authenticate_user,
     create_project,
     create_user,
     get_project,
@@ -39,6 +42,7 @@ from stsd.access.service_layer.service import (
     get_project_version,
     get_user_projects,
     list_project_versions,
+    remove_user_from_project,
 )
 from stsd.access.service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -48,6 +52,7 @@ from stsd.access.service_layer.views import (
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
+    RemoveProjectMemberResult,
     UserView,
 )
 from stsd.shared.events import EventPublisher, NullPublisher
@@ -61,9 +66,13 @@ class AccessApp:
     '''Access 的用例入口：每个字段只接收一个命令/请求对象。'''
 
     create_user: Callable[[CreateUser], UserView]
+    authenticate_user: Callable[[AuthenticateUser], UserView]
     create_project: Callable[[CreateProject], ProjectView]
     add_project_version: Callable[[AddProjectVersion], ProjectVersionView]
     add_user_to_project: Callable[[AddUserToProject], ProjectMemberView]
+    remove_user_from_project: Callable[
+        [RemoveUserFromProject], RemoveProjectMemberResult
+    ]
     get_user_projects: Callable[[GetUserProjects], list[ProjectView]]
     get_project: Callable[[GetProject], ProjectView]
     get_project_members: Callable[[GetProjectMembers], list[ProjectMemberView]]
@@ -93,9 +102,11 @@ def build_access_app(
 
     return AccessApp(
         create_user=bind(create_user),
+        authenticate_user=bind(authenticate_user),
         create_project=bind(create_project),
         add_project_version=bind(add_project_version),
         add_user_to_project=bind(add_user_to_project),
+        remove_user_from_project=bind(remove_user_from_project),
         get_user_projects=bind(get_user_projects),
         get_project=bind(get_project),
         get_project_members=bind(get_project_members),

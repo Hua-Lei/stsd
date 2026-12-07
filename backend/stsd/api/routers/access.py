@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from stsd.access import (
     AddProjectVersion,
     AddUserToProject,
+    AuthenticateUser,
     CreateProject,
     CreateUser,
     Document,
@@ -18,6 +19,8 @@ from stsd.access import (
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
+    RemoveProjectMemberResult,
+    RemoveUserFromProject,
     UserInfo,
     UserView,
 )
@@ -28,6 +31,7 @@ from stsd.api.schemas import (
     AddProjectVersionRequest,
     CreateProjectRequest,
     CreateUserRequest,
+    LoginRequest,
 )
 
 router = APIRouter(
@@ -42,8 +46,19 @@ def create_user(
     return context.access.create_user(
         CreateUser(
             actor_id=actor,
-            user_info=UserInfo(name=payload.name, email=payload.email),
+            user_info=UserInfo(
+                name=payload.name,
+                password=payload.password,
+                email=payload.email,
+            ),
         )
+    )
+
+
+@router.post('/users/login')
+def login(payload: LoginRequest, context: ContextDep) -> UserView:
+    return context.access.authenticate_user(
+        AuthenticateUser(email=payload.email, password=payload.password)
     )
 
 
@@ -98,6 +113,22 @@ def add_project_member(
             actor_id=actor,
             project_id=project_id,
             target_user_id=payload.user_id,
+        )
+    )
+
+
+@router.delete('/projects/{project_id}/members/{user_id}')
+def remove_project_member(
+    project_id: str,
+    user_id: str,
+    context: ContextDep,
+    actor: ActorDep,
+) -> RemoveProjectMemberResult:
+    return context.access.remove_user_from_project(
+        RemoveUserFromProject(
+            actor_id=actor,
+            project_id=project_id,
+            target_user_id=user_id,
         )
     )
 

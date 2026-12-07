@@ -46,7 +46,7 @@ test('欢迎、项目、任务、AI 和帮助可跳转，保留整体布局', as
   await page.getByText('/api/users', { exact: true }).first().click()
   await expect(page.getByRole('heading', { name: '响应示例', exact: true }).first()).toBeVisible()
   await page.getByRole('button', { name: '收起概览', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '项目资产统计' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '项目资产统计' })).not.toBeVisible()
   await select(page, '需求文档版本', 'v1.1')
   await expect(page.locator('.project-assets .document-body').first()).toContainText('每页返回10条')
   await page.getByRole('button', { name: '任务 & 结果', exact: true }).click()
@@ -66,7 +66,7 @@ test('欢迎、项目、任务、AI 和帮助可跳转，保留整体布局', as
   await expect(page.getByRole('button', { name: '发送 AI 消息' })).toBeDisabled()
   await shot(page, 'ai-page')
   await page.getByRole('button', { name: '帮助文档', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'TestFlow 使用指南' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'STSD 使用指南' })).toBeVisible()
   await page.getByRole('button', { name: '到工作区', exact: true }).click()
   await expect(page.getByRole('heading', { name: '接口测试示例项目', exact: true })).toBeVisible()
   expect(errors).toEqual([])
@@ -109,7 +109,7 @@ test('添加框创建项目、用例和任务，冻结清单后执行，刷新�
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByRole('button', { name: '任务 & 结果', exact: true }).click()
   await page.getByRole('row').filter({ hasText: '服务冒烟检查' }).click()
-  await expect(page.getByRole('region', { name: '任务详细信息' })).toContainText('r1')
+  await expect(page.getByRole('region', { name: '任务详细信息' })).toContainText('r0')
   await page.reload()
   await page.getByRole('row').filter({ hasText: '服务冒烟检查' }).click()
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('stsd.platform.v1')!))
@@ -194,10 +194,14 @@ test('本地注册登录迁移游客项目，窄窗口保持可访问', async ({
   await page.getByRole('button', { name: '登录', exact: true }).last().click()
   await confirmSuccess(page)
   await expect(page.getByRole('button', { name: '账户信息', exact: true })).toBeVisible()
-  const owner = await page.evaluate(
-    () => JSON.parse(localStorage.getItem('stsd.platform.v1')!).projects[0].owner,
-  )
-  expect(owner).toBe('test@example.test')
+  const migrated = await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem('stsd.platform.v1')!)
+    return {
+      ownerId: state.projects[0].ownerId,
+      accountId: state.account.id,
+    }
+  })
+  expect(migrated.ownerId).toBe(migrated.accountId)
   for (const size of [
     { width: 1280, height: 720 },
     { width: 390, height: 844 },

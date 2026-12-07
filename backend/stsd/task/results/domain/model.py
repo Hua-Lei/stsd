@@ -2,7 +2,8 @@
 
 结果模块只保存执行器通过 ``TaskExecCompleted`` 交回的事实：本次执行是哪
 个任务的哪一次（``task_id`` / ``run_id``），以及每条修订的结论、原始输出
-和耗时。它不推断执行环境，不生成计划快照，也不解析输出格式。
+和耗时。为便于历史展示，它还保存任务标题、项目版本和修订标题的快照；
+这些快照不参与执行判断。它不推断执行环境，也不解析输出格式。
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ class RevisionResultRecord:
     status: ResultStatus
     output: str
     duration_ms: float
+    testpoint_name: str = ""
 
     @property
     def key(self) -> tuple[str, int]:
@@ -47,6 +49,7 @@ class RevisionResultRecord:
         status: object,
         output: str,
         duration_ms: float,
+        testpoint_name: str = "",
     ) -> "RevisionResultRecord":
         if not isinstance(position, int) or position < 0:
             raise InvalidEvent("result position must be a non-negative integer")
@@ -66,6 +69,8 @@ class RevisionResultRecord:
             or duration_ms < 0
         ):
             raise InvalidEvent("duration_ms must be a non-negative number")
+        if not isinstance(testpoint_name, str):
+            raise InvalidEvent("testpoint_name must be a string")
         try:
             normalized_status = ResultStatus(status)
         except ValueError as exc:
@@ -79,6 +84,7 @@ class RevisionResultRecord:
             status=normalized_status,
             output=output,
             duration_ms=float(duration_ms),
+            testpoint_name=testpoint_name,
         )
 
 
@@ -88,6 +94,8 @@ class RunRecord:
 
     run_id: str
     task_id: str
+    task_name: str
+    project_version: str
     received_at: datetime
     results: list[RevisionResultRecord] = field(default_factory=list)
 
@@ -98,12 +106,18 @@ class RunRecord:
         task_id: str,
         results: Sequence[RevisionResultRecord],
         *,
+        task_name: str = "",
+        project_version: str = "",
         received_at: datetime | None = None,
     ) -> "RunRecord":
         if not isinstance(run_id, str) or not run_id:
             raise InvalidEvent("run_id must be a non-empty string")
         if not isinstance(task_id, str) or not task_id:
             raise InvalidEvent("task_id must be a non-empty string")
+        if not isinstance(task_name, str):
+            raise InvalidEvent("task_name must be a string")
+        if not isinstance(project_version, str):
+            raise InvalidEvent("project_version must be a string")
         if not all(isinstance(item, RevisionResultRecord) for item in results):
             raise InvalidEvent("results must be RevisionResultRecord objects")
 
@@ -115,6 +129,8 @@ class RunRecord:
         return cls(
             run_id=run_id,
             task_id=task_id,
+            task_name=task_name,
+            project_version=project_version,
             received_at=received_at or utc_now(),
             results=records,
         )

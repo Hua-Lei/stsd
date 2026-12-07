@@ -71,7 +71,7 @@ def rename_task(
         uow.tasks.save(task)
         uow.commit()
         return views.RenameTaskResult(
-            task_id=task.task_id, title=task.title
+            task_id=task.task_id, title=task.title, rev=task.rev
         )
 
 
@@ -135,9 +135,11 @@ def add_items(
         task.ensure_draft()
 
         existing = {item.testpoint_id for item in task.items}
-        latest = uow.testpoints.latest_frozen(task.project_id, ids)
+        latest = uow.testpoints.latest_frozen_details(
+            task.project_id, ids
+        )
 
-        accepted: list[tuple[str, int]] = []
+        accepted: list[tuple[str, int, str]] = []
         rejected: list[views.RejectedItem] = []
         seen: set[str] = set()
         for testpoint_id in ids:
@@ -150,8 +152,9 @@ def add_items(
                     views.RejectedItem(testpoint_id, "NOT_FOUND")
                 )
             else:
+                frozen = latest[testpoint_id]
                 accepted.append(
-                    (testpoint_id, latest[testpoint_id])
+                    (testpoint_id, frozen.revision_ver, frozen.name)
                 )
             seen.add(testpoint_id)
 

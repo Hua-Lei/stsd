@@ -161,7 +161,9 @@ def bootstrap(
         project_versions,
         publisher,
     )
-    results = build_results_app(session_factory)
+    results = build_results_app(
+        session_factory, task_lookup=planning.get_task_detail
+    )
     task = TaskApp(planning=planning, results=results)
 
     # ---- 执行器 ----

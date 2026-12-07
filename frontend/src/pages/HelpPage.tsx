@@ -1,10 +1,10 @@
 import { Button } from 'antd'
 import { ArrowLeftOutlined, ArrowRightOutlined } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
-const help = `# TestFlow 使用指南
+const help = `# STSD 使用指南
 
 ## 1. 开始使用
-TestFlow 将项目文档、接口用例、任务执行与 AI 会话放在同一个工作空间。
+STSD 将项目文档、接口用例、任务执行与 AI 会话放在同一个工作空间。
 从欢迎页选择“快速开始”，使用示例项目体验完整的本地流程，也可以创建自己的项目。
 当前所有业务操作使用浏览器中的演示数据，不会访问被测服务。清除浏览器数据会删除本地修改。
 

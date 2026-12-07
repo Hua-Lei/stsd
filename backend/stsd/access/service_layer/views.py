@@ -37,6 +37,13 @@ class ProjectMemberView:
 
 
 @dataclass(frozen=True)
+class RemoveProjectMemberResult:
+    project_id: str
+    user_id: str
+    removed: bool
+
+
+@dataclass(frozen=True)
 class DocumentView:
     kind: DocumentKind
     text: str

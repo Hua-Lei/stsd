@@ -19,7 +19,7 @@ export function normalizeTasks(library: LibraryData): LibraryData {
       ...task,
       status: task.status ?? 'draft',
       projectVersion: task.projectVersion ?? 'v1.2',
-      revision: task.revision ?? 1,
+      revision: task.revision ?? 0,
       createdAt: task.createdAt ?? now(),
       snapshots: task.pointIds.flatMap((id) => {
         const existing = task.snapshots?.find((s) => s.id === id)
@@ -49,7 +49,7 @@ export function makeDemoProject(existing?: LibraryData): ProjectWorkspace {
     name: library.project.name,
     library,
     runs: structuredClone(taskSeed.runs) as ProjectWorkspace['runs'],
-    owner: 'guest',
+    ownerId: 'guest',
   } as ProjectWorkspace
 }
 export function emptyProject(name: string, baseUrl: string): ProjectWorkspace {
@@ -66,7 +66,7 @@ export function emptyProject(name: string, baseUrl: string): ProjectWorkspace {
     name,
     baseUrl,
     createdAt,
-    owner: 'guest',
+    ownerId: 'guest',
     members: [],
     versions: [firstVersion],
     runs: [],

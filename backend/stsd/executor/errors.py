@@ -34,6 +34,14 @@ class TaskNotExecutable(ExecError):
         )
 
 
+class ExecutionNotFound(ExecError):
+    '''任务没有可查询的执行记录。'''
+
+    def __init__(self, task_id: str) -> None:
+        self.task_id = task_id
+        super().__init__(f'task {task_id!r} has no execution')
+
+
 class RevisionNotFound(ExecError):
     '''任务引用的修订不存在，或读不到。'''
 

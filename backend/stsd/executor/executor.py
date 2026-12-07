@@ -20,6 +20,7 @@ from stsd.shared.events import (
 from .errors import (
     BindingUnavailable,
     ExecError,
+    ExecutionNotFound,
     ImplementationMissing,
     InvalidArgument,
     RevisionNotFound,
@@ -29,6 +30,7 @@ from .errors import (
 )
 from .ports import BindingLookup, TaskReader, TestPointReader
 from .records import (
+    ExecutionStatus,
     QueueEntry,
     RevisionInput,
     RevisionKey,
@@ -91,6 +93,18 @@ class Executor:
             created_by=actor_id,
             now=self._clock(),
         )
+
+    def get_task_execution(
+        self, project_id: str, task_id: str
+    ) -> ExecutionStatus:
+        '''读取任务最近一次执行的状态；没有记录时报执行不存在。'''
+
+        _require_text(project_id, 'project_id')
+        _require_text(task_id, 'task_id')
+        entry = self._store.get_latest_for_task(task_id)
+        if entry is None or entry.project_id != project_id:
+            raise ExecutionNotFound(task_id)
+        return ExecutionStatus.from_entry(entry)
 
     # ------------------------------------------------------------------ 同步试跑
     def exec_testcase_for_test(

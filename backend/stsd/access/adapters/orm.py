@@ -84,6 +84,7 @@ users = Table(
     Column('user_id', String, primary_key=True),
     Column('name', String, nullable=False),
     Column('email', String),
+    Column('password_hash', String, nullable=False),
     Column('created_by', String, nullable=False),
     Column('created_at', UTCDateTime, nullable=False),
 )

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   App,
   Button,
@@ -30,7 +30,7 @@ import {
 import type { DemoRun, ProjectWorkspace, RunItem } from '../types/platform'
 import type { LocalTask } from '../types/library'
 import { frozenSnapshot } from '../features/platform/store'
-import { downloadJson, pretty } from '../features/library/workspace'
+import { downloadJson } from '../features/library/workspace'
 const resultLabels = { passed: '通过', failed: '失败', error: '错误', not_run: '未运行' }
 export function ResultTag({ status }: { status: RunItem['status'] }) {
   return (
@@ -51,29 +51,37 @@ export function ResultTag({ status }: { status: RunItem['status'] }) {
 }
 function runCounts(run: DemoRun) {
   return {
-    passed: run.results.filter((r) => r.status === 'passed').length,
-    failed: run.results.filter((r) => r.status === 'failed').length,
-    error: run.results.filter((r) => r.status === 'error').length,
-    not_run: run.results.filter((r) => r.status === 'not_run').length,
+    passed: run.counts?.passed ?? run.results.filter((r) => r.status === 'passed').length,
+    failed: run.counts?.failed ?? run.results.filter((r) => r.status === 'failed').length,
+    error: run.counts?.error ?? run.results.filter((r) => r.status === 'error').length,
+    not_run: run.counts?.not_run ?? run.results.filter((r) => r.status === 'not_run').length,
   }
 }
 interface Props {
   project: ProjectWorkspace
   targetId?: string
-  onChange: (project: ProjectWorkspace) => void
   onCreate: () => void
   onRun: (id: string) => void
   onAnalyze: (run: DemoRun) => void
   onCase: (id: string) => void
+  onRenameTask: (taskId: string, title: string) => void
+  onLockTask: (taskId: string) => void
+  onAddItems: (taskId: string, testpointIds: string[]) => void
+  onRemoveItems: (taskId: string, testpointIds: string[]) => void
+  onLoadRun: (runId: string) => void
 }
 export default function TasksPage({
   project,
   targetId,
-  onChange,
   onCreate,
   onRun,
   onAnalyze,
   onCase,
+  onRenameTask,
+  onLockTask,
+  onAddItems,
+  onRemoveItems,
+  onLoadRun,
 }: Props) {
   const targetRun = project.runs.find((r) => r.id === targetId),
     [tab, setTab] = useState(targetRun ? '执行记录' : '任务'),
@@ -84,28 +92,25 @@ export default function TasksPage({
     [taskFilter, setTaskFilter] = useState('all'),
     [selected, setSelected] = useState<React.Key[]>([]),
     [itemId, setItemId] = useState(''),
-    [raw, setRaw] = useState('解析数据'),
+    [detailView, setDetailView] = useState<'parsed' | 'raw'>('parsed'),
     [config, setConfig] = useState(false),
     [edit, setEdit] = useState(false),
     [add, setAdd] = useState(false),
     [newPoints, setNewPoints] = useState<string[]>([]),
     [removeIds, setRemoveIds] = useState<React.Key[]>([]),
     [form] = Form.useForm(),
-    { message, modal } = App.useApp()
+    { message, modal } = App.useApp(),
+    requestedRuns = useRef(new Set<string>())
   const task = project.library.tasks.find((t) => t.id === taskId),
     run = project.runs.find((r) => r.id === runId),
     detail = tab === '任务' ? !!task : !!run,
     item = run?.results.find((r) => r.id === itemId) ?? run?.results[0]
-  function updateTask(change: (task: LocalTask) => LocalTask) {
-    if (!task) return
-    onChange({
-      ...project,
-      library: {
-        ...project.library,
-        tasks: project.library.tasks.map((t) => (t.id === task.id ? change(t) : t)),
-      },
-    })
-  }
+  useEffect(() => {
+    if (!run || run.status !== 'done' || run.results.length) return
+    if (requestedRuns.current.has(run.id)) return
+    requestedRuns.current.add(run.id)
+    onLoadRun(run.id)
+  }, [run, onLoadRun])
   function lock() {
     if (!task) return
     if (!task.snapshots?.length) {
@@ -116,7 +121,7 @@ export default function TasksPage({
       title: '锁定任务清单？',
       content: '锁定后清单及引用的修订不再修改，可以反复执行并查看每次的独立记录。',
       okText: '确认锁定',
-      onOk: () => updateTask((t) => ({ ...t, status: 'locked' })),
+      onOk: () => onLockTask(task.id),
     })
   }
   function showRun(id: string) {
@@ -149,7 +154,9 @@ export default function TasksPage({
       width: 90,
       render: (_: unknown, t: LocalTask) => {
         const last = project.runs.find((r) => r.taskId === t.id)
-        return last ? `${runCounts(last).passed}/${last.results.length}` : '—'
+        return last
+          ? `${runCounts(last).passed}/${last.counts?.total ?? last.results.length}`
+          : '—'
       },
     },
   ]
@@ -157,7 +164,11 @@ export default function TasksPage({
     { title: '执行编号', dataIndex: 'id', width: 115 },
     { title: '所属任务', dataIndex: 'taskName', width: 200 },
     { title: '记录时间', dataIndex: 'createdAt', width: 170 },
-    { title: '总数', width: 60, render: (_: unknown, r: DemoRun) => r.results.length },
+    {
+      title: '总数',
+      width: 60,
+      render: (_: unknown, r: DemoRun) => r.counts?.total ?? r.results.length,
+    },
     ...(['passed', 'failed', 'error', 'not_run'] as const).map((s) => ({
       title: resultLabels[s],
       width: 65,
@@ -290,16 +301,17 @@ export default function TasksPage({
           )}
           <footer className="table-footer">
             {tab === '任务'
-              ? `已选择 ${selected.length} 项 · 右键条目查看详情`
+              ? `已选择 ${selected.length} 项 · 点击条目查看详情`
               : '每次执行保留独立的配置与结果快照'}
-            <span>本地演示数据</span>
           </footer>
         </section>
-        {detail && (
-          <section
-            className="glass-card task-detail-panel"
-            aria-label={tab === '任务' ? '任务详细信息' : '执行记录详细信息'}
-          >
+        <section
+          className={`glass-card task-detail-panel ${detail ? 'is-open' : ''}`}
+          aria-hidden={!detail}
+          aria-label={tab === '任务' ? '任务详细信息' : '执行记录详细信息'}
+        >
+          {detail && (
+            <>
             <header className="detail-panel-heading">
               <div>
                 <span className="eyebrow">{tab === '任务' ? 'TASK DETAILS' : 'RUN DETAILS'}</span>
@@ -362,7 +374,11 @@ export default function TasksPage({
                           items={[
                             { key: 'version', label: '项目版本', children: task.projectVersion },
                             { key: 'created', label: '创建时间', children: task.createdAt },
-                            { key: 'revision', label: '清单修订', children: `r${task.revision}` },
+                            {
+                              key: 'revision',
+                              label: '清单修订',
+                              children: `r${task.revision ?? 0}`,
+                            },
                           ]}
                         />
                       ),
@@ -390,12 +406,7 @@ export default function TasksPage({
                       icon={<DeleteOutlined aria-hidden="true" />}
                       disabled={task.status === 'locked' || !removeIds.length}
                       onClick={() => {
-                        updateTask((t) => ({
-                          ...t,
-                          pointIds: t.pointIds.filter((id) => !removeIds.includes(id)),
-                          snapshots: t.snapshots?.filter((s) => !removeIds.includes(s.id)),
-                          revision: (t.revision ?? 1) + 1,
-                        }))
+                        onRemoveItems(task.id, removeIds.map(String))
                         setRemoveIds([])
                       }}
                     >
@@ -452,14 +463,17 @@ export default function TasksPage({
                           color={
                             r.status === 'running'
                               ? 'processing'
-                              : runCounts(r).passed === r.results.length
+                              : runCounts(r).passed ===
+                                  (r.counts?.total ?? r.results.length)
                                 ? 'success'
                                 : 'warning'
                           }
                         >
                           {r.status === 'running'
-                            ? '执行中'
-                            : `${runCounts(r).passed}/${r.results.length} 通过`}
+                            ? r.executionStatus === 'pending'
+                              ? '排队中'
+                              : '执行中'
+                            : `${runCounts(r).passed}/${r.counts?.total ?? r.results.length} 通过`}
                         </Tag>
                       </button>
                     ))}
@@ -513,7 +527,14 @@ export default function TasksPage({
                       {
                         key: 'status',
                         label: '执行状态',
-                        children: run.status === 'done' ? '已完成' : '执行中',
+                        children:
+                          run.status === 'done'
+                            ? '已完成'
+                            : run.executionStatus === 'pending'
+                              ? '排队中'
+                              : run.executionStatus === 'failed'
+                                ? '失败'
+                                : '执行中',
                       },
                       { key: 'task', label: '任务编号', children: run.taskId },
                     ]}
@@ -557,9 +578,14 @@ export default function TasksPage({
                     <h3>结果明细</h3>
                     <Segmented
                       size="small"
-                      value={raw}
-                      onChange={setRaw}
-                      options={['原始数据', '解析数据']}
+                      value={detailView}
+                      onChange={(value) =>
+                        setDetailView(value as 'parsed' | 'raw')
+                      }
+                      options={[
+                        { value: 'parsed', label: '解析数据' },
+                        { value: 'raw', label: '原始数据' },
+                      ]}
                     />
                   </div>
                   {item ? (
@@ -568,20 +594,49 @@ export default function TasksPage({
                         <strong>{item.name}</strong>{' '}
                         <code>
                           {item.id} · r{item.revision}
-                        </code>{' '}
-                        <ResultTag status={item.status} />
+                        </code>
                       </p>
-                      <span className="muted">耗时 {item.duration} ms</span>
-                      <pre>
-                        {raw === '原始数据'
-                          ? item.output
-                          : pretty({
-                              status: item.status,
-                              durationMs: item.duration,
-                              request: item.request,
-                              output: item.output,
-                            })}
-                      </pre>
+                      {detailView === 'parsed' ? (
+                        <Descriptions
+                          className="result-parsed"
+                          size="small"
+                          column={1}
+                          items={[
+                            {
+                              key: 'status',
+                              label: '结果状态',
+                              children: <ResultTag status={item.status} />,
+                            },
+                            {
+                              key: 'duration',
+                              label: '执行耗时',
+                              children: `${item.duration} ms`,
+                            },
+                            {
+                              key: 'request',
+                              label: '请求',
+                              children: (
+                                <pre
+                                  className="result-request-box"
+                                  aria-label="请求数据"
+                                />
+                              ),
+                            },
+                          ]}
+                        />
+                      ) : (
+                        <>
+                          <div className="result-raw-status">
+                            <span className="muted">结果状态</span>
+                            <ResultTag status={item.status} />
+                            <code>{item.status}</code>
+                            <span className="muted">
+                              耗时 {item.duration} ms
+                            </span>
+                          </div>
+                          <pre aria-label="原始输出">{item.output}</pre>
+                        </>
+                      )}
                     </>
                   ) : (
                     <Empty description="暂无用例结果" />
@@ -595,8 +650,9 @@ export default function TasksPage({
                 )}
               </div>
             ) : null}
-          </section>
-        )}
+            </>
+          )}
+        </section>
       </div>
       <Modal
         title="编辑任务名称"
@@ -609,7 +665,7 @@ export default function TasksPage({
           form={form}
           layout="vertical"
           onFinish={({ name }: { name: string }) => {
-            updateTask((t) => ({ ...t, name: name.trim(), revision: (t.revision ?? 1) + 1 }))
+            if (task) onRenameTask(task.id, name.trim())
             setEdit(false)
           }}
         >
@@ -628,16 +684,7 @@ export default function TasksPage({
         onCancel={() => setAdd(false)}
         okText="加入任务"
         onOk={() => {
-          const snapshots = newPoints.flatMap((id) => {
-            const s = frozenSnapshot(project.library, id)
-            return s ? [s] : []
-          })
-          updateTask((t) => ({
-            ...t,
-            pointIds: [...t.pointIds, ...snapshots.map((s) => s.id)],
-            snapshots: [...(t.snapshots ?? []), ...snapshots],
-            revision: (t.revision ?? 1) + 1,
-          }))
+          if (task) onAddItems(task.id, newPoints)
           setAdd(false)
         }}
         okButtonProps={{ disabled: !newPoints.length }}

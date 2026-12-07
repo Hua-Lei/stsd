@@ -129,6 +129,33 @@ class QueueEntry:
 
 
 @dataclass(frozen=True)
+class ExecutionStatus:
+    '''任务最近一次执行的队列状态，供 HTTP 读接口使用。'''
+
+    task_run_id: str
+    task_id: str
+    project_id: str
+    status: QueueStatus
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    last_error: str | None
+
+    @classmethod
+    def from_entry(cls, entry: QueueEntry) -> 'ExecutionStatus':
+        return cls(
+            task_run_id=entry.task_run_id,
+            task_id=entry.task_id,
+            project_id=entry.project_id,
+            status=entry.status,
+            created_at=entry.created_at,
+            started_at=entry.started_at,
+            finished_at=entry.finished_at,
+            last_error=entry.last_error,
+        )
+
+
+@dataclass(frozen=True)
 class CommandResult:
     '''沙箱里一次命令执行的原始结果。'''
 

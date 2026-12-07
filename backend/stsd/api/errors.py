@@ -28,6 +28,7 @@ _ERROR_CODE_CONFLICT = frozenset(
     {
         'DUPLICATE',
         'DUPLICATE_PROJECT_VERSION',
+        'DUPLICATE_USER_EMAIL',
         'EMPTY_TASK',
         'NODE_DELETED',
         'OPERATION_NOT_PENDING',
@@ -56,9 +57,11 @@ _ERROR_CODE_SERVER = frozenset(
         'LLM_PROVIDER_ERROR',
     }
 )
+_ERROR_CODE_UNAUTHORIZED = frozenset({'INVALID_CREDENTIALS'})
 
 _EXEC_ERRORS: tuple[tuple[type[ExecError], int, str], ...] = (
     (exec_errors.TaskNotFound, 404, 'TASK_NOT_FOUND'),
+    (exec_errors.ExecutionNotFound, 404, 'EXECUTION_NOT_FOUND'),
     (exec_errors.TaskNotExecutable, 409, 'TASK_NOT_EXECUTABLE'),
     (exec_errors.RevisionNotFound, 404, 'REVISION_NOT_FOUND'),
     (exec_errors.RevisionNotFrozen, 409, 'REVISION_NOT_FROZEN'),
@@ -171,6 +174,8 @@ async def _handle_unexpected_error(
 def _status_for_code(code: str) -> int:
     if code.endswith('_NOT_FOUND'):
         return 404
+    if code in _ERROR_CODE_UNAUTHORIZED:
+        return 401
     if code in _ERROR_CODE_CONFLICT:
         return 409
     if code in _ERROR_CODE_INVALID:

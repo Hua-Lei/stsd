@@ -22,5 +22,22 @@ class ResultRecordingSubscriber:
                 task_id=event.task_id,
                 run_id=event.task_run_id,
                 results=event.results,
+                task_name=_text(getattr(event, "task_name", "")),
+                project_version=_text(
+                    getattr(event, "project_version", "")
+                ),
+                testpoint_names={
+                    (result.testpoint_id, result.revision_ver): name
+                    for result in event.results
+                    if (
+                        name := _text(
+                            getattr(result, "testpoint_name", "")
+                        )
+                    )
+                },
             )
         )
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""

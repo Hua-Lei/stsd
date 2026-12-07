@@ -1,0 +1,112 @@
+/** Task 后端读模型与写操作回执，字段与 stsd.task.planning 保持一致。 */
+export type TaskStatus = 'DRAFT' | 'LOCKED'
+
+export interface TaskItemView {
+  seq: number
+  testpoint_id: string
+  revision_ver: number
+  name: string
+}
+
+export interface TaskSummary {
+  task_id: string
+  project_id: string
+  project_version: string
+  title: string | null
+  status: TaskStatus
+  rev: number
+  item_count: number
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface TaskView extends TaskSummary {
+  items: TaskItemView[]
+}
+
+export interface CreateTaskResult {
+  task_id: string
+  status: TaskStatus
+}
+
+export interface RenameTaskResult {
+  task_id: string
+  title: string | null
+  rev: number
+}
+
+export interface RejectedItem {
+  testpoint_id: string
+  reason: 'DUPLICATE' | 'NOT_FOUND'
+}
+
+export interface AddItemsResult {
+  task_id: string
+  rev: number
+  added: TaskItemView[]
+  rejected: RejectedItem[]
+}
+
+export interface RemoveItemsResult {
+  task_id: string
+  rev: number
+  removed: string[]
+  not_found: string[]
+}
+
+export interface LockTaskResult {
+  task_id: string
+  status: TaskStatus
+  item_count: number
+}
+
+export interface StartTaskResult {
+  task_id: string
+  status: string
+}
+
+export type ExecutionStatusValue = 'pending' | 'running' | 'done' | 'failed'
+
+export interface ExecutionStatus {
+  task_run_id: string
+  task_id: string
+  project_id: string
+  status: ExecutionStatusValue
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  last_error: string | null
+}
+
+export type RunStatus = 'passed' | 'failed' | 'error' | 'not_run'
+
+export interface RunCounts {
+  total: number
+  passed: number
+  failed: number
+  error: number
+  not_run: number
+}
+
+export interface RunSummary {
+  run_id: string
+  task_id: string
+  task_name: string
+  project_version: string
+  received_at: string | null
+  counts: RunCounts
+}
+
+export interface RevisionResultView {
+  position: number
+  testpoint_id: string
+  revision_ver: number
+  testpoint_name: string
+  status: RunStatus
+  output: string
+  duration_ms: number
+}
+
+export interface RunView extends RunSummary {
+  results: RevisionResultView[]
+}

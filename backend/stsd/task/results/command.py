@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from stsd.shared.events import RevisionResult
 
 
 @dataclass(frozen=True)
 class RecordTaskResults:
-    """把一次 ``TaskExecCompleted`` 的内容保存下来。"""
+    """把一次 ``TaskExecCompleted`` 的内容保存下来。
+
+    ``task_name`` / ``project_version`` 是任务在执行时的快照；
+    ``testpoint_names`` 以 ``(testpoint_id, revision_ver)`` 为键补充
+    修订标题。调用方没有提供时，服务层用 ``task_id`` 和空串兜底。
+    """
 
     task_id: str
     run_id: str
     results: tuple[RevisionResult, ...]
+    task_name: str = ""
+    project_version: str = ""
+    testpoint_names: Mapping[tuple[str, int], str] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)

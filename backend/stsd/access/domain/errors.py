@@ -31,6 +31,25 @@ class UserNotFound(AccessError):
         super().__init__(f'user {user_id!r} not found')
 
 
+class DuplicateUserEmail(AccessError):
+    '''注册时邮箱已经被其他用户使用。'''
+
+    code = 'DUPLICATE_USER_EMAIL'
+
+    def __init__(self, email: str) -> None:
+        self.email = email
+        super().__init__(f'email {email!r} is already registered')
+
+
+class InvalidCredentials(AccessError):
+    '''登录时邮箱不存在或密码不匹配；对外不区分二者。'''
+
+    code = 'INVALID_CREDENTIALS'
+
+    def __init__(self) -> None:
+        super().__init__('invalid email or password')
+
+
 class ProjectNotFound(AccessError):
     code = 'PROJECT_NOT_FOUND'
 

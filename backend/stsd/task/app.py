@@ -33,12 +33,15 @@ def build_task_app(
     project_versions: ProjectVersionLookup,
     publisher: EventPublisher | None = None,
 ) -> TaskApp:
+    planning = build_planning_app(
+        session_factory,
+        testpoints,
+        project_versions,
+        publisher,
+    )
     return TaskApp(
-        planning=build_planning_app(
-            session_factory,
-            testpoints,
-            project_versions,
-            publisher,
+        planning=planning,
+        results=build_results_app(
+            session_factory, task_lookup=planning.get_task_detail
         ),
-        results=build_results_app(session_factory),
     )

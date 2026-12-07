@@ -13,6 +13,7 @@ class TaskItemView:
     seq: int
     testpoint_id: str
     revision_ver: int
+    name: str
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class CreateTaskResult:
 class RenameTaskResult:
     task_id: str
     title: str | None
+    rev: int
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,7 @@ def item_view(item: TaskItem) -> TaskItemView:
         seq=item.seq,
         testpoint_id=item.testpoint_id,
         revision_ver=item.revision_ver,
+        name=item.name,
     )
 
 

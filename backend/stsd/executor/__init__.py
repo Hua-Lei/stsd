@@ -4,10 +4,10 @@
 负责，单条修订的执行由 ``RevisionRunner`` 负责，执行结果只随
 ``TaskExecCompleted`` 事件交给下游。
 
-队列表一个任务一行，状态从待领取到执行中到终态。worker 数量固定，每个
-循环领取、执行、产出结论；领取时写入租约，执行期间不续租，租约过期的行
-可重新领取。SQLite 第一版是单 worker 轮询，``lease_seconds`` 应覆盖单任务
-执行时间。
+队列表一次执行一行，``task_run_id`` 是主键，同一任务可以有多条排队或历史
+行。状态从待领取到执行中到终态。worker 数量固定，每个循环领取、执行、
+产出结论；领取时写入租约，执行期间不续租，租约过期的行可重新领取。
+SQLite 第一版是单 worker 轮询，``lease_seconds`` 应覆盖单次执行时间。
 
 worker 领到任务后，把修订按环境签名（平台 kind、平台规范化的依赖集合、
 沙箱镜像）排序，顺序执行。同签名的修订连续，保持当前沙箱复用；签名变化
@@ -24,6 +24,7 @@ from .errors import (
     BindingUnavailable,
     EnvironmentBuildFailed,
     ExecError,
+    ExecutionNotFound,
     ExecutionTimeout,
     ImplementationMissing,
     InvalidArgument,
@@ -37,6 +38,7 @@ from .errors import (
 from .executor import Executor
 from .platforms import PlatformRegistry
 from .records import (
+    ExecutionStatus,
     PlatformResult,
     QueueEntry,
     RevisionOutcome,
@@ -50,6 +52,8 @@ __all__ = [
     'BindingUnavailable',
     'EnvironmentBuildFailed',
     'ExecError',
+    'ExecutionNotFound',
+    'ExecutionStatus',
     'ExecutionStore',
     'ExecutionTimeout',
     'Executor',

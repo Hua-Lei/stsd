@@ -270,7 +270,7 @@ export default function AIPage({
               {chat.messages.map((entry) => (
                 <article key={entry.id} className={`ai-message ai-message-${entry.role}`}>
                   <span className="message-author">
-                    {entry.role === 'user' ? '你' : 'TestFlow 助手'}
+                    {entry.role === 'user' ? '你' : 'STSD 助手'}
                   </span>
                   <div className="ai-message-text">{entry.text}</div>
                   {entry.references && (

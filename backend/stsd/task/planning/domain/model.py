@@ -2,8 +2,8 @@
 
 Task 只管理一件事：一份任务属于哪个项目与项目版本、标题、状态、修订号，
 以及按 ``seq`` 排列的测试点修订引用。引用是
-``(testpoint_id, revision_ver)``；实现正文、标题快照、执行状态都不属于
-这里。
+``(testpoint_id, revision_ver)``；条目另外保存冻结修订的标题快照供展示。
+实现正文与执行状态不属于这里。
 """
 
 from __future__ import annotations
@@ -50,11 +50,16 @@ def normalize_title(value: object) -> str | None:
 
 @dataclass
 class TaskItem:
-    """计划中的一条修订引用；``seq`` 决定执行顺序。"""
+    """计划中的一条修订引用；``seq`` 决定执行顺序。
+
+    ``name`` 是加入任务时该冻结修订的标题快照，只用于展示；修订本身
+    改名不会回写这里。
+    """
 
     seq: int
     testpoint_id: str
     revision_ver: int
+    name: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.testpoint_id, str) or not self.testpoint_id:
@@ -65,6 +70,8 @@ class TaskItem:
             or self.revision_ver < 1
         ):
             raise InvalidArgument("revision_ver 必须是正整数")
+        if not isinstance(self.name, str):
+            raise InvalidArgument("name 必须是字符串")
 
     @property
     def key(self) -> tuple[str, int]:
@@ -122,13 +129,14 @@ class Task:
             raise TaskLocked(message, task_id=self.task_id)
 
     def rename(self, title: object) -> None:
-        """标题是元数据：锁定后仍可改，不影响 ``rev``。"""
+        """改名是一次可见的清单编辑：锁定后仍可改，``rev`` 加一。"""
 
         self.title = normalize_title(title)
         self.updated_at = utc_now()
+        self._bump_rev()
 
     def add_items(
-        self, refs: Sequence[tuple[str, int]]
+        self, refs: Sequence[tuple[str, int, str]]
     ) -> list[TaskItem]:
         """批量追加引用；分配连续的 ``seq``，整批只让 ``rev`` 加一。"""
 
@@ -137,18 +145,19 @@ class Task:
             return []
 
         known = {item.testpoint_id for item in self.items}
-        for testpoint_id, _ in refs:
+        for testpoint_id, _, _ in refs:
             if testpoint_id in known:
                 raise DuplicateItem(testpoint_id)
             known.add(testpoint_id)
 
         next_seq = max((item.seq for item in self.items), default=0) + 1
         added: list[TaskItem] = []
-        for offset, (testpoint_id, revision_ver) in enumerate(refs):
+        for offset, (testpoint_id, revision_ver, name) in enumerate(refs):
             item = TaskItem(
                 seq=next_seq + offset,
                 testpoint_id=testpoint_id,
                 revision_ver=revision_ver,
+                name=name,
             )
             self.items.append(item)
             added.append(item)

@@ -3,6 +3,9 @@
 规划只关心“某个测试点当前有没有已冻结修订”和“某条引用是否仍然可读”，
 并且只接受任务所属项目内的测试点。用例库的异常在这里折叠成端口的返回
 形状（缺席），不跨模块抛出。
+
+加入任务时规划需要冻结修订的修订号和标题快照，因此本适配器提供
+``latest_frozen_details``；标题取自该修订的读模型，而不是测试点当前名字。
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from stsd.task.planning import RevisionKey
+from stsd.task.planning import FrozenRevision, RevisionKey
 
 # 真实用例库错误对象只暴露 code；这里按 code 折叠成“该事实不存在”。
 _NOT_FOUND_CODES = {"NODE_NOT_FOUND", "NODE_DELETED", "NOT_A_TESTPOINT"}
@@ -26,14 +29,20 @@ class LibraryTestPointAdapter:
     ) -> None:
         self._get_detail = get_testpoint_detail
 
-    def latest_frozen(
+    def latest_frozen_details(
         self, project_id: str, testpoint_ids: Sequence[str]
-    ) -> dict[str, int]:
-        result: dict[str, int] = {}
+    ) -> dict[str, FrozenRevision]:
+        """返回最新冻结修订的修订号与该修订的标题快照。"""
+
+        result: dict[str, FrozenRevision] = {}
         for testpoint_id in dict.fromkeys(testpoint_ids):
             detail = self._load(testpoint_id, None)
             if self._is_frozen(detail) and self._belongs(detail, project_id):
-                result[testpoint_id] = int(detail.revision_ver)
+                name = getattr(detail, "name", "")
+                result[testpoint_id] = FrozenRevision(
+                    revision_ver=int(detail.revision_ver),
+                    name=name if isinstance(name, str) else "",
+                )
         return result
 
     def frozen_refs(

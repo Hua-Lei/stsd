@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Alert,
   App,
@@ -7,38 +7,45 @@ import {
   Descriptions,
   Drawer,
   Empty,
-  Form,
-  Input,
   Modal,
-  Select,
+  Popover,
   Spin,
 } from 'antd'
-import { HistoryOutlined, LockOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons'
 import {
-  createRevision,
+  HistoryOutlined,
+  InfoCircleOutlined,
+  CloseOutlined,
+  LockOutlined,
+  PlayCircleOutlined,
+  PlusOutlined,
+  SaveOutlined,
+} from '@ant-design/icons'
+import {
   freezeRevision,
   getImplementationFiles,
-  getLibraryProjectVersions,
   getRevisionHistory,
   getTestPointRevision,
+  saveImplementation,
+  trialRevision,
 } from '../features/library/api'
-import { implementationText } from '../features/library/implementation'
 import {
-  createCaseJsonTemplate,
-  isLegacyImplementationText,
-  parseCaseJson,
-} from '../features/library/caseTemplate'
+  createPytestDraft,
+  implementationText,
+  isPytestDraftText,
+  prepareImplementation,
+} from '../features/library/implementation'
 import type {
-  CreateRevisionInput,
   TestPointRevision,
   TestPointTreeNode,
+  RevisionTrialResult,
 } from '../features/library/types'
 import { RevisionBadge } from './StatusMark'
+import { listProjectMembers } from '../features/access/api'
 
-const JsonEditor = lazy(() => import('./JsonEditor'))
+const PytestImplementationEditor = lazy(() => import('./PytestImplementationEditor'))
 type Load<T> =
   { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: T }
-type LoadedRevision = { revision: TestPointRevision; baseline: string; format: 'case' | 'legacy' }
+type LoadedRevision = { revision: TestPointRevision; baseline: string }
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : '请求失败，请重试。'
 
@@ -47,13 +54,28 @@ export default function BackendCaseDetails({
   projectName,
   point,
   onChanged,
+  onClose,
+  actorId,
+  actorName,
+  onAddToTask,
+  onCreateRevision,
+  trialRequest,
+  onTrialStarted,
+  onTrialFinished,
 }: {
   projectName: string
   point: TestPointTreeNode
   onChanged: () => Promise<void>
+  onClose: () => void
+  actorId: string
+  actorName?: string
+  onAddToTask: () => void
+  onCreateRevision: () => void
+  trialRequest?: number
+  onTrialStarted: (testpointId: string) => void
+  onTrialFinished: (testpointId: string, result?: RevisionTrialResult) => void
 }) {
   const { message } = App.useApp()
-  const [form] = Form.useForm<CreateRevisionInput>()
   const [version, setVersion] = useState(point.latest_revision_ver)
   const [reload, setReload] = useState(0)
   const [loaded, setLoaded] = useState<Load<LoadedRevision>>({ status: 'loading' })
@@ -65,17 +87,56 @@ export default function BackendCaseDetails({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [history, setHistory] = useState<Load<TestPointRevision[]>>({ status: 'loading' })
   const [historyReload, setHistoryReload] = useState(0)
-  const [createOpen, setCreateOpen] = useState(false)
-  const [versions, setVersions] = useState<Load<string[]>>({ status: 'loading' })
-  const [versionReload, setVersionReload] = useState(0)
   const [freezeOpen, setFreezeOpen] = useState(false)
+  const [savingImplementation, setSavingImplementation] = useState(false)
+  const [trialRunning, setTrialRunning] = useState(false)
+  const [trial, setTrial] = useState<RevisionTrialResult | null>(null)
+  const [previousJson, setPreviousJson] = useState('')
+  const [revisionInfoOpen, setRevisionInfoOpen] = useState(false)
+  const [creatorNames, setCreatorNames] = useState<Load<Record<string, string>>>({
+    status: 'loading',
+  })
+  const [creatorReload, setCreatorReload] = useState(0)
+  const handledTrialRequest = useRef<number | undefined>(undefined)
+  const trialResultRef = useRef<HTMLElement | null>(null)
   const writeLock = useRef(false)
-  const cacheKey = `testflow:backend-draft:${point.project_id}:${point.node_id}:${version}`
+  const previousCacheKey = `testflow:backend-draft:${point.project_id}:${point.node_id}:${version}`
+  const cacheKey = `${previousCacheKey}:pytest`
   const revision = loaded.status === 'ready' ? loaded.data.revision : null
   const dirty = loaded.status === 'ready' && text !== loaded.data.baseline
   const readOnly = revision?.status === 'frozen' || revision?.testpoint_deleted === true
-  const legacy = loaded.status === 'ready' && loaded.data.format === 'legacy'
   const latestVersion = Math.max(point.latest_revision_ver, version)
+
+  useEffect(() => {
+    if (
+      !revisionInfoOpen ||
+      revision?.created_by === 'web-console' ||
+      revision?.created_by === 'local-library-debug'
+    )
+      return
+    const controller = new AbortController()
+    listProjectMembers(point.project_id, { signal: controller.signal })
+      .then((members) => {
+        if (!controller.signal.aborted)
+          setCreatorNames({
+            status: 'ready',
+            data: Object.fromEntries(
+              members
+                .filter((member) => member.project_id === point.project_id && member.name.trim())
+                .map((member) => [member.user_id, member.name]),
+            ),
+          })
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setCreatorNames({ status: 'error', message: errorText(error) })
+      })
+    return () => controller.abort()
+  }, [revisionInfoOpen, point.project_id, creatorReload, revision?.created_by])
+
+  useEffect(() => {
+    if (trial) trialResultRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [trial])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -92,11 +153,21 @@ export default function BackendCaseDetails({
           ? await getImplementationFiles(point.node_id, version, options)
           : {}
         if (controller.signal.aborted) return
+        setTrial(null)
+        setPreviousJson('')
         const baseline = item.implementation ? implementationText(item.implementation, files) : ''
         let restored = baseline
         if (item.status === 'draft' && !item.testpoint_deleted) {
           try {
-            const raw = localStorage.getItem(cacheKey)
+            const previousRaw = localStorage.getItem(previousCacheKey)
+            const previous = previousRaw ? JSON.parse(previousRaw) : null
+            if (typeof previous?.text === 'string' && !isPytestDraftText(previous.text))
+              setPreviousJson(previous.text)
+            const raw =
+              localStorage.getItem(cacheKey) ??
+              (typeof previous?.text === 'string' && isPytestDraftText(previous.text)
+                ? previousRaw
+                : null)
             const cached: unknown = raw ? JSON.parse(raw) : null
             if (
               cached &&
@@ -104,28 +175,12 @@ export default function BackendCaseDetails({
               'baseline' in cached &&
               cached.baseline === baseline &&
               'text' in cached &&
-              typeof cached.text === 'string'
+              typeof cached.text === 'string' &&
+              isPytestDraftText(cached.text)
             )
               restored = cached.text
           } catch {
             /* 本机缓存不可用时仍读取后端保存的内容。 */
-          }
-        }
-        if (
-          !item.implementation &&
-          item.status === 'draft' &&
-          !item.testpoint_deleted &&
-          isLegacyImplementationText(restored)
-        ) {
-          const previous = restored
-          restored = JSON.stringify(createCaseJsonTemplate(), null, 2)
-          try {
-            const backupKey = `${cacheKey}:legacy-backup`
-            if (!localStorage.getItem(backupKey))
-              localStorage.setItem(backupKey, JSON.stringify({ baseline, text: previous }))
-            localStorage.setItem(cacheKey, JSON.stringify({ baseline, text: restored }))
-          } catch {
-            setCacheError(true)
           }
         }
         setText(restored)
@@ -135,7 +190,6 @@ export default function BackendCaseDetails({
           data: {
             revision: item,
             baseline,
-            format: item.implementation ? 'legacy' : 'case',
           },
         })
       })
@@ -143,7 +197,7 @@ export default function BackendCaseDetails({
         if (!controller.signal.aborted) setLoaded({ status: 'error', message: errorText(error) })
       })
     return () => controller.abort()
-  }, [point.node_id, point.project_id, version, reload, cacheKey])
+  }, [point.node_id, point.project_id, version, reload, cacheKey, previousCacheKey])
 
   useEffect(() => {
     if (!historyOpen) return
@@ -157,19 +211,6 @@ export default function BackendCaseDetails({
       })
     return () => controller.abort()
   }, [historyOpen, point.node_id, latestVersion, historyReload])
-
-  useEffect(() => {
-    if (!createOpen) return
-    const controller = new AbortController()
-    getLibraryProjectVersions(point.project_id, { signal: controller.signal })
-      .then((items) => {
-        if (!controller.signal.aborted) setVersions({ status: 'ready', data: items })
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setVersions({ status: 'error', message: errorText(error) })
-      })
-    return () => controller.abort()
-  }, [createOpen, point.project_id, versionReload])
 
   function persistText(value: string): boolean {
     if (loaded.status !== 'ready') return false
@@ -186,15 +227,15 @@ export default function BackendCaseDetails({
   }
 
   function updateText(value: string) {
-    if (readOnly || legacy) return
+    if (readOnly || busy) return
     setText(value)
+    setTrial(null)
     persistText(value)
   }
 
   function addImplementation() {
     if (loaded.status !== 'ready' || readOnly || revision?.implementation) return
-    const value = JSON.stringify(createCaseJsonTemplate(), null, 2)
-    setLoaded({ status: 'ready', data: { ...loaded.data, format: 'case' } })
+    const value = JSON.stringify(createPytestDraft(), null, 2)
     setEditorOpen(true)
     setText(value)
     setActionError('')
@@ -209,29 +250,84 @@ export default function BackendCaseDetails({
     }
   }
 
-  function showRevision(nextVersion: number) {
+  const showRevision = useCallback((nextVersion: number) => {
     setLoaded({ status: 'loading' })
     setActionError('')
     setVersion(nextVersion)
     setReload((value) => value + 1)
     setHistoryOpen(false)
-  }
+  }, [])
 
   async function save() {
-    if (!revision || readOnly || legacy || !text.trim() || writeLock.current) return
+    if (!revision || readOnly || !text.trim() || writeLock.current) return
     writeLock.current = true
     setBusy(true)
+    setSavingImplementation(true)
     setActionError('')
+    let saved = false
     try {
-      parseCaseJson(text)
-      if (persistText(text)) void message.success('测试 JSON 草稿已保存到本机，尚未提交后端')
+      const input = await prepareImplementation(text)
+      const result = await saveImplementation(point.node_id, version, input, {
+        actorId,
+      })
+      saved = true
+      if (!result.implementation) throw new Error('保存响应中缺少实现声明，请刷新核对。')
+      const baseline = implementationText(result.implementation, input.files)
+      setLoaded({ status: 'ready', data: { revision: result, baseline } })
+      setText(baseline)
+      setTrial(null)
+      clearCache()
+      const files = await getImplementationFiles(point.node_id, version)
+      const confirmed = implementationText(result.implementation, files)
+      setLoaded({ status: 'ready', data: { revision: result, baseline: confirmed } })
+      setText(confirmed)
+      void message.success('pytest 草稿已保存到后端并回读')
+      await onChanged()
+    } catch (error: unknown) {
+      setActionError(`${saved ? '后端已接受保存，但后续回读未完成：' : ''}${errorText(error)}`)
+    } finally {
+      writeLock.current = false
+      setBusy(false)
+      setSavingImplementation(false)
+    }
+  }
+
+  const runTrial = useCallback(async () => {
+    if (writeLock.current) return
+    if (dirty || !revision?.implementation || revision.testpoint_deleted) {
+      setActionError(dirty ? '请先保存当前草稿，再试跑。' : '当前修订没有可试跑的实现。')
+      onTrialFinished(point.node_id)
+      return
+    }
+    writeLock.current = true
+    setBusy(true)
+    setTrialRunning(true)
+    setActionError('')
+    setTrial(null)
+    onTrialStarted(point.node_id)
+    let outcome: RevisionTrialResult | undefined
+    try {
+      const result = await trialRevision(point.node_id, version, { actorId })
+      if (result.testpoint_id !== point.node_id || result.revision_ver !== version)
+        throw new Error('试跑结果与当前修订不一致。')
+      outcome = result
+      setTrial(result)
     } catch (error: unknown) {
       setActionError(errorText(error))
     } finally {
       writeLock.current = false
       setBusy(false)
+      setTrialRunning(false)
+      onTrialFinished(point.node_id, outcome)
     }
-  }
+  }, [revision, dirty, point.node_id, version, actorId, onTrialStarted, onTrialFinished])
+
+  useEffect(() => {
+    if (!trialRequest || loaded.status !== 'ready' || handledTrialRequest.current === trialRequest)
+      return
+    handledTrialRequest.current = trialRequest
+    void runTrial()
+  }, [trialRequest, loaded.status, runTrial])
 
   async function freeze() {
     if (!revision || readOnly || dirty || !revision.implementation || writeLock.current) return
@@ -240,7 +336,7 @@ export default function BackendCaseDetails({
     setActionError('')
     try {
       const result = await freezeRevision(point.node_id, version, {
-        actorId: 'local-library-debug',
+        actorId,
       })
       setLoaded((current) =>
         current.status === 'ready'
@@ -260,205 +356,255 @@ export default function BackendCaseDetails({
     }
   }
 
-  function openCreate() {
-    if (!revision) return
-    form.resetFields()
-    form.setFieldsValue({
-      name: revision.name,
-      description: revision.description,
-      proj_ver: revision.proj_ver,
-    })
-    setVersions({ status: 'loading' })
-    setActionError('')
-    setCreateOpen(true)
-  }
-
-  async function submitRevision(values: CreateRevisionInput) {
-    if (writeLock.current || versions.status !== 'ready') return
-    writeLock.current = true
-    setBusy(true)
-    setActionError('')
-    try {
-      const result = await createRevision(
-        point.node_id,
-        { ...values, name: values.name.trim(), description: values.description?.trim() ?? '' },
-        { actorId: 'local-library-debug' },
-      )
-      if (result.revision_ver > latestVersion)
-        void message.success(`已创建 r${result.revision_ver}，实现为空`)
-      else
-        void message.info(
-          `后端返回已有的 r${result.revision_ver}；名称和描述未变化时不会新建修订。`,
-        )
-      setCreateOpen(false)
-      showRevision(result.revision_ver)
-      await onChanged()
-    } catch (error: unknown) {
-      setActionError(errorText(error))
-    } finally {
-      writeLock.current = false
-      setBusy(false)
-    }
-  }
-
   if (loaded.status === 'loading')
     return (
-      <div className="backend-library-loading">
-        <Spin aria-label="正在读取修订详情" />
-      </div>
+      <>
+        <header className="detail-panel-heading backend-case-heading">
+          <h2>{point.name}</h2>
+          <Button
+            type="text"
+            aria-label="收起用例详情"
+            icon={<CloseOutlined aria-hidden="true" />}
+            onClick={onClose}
+          />
+        </header>
+        <div className="backend-library-loading">
+          <Spin aria-label="正在读取修订详情" />
+        </div>
+      </>
     )
   if (loaded.status === 'error')
     return (
-      <Alert
-        type="error"
-        showIcon
-        title="读取修订失败"
-        description={loaded.message}
-        action={
-          <Button size="small" onClick={() => showRevision(version)}>
-            重试
-          </Button>
-        }
-      />
+      <>
+        <header className="detail-panel-heading backend-case-heading">
+          <h2>{point.name}</h2>
+          <Button
+            type="text"
+            aria-label="收起用例详情"
+            icon={<CloseOutlined aria-hidden="true" />}
+            onClick={onClose}
+          />
+        </header>
+        <div className="task-detail-scroll backend-library-detail-body">
+          <Alert
+            type="error"
+            showIcon
+            title="读取修订失败"
+            description={loaded.message}
+            action={
+              <Button size="small" onClick={() => showRevision(version)}>
+                重试
+              </Button>
+            }
+          />
+        </div>
+      </>
     )
   if (!revision) return null
+  const creatorName =
+    creatorNames.status === 'ready' ? creatorNames.data[revision.created_by] : undefined
+  const knownCreatorName = creatorName || (revision.created_by === actorId ? actorName : undefined)
+  const creatorDisplay =
+    revision.created_by === 'web-console'
+      ? '系统操作（无用户账号）'
+      : revision.created_by === 'local-library-debug'
+        ? '历史联调标识（无对应用户）'
+        : knownCreatorName ||
+          (creatorNames.status === 'loading'
+            ? '正在读取…'
+            : creatorNames.status === 'error'
+              ? '用户名读取失败'
+              : '当前项目成员中未找到此用户')
 
   return (
     <>
-      <div className="case-title-row">
-        <h2>{revision.name}</h2>
-        <span className="revision-number">r{revision.revision_ver}</span>
-      </div>
-      <div className="backend-revision-status">
-        <RevisionBadge status={revision.status} />
-        <span>
-          {!legacy && editorOpen
-            ? '本机 JSON 草稿，尚未提交后端'
-            : dirty
-              ? '本机有旧格式草稿'
-              : revision.implementation
-                ? '已从后端读取'
-                : '尚未添加实现'}
-        </span>
-        <span>项目版本：{revision.proj_ver}</span>
-      </div>
-      <p className="case-description">{revision.description || '此修订尚未填写描述。'}</p>
-      <div className="backend-revision-actions">
-        <Button
-          aria-label="保存到本机"
-          icon={<SaveOutlined aria-hidden="true" />}
-          disabled={busy || readOnly || legacy || !editorOpen || !text.trim()}
-          loading={busy && !createOpen && !freezeOpen}
-          onClick={() => void save()}
-        >
-          保存到本机
-        </Button>
-        <Button
-          icon={<LockOutlined aria-hidden="true" />}
-          disabled={busy || readOnly || dirty || !revision.implementation}
-          onClick={() => setFreezeOpen(true)}
-        >
-          冻结
-        </Button>
-        <Button
-          icon={<PlusOutlined aria-hidden="true" />}
-          disabled={busy || revision.testpoint_deleted}
-          onClick={openCreate}
-        >
-          新建修订
-        </Button>
-        <Button
-          icon={<HistoryOutlined aria-hidden="true" />}
-          disabled={busy}
-          onClick={() => {
-            setHistory({ status: 'loading' })
-            setHistoryOpen(true)
-          }}
-        >
-          修订历史
-        </Button>
-      </div>
-      {actionError && !createOpen && (
-        <Alert
-          className="backend-library-form-notice"
-          type="error"
-          showIcon
-          title="操作失败"
-          description={actionError}
-        />
-      )}
-      {cacheError && (
-        <Alert
-          className="backend-library-form-notice"
-          type="warning"
-          title="本机暂存不可用，请先复制编辑内容，避免丢失。"
-        />
-      )}
-      <Collapse
-        size="small"
-        items={[
-          {
-            key: 'metadata',
-            label: '修订信息',
-            children: (
-              <Descriptions
-                size="small"
-                column={1}
-                items={[
-                  { key: 'project', label: '项目', children: projectName },
-                  { key: 'projectId', label: '项目 ID', children: revision.project_id },
-                  { key: 'id', label: '用例 ID', children: revision.testpoint_id },
-                  { key: 'author', label: '创建者标识', children: revision.created_by },
-                  {
-                    key: 'created',
-                    label: '创建时间',
-                    children: new Date(revision.created_at).toLocaleString('zh-CN'),
-                  },
-                ]}
-              />
-            ),
-          },
-        ]}
-      />
-      <h3>
-        {legacy ? '旧格式实现包' : '测试规则 JSON'}{' '}
-        {(readOnly || legacy) && <small>（只读）</small>}
-      </h3>
-      {editorOpen &&
-        (!legacy ? (
-          <Alert
-            className="backend-library-form-notice"
-            type="info"
-            title="暂定 JSON 格式，待与后端解析脚本对齐"
-            description="当前只保存到本机；解析脚本和实现包装配接入后，才能提交后端并执行。模板中的路径和断言请按实际接口修改。"
-          />
-        ) : (
-          <Alert
-            className="backend-library-form-notice"
-            type="info"
-            title="旧实现包保留只读展示"
-            description="已有后端实现保留原内容；新建修订后默认使用测试 JSON。"
-          />
-        ))}
-      {editorOpen ? (
-        <>
-          <div className="backend-implementation-editor">
-            <Suspense fallback={<Spin />}>
-              <JsonEditor
-                value={text}
-                readOnly={readOnly || legacy || busy}
-                onChange={updateText}
-              />
-            </Suspense>
+      <header className="detail-panel-heading backend-case-heading">
+        <div>
+          <div className="case-title-row">
+            <h2>{revision.name}</h2>
+            <span className="revision-number">r{revision.revision_ver}</span>
           </div>
-        </>
-      ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此修订尚未保存测试实现">
-          <Button disabled={readOnly || busy} onClick={addImplementation}>
-            添加实现
+          <div className="backend-revision-status">
+            <RevisionBadge status={revision.status} />
+            <span>项目版本：{revision.proj_ver}</span>
+            {dirty && <span className="draft-indicator">未保存</span>}
+            <Popover
+              open={revisionInfoOpen}
+              onOpenChange={(open) => {
+                setRevisionInfoOpen(open)
+                if (open) setCreatorNames({ status: 'loading' })
+              }}
+              trigger="click"
+              placement="bottomLeft"
+              title="修订信息"
+              content={
+                <Descriptions
+                  size="small"
+                  column={1}
+                  items={[
+                    { key: 'project', label: '项目', children: projectName },
+                    { key: 'projectId', label: '项目 ID', children: revision.project_id },
+                    { key: 'id', label: '用例 ID', children: revision.testpoint_id },
+                    {
+                      key: 'authorName',
+                      label: '创建者用户名',
+                      children: (
+                        <>
+                          <span>{creatorDisplay}</span>
+                          {creatorNames.status === 'error' && !knownCreatorName && (
+                            <Button
+                              size="small"
+                              type="link"
+                              title={creatorNames.message}
+                              onClick={() => {
+                                setCreatorNames({ status: 'loading' })
+                                setCreatorReload((value) => value + 1)
+                              }}
+                            >
+                              重试
+                            </Button>
+                          )}
+                        </>
+                      ),
+                    },
+                    { key: 'author', label: '创建者标识', children: revision.created_by },
+                    {
+                      key: 'created',
+                      label: '创建时间',
+                      children: new Date(revision.created_at).toLocaleString('zh-CN'),
+                    },
+                  ]}
+                />
+              }
+            >
+              <Button type="link" size="small" icon={<InfoCircleOutlined aria-hidden="true" />}>
+                修订信息
+              </Button>
+            </Popover>
+          </div>
+        </div>
+        <Button
+          type="text"
+          aria-label="收起用例详情"
+          icon={<CloseOutlined aria-hidden="true" />}
+          disabled={busy}
+          onClick={onClose}
+        />
+      </header>
+      <div className="task-detail-scroll backend-library-detail-body">
+        {revision.description && <p className="case-description">{revision.description}</p>}
+        <div className="backend-revision-actions">
+          <Button
+            aria-label="保存草稿"
+            icon={<SaveOutlined aria-hidden="true" />}
+            disabled={busy || readOnly || !editorOpen || !text.trim()}
+            loading={savingImplementation}
+            onClick={() => void save()}
+          >
+            保存草稿
           </Button>
-        </Empty>
-      )}
+          <Button
+            aria-label="试跑"
+            icon={<PlayCircleOutlined aria-hidden="true" />}
+            disabled={busy || dirty || !revision.implementation || revision.testpoint_deleted}
+            loading={trialRunning}
+            onClick={() => void runTrial()}
+          >
+            试跑
+          </Button>
+          <Button
+            icon={<PlusOutlined aria-hidden="true" />}
+            disabled={busy || revision.testpoint_deleted}
+            onClick={onAddToTask}
+          >
+            加入任务
+          </Button>
+          <Button
+            icon={<LockOutlined aria-hidden="true" />}
+            disabled={busy || readOnly || dirty || !revision.implementation}
+            onClick={() => setFreezeOpen(true)}
+          >
+            冻结
+          </Button>
+          <Button
+            icon={<PlusOutlined aria-hidden="true" />}
+            disabled={busy || revision.testpoint_deleted}
+            onClick={onCreateRevision}
+          >
+            新建修订
+          </Button>
+          <Button
+            icon={<HistoryOutlined aria-hidden="true" />}
+            disabled={busy}
+            onClick={() => {
+              setHistory({ status: 'loading' })
+              setHistoryOpen(true)
+            }}
+          >
+            修订历史
+          </Button>
+        </div>
+        {actionError && (
+          <Alert
+            className="backend-library-form-notice"
+            type="error"
+            showIcon
+            title="操作失败"
+            description={actionError}
+          />
+        )}
+        {cacheError && (
+          <Alert
+            className="backend-library-form-notice"
+            type="warning"
+            title="本机暂存不可用，请先复制编辑内容，避免丢失。"
+          />
+        )}
+        {editorOpen ? (
+          <Suspense fallback={<Spin />}>
+            <PytestImplementationEditor
+              key={`${point.node_id}:${version}`}
+              value={text}
+              readOnly={readOnly || busy}
+              onChange={updateText}
+            />
+          </Suspense>
+        ) : (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此修订尚未保存测试实现">
+            <Button disabled={readOnly || busy} onClick={addImplementation}>
+              添加实现
+            </Button>
+          </Empty>
+        )}
+        {trial && (
+          <section ref={trialResultRef} className="backend-trial-result" aria-label="真实试跑结果">
+            <Alert
+              showIcon
+              type={
+                trial.status === 'passed'
+                  ? 'success'
+                  : trial.status === 'failed' || trial.status === 'error'
+                    ? 'error'
+                    : 'warning'
+              }
+              title={`r${trial.revision_ver} 试跑：${{ passed: '通过', failed: '断言失败', error: '执行出错', not_run: '未运行' }[trial.status]}`}
+              description={`耗时 ${trial.duration_ms.toFixed(1)} ms`}
+            />
+            <pre>{trial.output || '暂无输出'}</pre>
+          </section>
+        )}
+        {previousJson && (
+          <Collapse
+            items={[
+              {
+                key: 'previous-json',
+                label: '原本机业务 JSON（保留备份，不会自动转成 Python）',
+                children: <pre className="backend-library-json">{previousJson}</pre>,
+              },
+            ]}
+          />
+        )}
+      </div>
       <Drawer title="修订历史" open={historyOpen} onClose={() => setHistoryOpen(false)} width={420}>
         {history.status === 'loading' ? (
           <Spin aria-label="正在读取修订历史" />
@@ -483,7 +629,11 @@ export default function BackendCaseDetails({
         ) : (
           <div className="backend-revision-history">
             {history.data.map((item) => (
-              <button key={item.revision_ver} onClick={() => showRevision(item.revision_ver)}>
+              <button
+                disabled={busy}
+                key={item.revision_ver}
+                onClick={() => showRevision(item.revision_ver)}
+              >
                 <strong>
                   r{item.revision_ver} · {item.name}
                 </strong>
@@ -510,90 +660,6 @@ export default function BackendCaseDetails({
         onOk={() => void freeze()}
       >
         冻结 r{version} 后，其实现不可修改。后续修改需要新建修订。
-      </Modal>
-      <Modal
-        title="新建修订"
-        open={createOpen}
-        forceRender
-        okText="创建修订"
-        cancelText="取消"
-        confirmLoading={busy}
-        closable={!busy}
-        maskClosable={!busy}
-        keyboard={!busy}
-        cancelButtonProps={{ disabled: busy }}
-        okButtonProps={{
-          'aria-label': '创建修订',
-          disabled: versions.status !== 'ready' || !versions.data.length,
-        }}
-        onCancel={() => setCreateOpen(false)}
-        onOk={() => form.submit()}
-      >
-        <Form
-          name="backend-create-revision"
-          form={form}
-          layout="vertical"
-          disabled={busy}
-          onFinish={submitRevision}
-        >
-          {actionError && (
-            <Alert
-              className="backend-library-form-notice"
-              type="error"
-              showIcon
-              title="创建失败"
-              description={actionError}
-            />
-          )}
-          <Form.Item
-            name="proj_ver"
-            label="项目版本"
-            rules={[{ required: true, message: '请选择项目版本' }]}
-          >
-            <Select
-              aria-label="项目版本"
-              loading={versions.status === 'loading'}
-              options={
-                versions.status === 'ready'
-                  ? versions.data.map((item) => ({ value: item, label: item }))
-                  : []
-              }
-            />
-          </Form.Item>
-          {versions.status === 'error' && (
-            <Alert
-              className="backend-library-form-notice"
-              type="error"
-              title="读取项目版本失败"
-              description={versions.message}
-              action={
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setVersions({ status: 'loading' })
-                    setVersionReload((value) => value + 1)
-                  }}
-                >
-                  重试
-                </Button>
-              }
-            />
-          )}
-          {versions.status === 'ready' && !versions.data.length && (
-            <Alert type="info" title="当前项目暂无版本，请先创建项目版本。" />
-          )}
-          <Form.Item
-            name="name"
-            label="修订名称"
-            rules={[{ required: true, whitespace: true, message: '请填写名称' }]}
-          >
-            <Input maxLength={80} />
-          </Form.Item>
-          <Form.Item name="description" label="修订描述">
-            <Input.TextArea rows={3} />
-          </Form.Item>
-          <p className="muted">新建修订不复制实现；名称和描述均未变化时，当前后端返回已有修订。</p>
-        </Form>
       </Modal>
     </>
   )

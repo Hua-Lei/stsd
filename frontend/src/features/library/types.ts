@@ -56,6 +56,14 @@ export interface SaveImplementationInput {
   files: Record<string, string>
 }
 
+export interface RevisionTrialResult {
+  testpoint_id: string
+  revision_ver: number
+  status: 'passed' | 'failed' | 'error' | 'not_run'
+  output: string
+  duration_ms: number
+}
+
 export type FullLibraryTreeNode =
   (SectionTreeNode & { children: FullLibraryTreeNode[] }) | TestPointTreeNode
 

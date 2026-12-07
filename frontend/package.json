@@ -16,6 +16,7 @@
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
     "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-python": "^6.2.1",
     "@codemirror/lint": "^6.9.8",
     "@uiw/react-codemirror": "^4.25.14",
     "antd": "^6.7.2",

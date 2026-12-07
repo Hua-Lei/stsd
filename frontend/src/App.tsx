@@ -9,7 +9,6 @@ import CreationModal from './components/CreationModal'
 import type { CreationValues } from './components/CreationModal'
 import LibraryPage from './pages/LibraryPage'
 import BackendLibraryPage from './pages/BackendLibraryPage'
-import type { LibraryProject } from './features/library/types'
 import ProjectPage from './pages/ProjectPage'
 import TasksPage from './pages/TasksPage'
 import AIPage from './pages/AIPage'
@@ -76,10 +75,6 @@ import type {
 
 const workPages: PageId[] = ['project', 'library', 'tasks', 'ai', 'settings']
 
-const libraryProjectId = import.meta.env.DEV
-  ? (import.meta.env.VITE_LIBRARY_PROJECT_ID?.trim() ?? '')
-  : ''
-
 const DEMO_PROJECT_ID = 'demo-project'
 
 function projectVisibleTo(
@@ -100,14 +95,14 @@ export default function App() {
     [state, setState, storageError] = useLocalStorage(PLATFORM_KEY, initialPlatform, isPlatform),
     [route, navigate] = useNavigation(),
     [createKind, setCreateKind] = useState<CreateKind | null>(null),
+    [createLibraryCase, setCreateLibraryCase] = useState(false),
     [notifications, setNotifications] = useState(false),
     [activeId, setActiveId] = useState(''),
     [query, setQuery] = useState(''),
     [mode, setMode] = useState<AssistantMode>('minimized'),
     [updateId, setUpdateId] = useState<string | null>(null),
     [targetId, setTargetId] = useState(''),
-    [aiReference, setAiReference] = useState<string>(),
-    [backendProject, setBackendProject] = useState<LibraryProject | null>(null)
+    [aiReference, setAiReference] = useState<string>()
   const live = useRef(state),
     timers = useRef<ReturnType<typeof setTimeout>[]>([]),
     serverTaskProjects = useRef(new Set<string>())
@@ -124,8 +119,8 @@ export default function App() {
         p.id === state.activeProjectId &&
         projectVisibleTo(state.account, p),
     ),
-    backendLibrary = route === 'library' && !!libraryProjectId,
-    page = workPages.includes(route) && !project && !backendLibrary ? 'start' : route,
+    backendLibrary = route === 'library' && project?.webConfig !== undefined,
+    page = workPages.includes(route) && !project ? 'start' : route,
     
     workspace = workPages.includes(page),
     library = project?.library,
@@ -447,6 +442,7 @@ export default function App() {
     }
   }
   function go(next: PageId) {
+    if (next !== 'library') setCreateLibraryCase(false)
     setTargetId('')
     if (next !== 'ai') setAiReference(undefined)
     navigate(next)
@@ -454,6 +450,7 @@ export default function App() {
   function selectProject(id: string) {
     const target = state.projects.find((item) => item.id === id)
     if (!target || !projectVisibleTo(state.account, target)) return
+    setCreateLibraryCase(false)
     setState((s) => ({ ...s, activeProjectId: id }))
     setActiveId('')
     setQuery('')
@@ -464,6 +461,11 @@ export default function App() {
     if (kind !== 'project' && !project) {
       void message.info('先使用示例项目，或创建自己的项目')
       go('start')
+      return
+    }
+    if (kind === 'case' && project?.webConfig !== undefined) {
+      setCreateLibraryCase(true)
+      go('library')
       return
     }
     if (
@@ -730,7 +732,7 @@ export default function App() {
       const result = await startTaskAndWait(
         project.id,
         task.id,
-        state.account?.email || 'web-console',
+        state.account?.id || 'web-console',
         knownRunIds,
         (status) => {
           setState((current) => ({
@@ -941,8 +943,7 @@ export default function App() {
     page === 'welcome' ? null : (
       <TopBar
         account={state.account}
-        allowAdd={!['start', 'auth'].includes(page) && !backendLibrary}
-        dataSourceLabel={backendLibrary ? '用例库 · 本机后端' : undefined}
+        allowAdd={!['start', 'auth'].includes(page)}
         unreadCount={notices.length}
         onAdd={openCreate}
         onNotifications={() => setNotifications(true)}
@@ -981,12 +982,15 @@ export default function App() {
         actorId={state.account?.id || 'web-console'}
       />
     )
-  else if (backendLibrary)
+  else if (backendLibrary && project)
     content = (
       <BackendLibraryPage
-        key={libraryProjectId}
-        projectId={libraryProjectId}
-        onProjectLoaded={setBackendProject}
+        key={project.id}
+        projectId={project.id}
+        actorId={state.account?.id || 'web-console'}
+        actorName={state.account?.name}
+        createCaseOpen={createLibraryCase}
+        onCreateCaseClose={() => setCreateLibraryCase(false)}
       />
     )
   else if (project && page === 'library')
@@ -1088,13 +1092,8 @@ export default function App() {
           workspace ? (
             <Sidebar
               page={page}
-              projects={
-                backendLibrary
-                  ? [{ id: libraryProjectId, name: backendProject?.name ?? '本机配置的项目' }]
-                  : visibleProjects
-              }
-              projectId={backendLibrary ? libraryProjectId : (project?.id ?? '')}
-              projectLocked={backendLibrary}
+              projects={visibleProjects}
+              projectId={project?.id ?? ''}
               width={state.preferences.navWidth}
               onProject={selectProject}
               onWidth={(width) =>

@@ -9,6 +9,7 @@ import type {
   SectionTreeNode,
   TestPointTreeNode,
   SaveImplementationInput,
+  RevisionTrialResult,
 } from './types'
 
 export function getLibraryProject(
@@ -171,6 +172,17 @@ export function freezeRevision(
 ): Promise<TestPointRevision> {
   return request<TestPointRevision>(
     `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/${revisionVer}/freeze`,
+    { ...options, method: 'POST' },
+  )
+}
+
+export function trialRevision(
+  testpointId: string,
+  revisionVer: number,
+  options: RequestOptions = {},
+): Promise<RevisionTrialResult> {
+  return request<RevisionTrialResult>(
+    `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/${revisionVer}/trial`,
     { ...options, method: 'POST' },
   )
 }

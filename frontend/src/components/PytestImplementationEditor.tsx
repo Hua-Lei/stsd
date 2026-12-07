@@ -1,0 +1,203 @@
+import { useState } from 'react'
+import { Alert, App, Button, Form, Input, Modal, Select, Tooltip } from 'antd'
+import {
+  CopyOutlined,
+  FileTextOutlined,
+  PlusOutlined,
+  DeleteOutlined,
+  LockOutlined,
+} from '@ant-design/icons'
+import CodeMirror, { EditorView } from '@uiw/react-codemirror'
+import { python } from '@codemirror/lang-python'
+import type { ImplementationDraft } from '../features/library/types'
+import { validImplementationPath } from '../features/library/implementation'
+
+const extensions = [
+  python(),
+  EditorView.theme({
+    '&': { backgroundColor: '#fbfcff', color: '#263752' },
+    '.cm-scroller': { fontFamily: 'Consolas, "SFMono-Regular", monospace', lineHeight: '1.8' },
+    '.cm-content': { padding: '16px 0', caretColor: '#315fc4' },
+    '.cm-line': { padding: '0 18px 0 10px' },
+    '.cm-gutters': {
+      backgroundColor: '#f0f4fb',
+      borderRight: '1px solid #e4eaf4',
+      color: '#96a2b8',
+    },
+    '.cm-gutterElement': { padding: '0 10px' },
+    '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#eaf0ff80' },
+    '&.cm-focused': { outline: 'none' },
+  }),
+]
+
+export default function PytestImplementationEditor({
+  value,
+  onChange,
+  readOnly,
+}: {
+  value: string
+  onChange: (text: string) => void
+  readOnly: boolean
+}) {
+  const { message } = App.useApp()
+  const draft = JSON.parse(value) as ImplementationDraft
+  const paths = Object.keys(draft.files)
+  const [selected, setSelected] = useState(draft.runtime_spec.main_file)
+  const [adding, setAdding] = useState(false)
+  const [fileName, setFileName] = useState('')
+  const [fileError, setFileError] = useState('')
+  const active = paths.includes(selected) ? selected : paths[0]
+  const content = draft.files[active] ?? ''
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(content)
+      void message.success('代码已复制')
+    } catch {
+      void message.error('复制失败，请在编辑器中全选复制。')
+    }
+  }
+  function change(next: ImplementationDraft) {
+    onChange(JSON.stringify(next, null, 2))
+  }
+  function addFile() {
+    const path = fileName.trim()
+    if (!validImplementationPath(path) || Object.hasOwn(draft.files, path)) {
+      setFileError('请填写不重复的相对路径，例如 helpers.py；不能包含 .. 或反斜杠。')
+      return
+    }
+    change({ ...draft, files: { ...draft.files, [path]: '' } })
+    setSelected(path)
+    setAdding(false)
+  }
+  return (
+    <div className="backend-pytest-editor">
+      <Form className="backend-pytest-configuration" layout="vertical" disabled={readOnly}>
+        <div className="backend-pytest-settings">
+          <Form.Item label="Python 版本">
+            <Input
+              aria-label="Python 版本"
+              value={draft.requirements.python_version}
+              onChange={(e) =>
+                change({
+                  ...draft,
+                  requirements: { ...draft.requirements, python_version: e.target.value },
+                })
+              }
+            />
+          </Form.Item>
+          <Form.Item label="pytest 入口文件">
+            <Select
+              aria-label="pytest 入口文件"
+              value={draft.runtime_spec.main_file}
+              options={paths.map((path) => ({ value: path, label: path }))}
+              onChange={(path) => change({ ...draft, runtime_spec: { main_file: path } })}
+            />
+          </Form.Item>
+        </div>
+        <Form.Item label="pip 依赖（每行一个）">
+          <Input.TextArea
+            aria-label="pip 依赖"
+            rows={2}
+            value={draft.requirements.pip.join('\n')}
+            onChange={(e) =>
+              change({
+                ...draft,
+                requirements: { ...draft.requirements, pip: e.target.value.split('\n') },
+              })
+            }
+          />
+        </Form.Item>
+      </Form>
+      <div className="backend-code-card">
+        <div className="backend-file-toolbar">
+          <FileTextOutlined className="backend-file-icon" aria-hidden="true" />
+          <Select
+            aria-label="当前实现文件"
+            value={active}
+            options={paths.map((path) => ({ value: path, label: path }))}
+            onChange={setSelected}
+          />
+          <Button
+            icon={<PlusOutlined aria-hidden="true" />}
+            disabled={readOnly}
+            onClick={() => {
+              setFileName('')
+              setFileError('')
+              setAdding(true)
+            }}
+          >
+            添加文件
+          </Button>
+          <Tooltip title="移除当前文件">
+            <Button
+              danger
+              type="text"
+              aria-label="移除当前文件"
+              icon={<DeleteOutlined aria-hidden="true" />}
+              disabled={readOnly || paths.length < 2 || active === draft.runtime_spec.main_file}
+              onClick={() => {
+                const files = { ...draft.files }
+                delete files[active]
+                change({ ...draft, files })
+                setSelected(draft.runtime_spec.main_file)
+              }}
+            />
+          </Tooltip>
+          <Button
+            aria-label="复制代码"
+            type="text"
+            icon={<CopyOutlined aria-hidden="true" />}
+            onClick={() => void copyCode()}
+          >
+            复制代码
+          </Button>
+        </div>
+        <div className="backend-implementation-editor">
+          <CodeMirror
+            key={active}
+            value={draft.files[active] ?? ''}
+            extensions={extensions}
+            height="100%"
+            readOnly={readOnly}
+            editable={!readOnly}
+            aria-label="pytest 文件编辑器"
+            onChange={(content) =>
+              change({ ...draft, files: { ...draft.files, [active]: content } })
+            }
+            basicSetup={{ lineNumbers: true, foldGutter: true, highlightActiveLine: !readOnly }}
+          />
+        </div>
+        <div className="backend-code-statusbar">
+          <span>
+            Python <i /> UTF-8
+          </span>
+          <span>
+            {content.split('\n').length} 行
+            {readOnly && (
+              <>
+                {' '}
+                · <LockOutlined aria-hidden="true" /> 只读
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+      <Modal
+        title="添加实现文件"
+        open={adding}
+        onCancel={() => setAdding(false)}
+        onOk={addFile}
+        okText="添加文件"
+        cancelText="取消"
+      >
+        {fileError && <Alert type="error" title={fileError} />}
+        <Input
+          aria-label="新文件路径"
+          value={fileName}
+          onChange={(e) => setFileName(e.target.value)}
+          placeholder="helpers.py"
+        />
+      </Modal>
+    </div>
+  )
+}

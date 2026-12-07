@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   App,
@@ -22,6 +22,12 @@ import {
   FolderOutlined,
   ReloadOutlined,
   ScissorOutlined,
+  PlayCircleOutlined,
+  PlusOutlined,
+  CheckOutlined,
+  CloseOutlined,
+  LoadingOutlined,
+  MinusOutlined,
 } from '@ant-design/icons'
 import {
   createSection,
@@ -35,9 +41,22 @@ import type {
   FullLibraryTreeNode,
   LibraryProject,
   TestPointStatus,
+  TestPointTreeNode,
+  RevisionTrialResult,
 } from '../features/library/types'
+import {
+  loadCasePaths,
+  loadCaseRunRecords,
+  newerRecord,
+  readTrialRecords,
+  runLabels,
+  storeTrialRecords,
+} from '../features/library/presentation'
+import type { CaseRunRecord, LibraryRunStatus } from '../features/library/presentation'
 import { RevisionBadge } from '../components/StatusMark'
 import BackendCaseDetails from '../components/BackendCaseDetails'
+import AddLibraryCasesToTask from '../components/AddLibraryCasesToTask'
+import CreateLibraryRevisionDialog from '../components/CreateLibraryRevisionDialog'
 
 type Load<T> =
   { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: T }
@@ -100,10 +119,16 @@ function visibleNodeIds(nodes: TreeDataNode[]): string[] {
 /** 真实用例库界面；创建和删除成功后重新读取后端树。 */
 export default function BackendLibraryPage({
   projectId,
-  onProjectLoaded,
+  actorId,
+  actorName,
+  createCaseOpen,
+  onCreateCaseClose,
 }: {
   projectId: string
-  onProjectLoaded: (project: LibraryProject) => void
+  actorId: string
+  actorName?: string
+  createCaseOpen: boolean
+  onCreateCaseClose: () => void
 }) {
   const { message } = App.useApp()
   const [form] = Form.useForm<CreateValues>()
@@ -115,7 +140,8 @@ export default function BackendLibraryPage({
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<TestPointStatus | 'all'>('all')
   const [sorted, setSorted] = useState(false)
-  const [createKind, setCreateKind] = useState<CreateKind | null>(null)
+  const [localCreateKind, setLocalCreateKind] = useState<CreateKind | null>(null)
+  const createKind: CreateKind | null = createCaseOpen ? 'testpoint' : localCreateKind
   const [saving, setSaving] = useState(false)
   const [createError, setCreateError] = useState('')
   const [versions, setVersions] = useState<Load<string[]>>({ status: 'loading' })
@@ -124,6 +150,94 @@ export default function BackendLibraryPage({
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const deleteLock = useRef(false)
+  const [runFilter, setRunFilter] = useState<LibraryRunStatus | 'all'>('all')
+  const [taskRuns, setTaskRuns] = useState<Record<string, CaseRunRecord>>({})
+  const [trialRecords, setTrialRecords] = useState(() => readTrialRecords(projectId))
+  const [runRead, setRunRead] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [runIncomplete, setRunIncomplete] = useState(false)
+  const [runningIds, setRunningIds] = useState<string[]>([])
+  const [paths, setPaths] = useState<Record<string, string[]>>({})
+  const [pathRead, setPathRead] = useState({ loading: true, incomplete: false })
+  const [taskSelection, setTaskSelection] = useState<TestPointTreeNode[] | null>(null)
+  const [revisionTarget, setRevisionTarget] = useState<TestPointTreeNode | null>(null)
+  const [trialRequest, setTrialRequest] = useState<{ id: string; sequence: number } | null>(null)
+  const [detailGeneration, setDetailGeneration] = useState(0)
+  const actionSequence = useRef(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    loadCaseRunRecords(projectId, { signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) return
+        setTaskRuns(result.records)
+        setRunIncomplete(result.incomplete)
+        setRunRead('ready')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRunRead('error')
+      })
+    return () => controller.abort()
+  }, [projectId, reload])
+
+  useEffect(() => {
+    if (library.status !== 'ready') return
+    const controller = new AbortController()
+    loadCasePaths(
+      flatten(library.data.tree).filter((node) => node.node_type === 'testpoint'),
+      { signal: controller.signal },
+    ).then((result) => {
+      if (controller.signal.aborted) return
+      setPaths(result.paths)
+      setPathRead({ loading: false, incomplete: result.incomplete })
+    })
+    return () => controller.abort()
+  }, [library])
+
+  useEffect(() => {
+    try {
+      storeTrialRecords(projectId, trialRecords)
+    } catch {
+      void message.warning('试跑结果无法暂存，刷新后可能需要重新读取任务结果。')
+    }
+  }, [projectId, trialRecords, message])
+
+  const caseRunRecord = useCallback(
+    (id: string) => newerRecord(taskRuns[id], trialRecords[id]),
+    [taskRuns, trialRecords],
+  )
+  const caseRunStatus = useCallback(
+    (id: string): LibraryRunStatus => {
+      if (runningIds.includes(id)) return 'running'
+      return (
+        caseRunRecord(id)?.status ??
+        (runRead === 'loading'
+          ? 'loading'
+          : runRead === 'error' || runIncomplete
+            ? 'unknown'
+            : 'not_run')
+      )
+    },
+    [runningIds, caseRunRecord, runRead, runIncomplete],
+  )
+  const onTrialStarted = useCallback(
+    (id: string) => setRunningIds((ids) => [...new Set([...ids, id])]),
+    [],
+  )
+  const onTrialFinished = useCallback((id: string, result?: RevisionTrialResult) => {
+    setTrialRequest((request) => (request?.id === id ? null : request))
+    setRunningIds((ids) => ids.filter((item) => item !== id))
+    if (result)
+      setTrialRecords((records) => ({
+        ...records,
+        [id]: {
+          testpoint_id: id,
+          revision_ver: result.revision_ver,
+          status: result.status,
+          recorded_at: new Date().toISOString(),
+          source: 'trial',
+        },
+      }))
+  }, [])
 
   useEffect(() => {
     if (createKind !== 'testpoint') return
@@ -157,7 +271,6 @@ export default function BackendLibraryPage({
         setExpandedIds(nodes.filter((n) => n.node_type === 'section').map((n) => n.node_id))
         setCheckedIds((ids) => ids.filter((id) => nodeIds.has(id)))
         setActiveId((id) => (nodeIds.has(id) ? id : ''))
-        onProjectLoaded(project)
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
@@ -167,7 +280,7 @@ export default function BackendLibraryPage({
           })
       })
     return () => controller.abort()
-  }, [projectId, reload, onProjectLoaded])
+  }, [projectId, reload])
 
   const nodes = useMemo(
     () => flatten(library.status === 'ready' ? library.data.tree : []),
@@ -184,17 +297,25 @@ export default function BackendLibraryPage({
     function filter(tree: FullLibraryTreeNode[], ancestorMatches = false): TreeDataNode[] {
       const result: TreeDataNode[] = []
       for (const node of tree) {
-        const matches = ancestorMatches || node.name.toLowerCase().includes(term)
+        const matches =
+          ancestorMatches ||
+          node.name.toLowerCase().includes(term) ||
+          (node.node_type === 'testpoint' &&
+            paths[node.node_id]?.some((path) => path.toLowerCase().includes(term)))
         if (node.node_type === 'section') {
           const children = filter(node.children, matches)
-          if (children.length || (matches && status === 'all'))
+          if (children.length || (matches && status === 'all' && runFilter === 'all'))
             result.push({
               key: node.node_id,
               title: node.name,
               children,
               icon: <FolderOutlined aria-hidden="true" />,
             })
-        } else if (matches && (status === 'all' || node.latest_revision_status === status)) {
+        } else if (
+          matches &&
+          (status === 'all' || node.latest_revision_status === status) &&
+          (runFilter === 'all' || caseRunStatus(node.node_id) === runFilter)
+        ) {
           result.push({
             key: node.node_id,
             isLeaf: true,
@@ -208,10 +329,10 @@ export default function BackendLibraryPage({
         : result
     }
     return filter(library.status === 'ready' ? library.data.tree : [])
-  }, [library, query, status, sorted])
+  }, [library, query, status, sorted, paths, runFilter, caseRunStatus])
   const visibleIds = visibleCaseIds(visible)
   const visibleIdsWithFolders = visibleNodeIds(visible)
-  const filtering = !!query.trim() || status !== 'all'
+  const filtering = !!query.trim() || status !== 'all' || runFilter !== 'all'
   const folders = useMemo(
     () => sectionOptions(library.status === 'ready' ? library.data.tree : []),
     [library],
@@ -227,7 +348,8 @@ export default function BackendLibraryPage({
 
   function selectOnly(id: string) {
     if (deleting) return
-    setActiveId(id)
+    setTrialRequest(null)
+    if (points.some((point) => point.node_id === id)) setActiveId(id)
     setCheckedIds([id])
   }
 
@@ -249,7 +371,7 @@ export default function BackendLibraryPage({
     try {
       // 后端没有批量接口，逐项提交；父目录已覆盖的后代不重复提交。
       for (const node of deletePlan.targets) {
-        await deleteLibraryNode(node.node_id, { actorId: 'local-library-debug' })
+        await deleteLibraryNode(node.node_id, { actorId })
         completed += 1
       }
       void message.success('所选内容已删除')
@@ -266,9 +388,23 @@ export default function BackendLibraryPage({
     }
   }
 
-  function operationMenu(ids: string[]): MenuProps['items'] {
+  function operationMenu(id: string, ids: string[]): MenuProps['items'] {
     const reason = deleteDisabledReason(ids)
+    const point = points.find((item) => item.node_id === id)
     return [
+      ...(point
+        ? [
+            {
+              key: 'trial',
+              label: '试跑',
+              icon: <PlayCircleOutlined aria-hidden="true" />,
+              disabled: runningIds.includes(id),
+            },
+            { key: 'task', label: '加入任务', icon: <PlusOutlined aria-hidden="true" /> },
+            { key: 'revise', label: '新建修订', icon: <EditOutlined aria-hidden="true" /> },
+            { type: 'divider' as const },
+          ]
+        : []),
       {
         key: 'delete',
         label: '删除',
@@ -299,7 +435,15 @@ export default function BackendLibraryPage({
     })
     setCreateError('')
     setVersions({ status: 'loading' })
-    setCreateKind(kind)
+    setLocalCreateKind(kind)
+  }
+
+  function closeCreate() {
+    setLocalCreateKind(null)
+    onCreateCaseClose()
+    form.resetFields()
+    setVersions({ status: 'loading' })
+    setCreateError('')
   }
 
   async function submitCreate(values: CreateValues) {
@@ -307,8 +451,7 @@ export default function BackendLibraryPage({
     setSaving(true)
     setCreateError('')
     try {
-      // 本机联调的操作标识，仅用于当前后端的操作记录。
-      const options = { actorId: 'local-library-debug' }
+      const options = { actorId }
       if (createKind === 'section') {
         await createSection(projectId, values.name.trim(), values.sectionId || null, options)
       } else {
@@ -320,7 +463,7 @@ export default function BackendLibraryPage({
           !versions.data.includes(values.projectVersion)
         )
           throw new Error('请选择当前项目中的有效版本。')
-        await createTestPoint(
+        const created = await createTestPoint(
           projectId,
           {
             section_id: values.sectionId,
@@ -330,9 +473,12 @@ export default function BackendLibraryPage({
           },
           options,
         )
+        setActiveId(created.node_id)
+        setCheckedIds([created.node_id])
+        setTrialRequest(null)
       }
       void message.success(createKind === 'section' ? '目录已创建' : '用例已创建')
-      setCreateKind(null)
+      closeCreate()
       setQuery('')
       setStatus('all')
       refresh()
@@ -345,11 +491,14 @@ export default function BackendLibraryPage({
 
   function refresh() {
     setLibrary({ status: 'loading' })
+    setRunRead('loading')
+    setPathRead({ loading: true, incomplete: false })
     setReload((value) => value + 1)
   }
 
   async function refreshAfterRevisionWrite() {
     try {
+      setPathRead({ loading: true, incomplete: false })
       const tree = await getFullLibraryTree(projectId)
       setLibrary((current) =>
         current.status === 'ready' ? { status: 'ready', data: { ...current.data, tree } } : current,
@@ -363,259 +512,371 @@ export default function BackendLibraryPage({
 
   return (
     <>
-      <section className="glass-card tree-panel" aria-label="用例目录">
-        <div className="panel-heading">
-          <div>
-            <span className="eyebrow">CASE LIBRARY</span>
-            <h1>
-              用例库{' '}
-              <span className="count-pill">{library.status === 'ready' ? points.length : '—'}</span>
-            </h1>
-          </div>
-          <div className="panel-heading-actions">
-            <Button onClick={() => setSorted(!sorted)}>{sorted ? '原序' : '排序'}</Button>
-            <Button
-              icon={<ReloadOutlined aria-hidden="true" />}
-              onClick={refresh}
-              loading={library.status === 'loading'}
-              disabled={deleting}
-            >
-              刷新
-            </Button>
-          </div>
-        </div>
-        <div className="backend-library-project">
-          <span>
-            {library.status === 'ready'
-              ? library.data.project.name
-              : library.status === 'error'
-                ? '本机后端项目读取失败'
-                : '正在连接本机后端'}
-          </span>
-          <div className="backend-library-node-actions" aria-label="目录和用例操作">
-            <Tooltip title={deleteDisabledReason(checkedIds) || '删除所选目录或用例'}>
-              <span>
-                <Button
-                  size="small"
-                  type="text"
-                  danger
-                  aria-label="删除所选目录或用例"
-                  icon={<DeleteOutlined aria-hidden="true" />}
-                  disabled={!!deleteDisabledReason(checkedIds)}
-                  onClick={() => openDelete(checkedIds)}
-                />
-              </span>
-            </Tooltip>
-            <Tooltip title="移动接口尚未接入">
-              <span>
-                <Button
-                  size="small"
-                  type="text"
-                  aria-label="移动所选目录或用例"
-                  icon={<ScissorOutlined aria-hidden="true" />}
-                  disabled
-                />
-              </span>
-            </Tooltip>
-            <Tooltip
-              title={
-                checkedIds.length > 1
-                  ? '多选时不能重命名；重命名接口尚未接入'
-                  : '重命名接口尚未接入'
-              }
-            >
-              <span>
-                <Button
-                  size="small"
-                  type="text"
-                  aria-label="重命名所选目录"
-                  icon={<EditOutlined aria-hidden="true" />}
-                  disabled
-                />
-              </span>
-            </Tooltip>
-            <Dropdown
-              trigger={['click']}
-              disabled={library.status !== 'ready' || deleting}
-              menu={{
-                items: [
-                  { key: 'testpoint', label: '新建用例' },
-                  { key: 'section', label: '新建目录' },
-                ],
-                onClick: ({ key }) => openCreate(key as CreateKind),
-              }}
-            >
-              <Button disabled={library.status !== 'ready' || deleting}>
-                新建 <DownOutlined aria-hidden="true" />
-              </Button>
-            </Dropdown>
-          </div>
-        </div>
-        {deleteError && (
-          <Alert
-            className="backend-library-form-notice"
-            type="error"
-            showIcon
-            title="删除未全部完成"
-            description={deleteError}
-            closable
-            onClose={() => setDeleteError('')}
-          />
-        )}
-        <div className="tree-tools">
-          <Input
-            aria-label="搜索目录或用例名称"
-            placeholder="搜索目录或用例名称"
-            allowClear
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          <div className="filter-row">
-            <Select
-              aria-label="修订状态筛选"
-              value={status}
-              onChange={setStatus}
-              options={[
-                { value: 'all', label: '全部修订状态' },
-                { value: 'draft', label: '修订中' },
-                { value: 'frozen', label: '已冻结' },
-              ]}
-            />
-            <Select aria-label="运行结果筛选" disabled placeholder="运行结果 · 未接入" />
-          </div>
-        </div>
-        <div className="tree-view-controls">
-          <span className="text-tab active">全部用例</span>
-          <button className="text-tab" disabled title="后端尚未提供未读更新数据">
-            待查看更新
-          </button>
-          <Button
-            size="small"
-            disabled={filtering}
-            onClick={() =>
-              setExpandedIds(
-                expandedIds.length
-                  ? []
-                  : nodes.filter((n) => n.node_type === 'section').map((n) => n.node_id),
-              )
-            }
-          >
-            {expandedIds.length ? '全部折叠' : '全部展开'}
-          </Button>
-        </div>
-        <div className="tree-scroll">
-          {library.status === 'loading' ? (
-            <div className="backend-library-loading">
-              <Spin aria-label="正在读取用例树" />
+      <div className={`backend-library-page tasks-split ${active ? 'has-detail' : ''}`}>
+        <section className="glass-card tree-panel" aria-label="用例目录">
+          <div className="panel-heading">
+            <div>
+              <span className="eyebrow">CASE LIBRARY</span>
+              <h1>
+                用例库{' '}
+                <span className="count-pill">
+                  {library.status === 'ready' ? points.length : '—'}
+                </span>
+              </h1>
             </div>
-          ) : library.status === 'error' ? (
-            <Alert type="error" showIcon title="读取用例库失败" description={library.message} />
-          ) : visible.length ? (
-            <Tree
-              blockNode
-              checkable
-              checkStrictly
-              disabled={deleting}
+            <div className="panel-heading-actions">
+              <Button onClick={() => setSorted(!sorted)}>{sorted ? '原序' : '排序'}</Button>
+              <Button
+                icon={<ReloadOutlined aria-hidden="true" />}
+                onClick={refresh}
+                loading={library.status === 'loading'}
+                disabled={deleting}
+              >
+                刷新
+              </Button>
+            </div>
+          </div>
+          <div className="backend-library-toolbar">
+            <div className="backend-library-node-actions" aria-label="目录和用例操作">
+              <Tooltip title={deleteDisabledReason(checkedIds) || '删除所选目录或用例'}>
+                <span>
+                  <Button
+                    size="small"
+                    type="text"
+                    danger
+                    aria-label="删除所选目录或用例"
+                    icon={<DeleteOutlined aria-hidden="true" />}
+                    disabled={!!deleteDisabledReason(checkedIds)}
+                    onClick={() => openDelete(checkedIds)}
+                  />
+                </span>
+              </Tooltip>
+              <Tooltip title="移动接口尚未接入">
+                <span>
+                  <Button
+                    size="small"
+                    type="text"
+                    aria-label="移动所选目录或用例"
+                    icon={<ScissorOutlined aria-hidden="true" />}
+                    disabled
+                  />
+                </span>
+              </Tooltip>
+              <Tooltip
+                title={
+                  checkedIds.length > 1
+                    ? '多选时不能重命名；重命名接口尚未接入'
+                    : '重命名接口尚未接入'
+                }
+              >
+                <span>
+                  <Button
+                    size="small"
+                    type="text"
+                    aria-label="重命名所选目录"
+                    icon={<EditOutlined aria-hidden="true" />}
+                    disabled
+                  />
+                </span>
+              </Tooltip>
+              <Dropdown
+                trigger={['click']}
+                disabled={library.status !== 'ready' || deleting}
+                menu={{
+                  items: [
+                    { key: 'testpoint', label: '新建用例' },
+                    { key: 'section', label: '新建目录' },
+                  ],
+                  onClick: ({ key }) => openCreate(key as CreateKind),
+                }}
+              >
+                <Button disabled={library.status !== 'ready' || deleting}>
+                  新建 <DownOutlined aria-hidden="true" />
+                </Button>
+              </Dropdown>
+            </div>
+          </div>
+          {deleteError && (
+            <Alert
+              className="backend-library-form-notice"
+              type="error"
               showIcon
-              treeData={visible}
-              titleRender={(treeNode) => {
-                const id = String(treeNode.key)
-                const node = nodes.find((item) => item.node_id === id)
-                if (!node) return String(treeNode.title)
-                const ids = checkedIds.includes(id) ? checkedIds : [id]
-                return (
-                  <Dropdown
-                    trigger={['contextMenu']}
-                    disabled={deleting}
-                    onOpenChange={(open) => {
-                      if (open && !checkedIds.includes(id)) selectOnly(id)
-                    }}
-                    menu={{
-                      items: operationMenu(ids),
-                      onClick: ({ key, domEvent }) => {
-                        domEvent.stopPropagation()
-                        if (key === 'delete') openDelete(ids)
-                      },
-                    }}
-                  >
-                    <span className="backend-library-row" data-node-id={id}>
-                      <span>{node.name}</span>
-                      {node.node_type === 'testpoint' && (
-                        <RevisionBadge status={node.latest_revision_status} />
-                      )}
-                    </span>
-                  </Dropdown>
-                )
-              }}
-              switcherIcon={<DownOutlined aria-hidden="true" />}
-              expandedKeys={
-                filtering
-                  ? nodes.filter((n) => n.node_type === 'section').map((n) => n.node_id)
-                  : expandedIds
-              }
-              onExpand={(keys) => setExpandedIds(keys.map(String))}
-              selectedKeys={activeId ? [activeId] : []}
-              onSelect={(_, { node }) => selectOnly(String(node.key))}
-              checkedKeys={checkedIds}
-              onCheck={(keys) => {
-                const checked = (Array.isArray(keys) ? keys : keys.checked)
-                  .map(String)
-                  .filter((id) => visibleIdsWithFolders.includes(id))
-                setCheckedIds((previous) => [
-                  ...previous.filter((id) => !visibleIdsWithFolders.includes(id)),
-                  ...checked,
-                ])
-              }}
-            />
-          ) : (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={filtering ? '没有匹配的用例' : '当前项目尚无用例目录和用例'}
+              title="删除未全部完成"
+              description={deleteError}
+              closable
+              onClose={() => setDeleteError('')}
             />
           )}
-        </div>
-        <footer className="tree-footer">
-          <span>
-            已选 {checkedNodes.length} 项（{selectedFolders} 目录，{selectedCases} 用例）
-          </span>
-          <Button
-            size="small"
-            type="text"
-            disabled={!visibleIds.length || deleting}
-            onClick={() => setCheckedIds((ids) => [...new Set([...ids, ...visibleIds])])}
-          >
-            选择可见用例
-          </Button>
-          <Button
-            size="small"
-            type="text"
-            disabled={!checkedIds.length || deleting}
-            onClick={() => {
-              setCheckedIds([])
-              setActiveId('')
-            }}
-          >
-            清空选择
-          </Button>
-        </footer>
-      </section>
-      <section className="glass-card editor-panel" aria-label="用例详情">
-        <div className="editor-heading">
-          <span className="breadcrumb">用例详情 · 后端数据</span>
-        </div>
-        <div className="backend-library-detail-body">
-          {library.status !== 'ready' || !active ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="从左侧选择一个用例查看修订" />
-          ) : (
+          <div className="tree-tools">
+            <Input
+              aria-label="搜索名称或请求路径"
+              placeholder="搜索名称或请求路径"
+              allowClear
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <div className="filter-row">
+              <Select
+                aria-label="修订状态筛选"
+                value={status}
+                onChange={setStatus}
+                options={[
+                  { value: 'all', label: '全部修订状态' },
+                  { value: 'draft', label: '修订中' },
+                  { value: 'frozen', label: '已冻结' },
+                ]}
+              />
+              <Select
+                aria-label="运行结果筛选"
+                value={runFilter}
+                onChange={setRunFilter}
+                options={[
+                  { value: 'all', label: '全部运行结果' },
+                  ...(['passed', 'failed', 'error', 'not_run', 'running', 'unknown'] as const).map(
+                    (value) => ({ value, label: runLabels[value] }),
+                  ),
+                ]}
+              />
+            </div>
+          </div>
+          <div className="tree-view-controls">
+            <span className="text-tab active">全部用例</span>
+            <button className="text-tab" disabled title="后端尚未提供未读更新数据">
+              待查看更新
+            </button>
+            <Button
+              size="small"
+              disabled={filtering}
+              onClick={() =>
+                setExpandedIds(
+                  expandedIds.length
+                    ? []
+                    : nodes.filter((n) => n.node_type === 'section').map((n) => n.node_id),
+                )
+              }
+            >
+              {expandedIds.length ? '全部折叠' : '全部展开'}
+            </Button>
+          </div>
+          {query.trim() && (pathRead.loading || pathRead.incomplete) && (
+            <div className="backend-library-index-notice" role="status">
+              {pathRead.loading ? '正在读取请求路径…' : '部分请求路径读取失败，可刷新重试'}
+            </div>
+          )}
+          {(runRead === 'error' || runIncomplete) && (
+            <div className="backend-library-index-notice" role="status">
+              部分运行结果读取失败，未确认的条目标为“未知”，可刷新重试。
+            </div>
+          )}
+          <div className="backend-library-columns" aria-hidden="true">
+            <span>用例名称</span>
+            <span>修订状态</span>
+            <span>运行结果</span>
+          </div>
+          <div className="tree-scroll">
+            {library.status === 'loading' ? (
+              <div className="backend-library-loading">
+                <Spin aria-label="正在读取用例树" />
+              </div>
+            ) : library.status === 'error' ? (
+              <Alert type="error" showIcon title="读取用例库失败" description={library.message} />
+            ) : visible.length ? (
+              <Tree
+                blockNode
+                checkable
+                checkStrictly
+                disabled={deleting}
+                showIcon
+                treeData={visible}
+                titleRender={(treeNode) => {
+                  const id = String(treeNode.key)
+                  const node = nodes.find((item) => item.node_id === id)
+                  if (!node) return String(treeNode.title)
+                  const ids = checkedIds.includes(id) ? checkedIds : [id]
+                  return (
+                    <Dropdown
+                      trigger={['contextMenu']}
+                      disabled={deleting}
+                      onOpenChange={(open) => {
+                        if (open && !checkedIds.includes(id)) setCheckedIds([id])
+                      }}
+                      menu={{
+                        items: operationMenu(id, ids),
+                        onClick: ({ key, domEvent }) => {
+                          domEvent.stopPropagation()
+                          if (key === 'delete') openDelete(ids)
+                          if (node.node_type !== 'testpoint') return
+                          if (key === 'trial') {
+                            setDetailGeneration((value) => value + 1)
+                            setActiveId(id)
+                            setTrialRequest({ id, sequence: ++actionSequence.current })
+                          }
+                          if (key === 'task')
+                            setTaskSelection(points.filter((point) => ids.includes(point.node_id)))
+                          if (key === 'revise') setRevisionTarget(node)
+                        },
+                      }}
+                    >
+                      <span
+                        className={`backend-library-row ${node.node_type === 'testpoint' ? 'is-case' : ''}`}
+                        data-node-id={id}
+                      >
+                        <Tooltip title={node.name} mouseEnterDelay={0.6}>
+                          <span
+                            className="backend-library-name"
+                            onMouseEnter={(event) => {
+                              const target = event.currentTarget
+                              const overflow =
+                                (target.firstElementChild?.scrollWidth ?? 0) - target.clientWidth
+                              target.dataset.overflow = String(overflow > 0)
+                              target.style.setProperty(
+                                '--name-overflow',
+                                `${-Math.max(0, overflow)}px`,
+                              )
+                              target.style.setProperty(
+                                '--name-duration',
+                                `${Math.max(3, overflow / 35)}s`,
+                              )
+                            }}
+                          >
+                            <span>{node.name}</span>
+                          </span>
+                        </Tooltip>
+                        {node.node_type === 'testpoint' && (
+                          <>
+                            <RevisionBadge status={node.latest_revision_status} />
+                            <Tooltip
+                              title={
+                                caseRunRecord(id)
+                                  ? `r${caseRunRecord(id)!.revision_ver} · ${caseRunRecord(id)!.source === 'task' ? '任务执行' : '本机试跑'} · ${caseRunRecord(id)!.recorded_at ? new Date(caseRunRecord(id)!.recorded_at).toLocaleString('zh-CN') : '时间未知'}`
+                                  : undefined
+                              }
+                            >
+                              <span
+                                className={`state-badge backend-run-status run-${caseRunStatus(id)}`}
+                                data-run-status={caseRunStatus(id)}
+                              >
+                                {caseRunStatus(id) === 'passed' ? (
+                                  <CheckOutlined />
+                                ) : ['failed', 'error'].includes(caseRunStatus(id)) ? (
+                                  <CloseOutlined />
+                                ) : ['running', 'loading'].includes(caseRunStatus(id)) ? (
+                                  <LoadingOutlined />
+                                ) : (
+                                  <MinusOutlined />
+                                )}
+                                {runLabels[caseRunStatus(id)]}
+                              </span>
+                            </Tooltip>
+                          </>
+                        )}
+                      </span>
+                    </Dropdown>
+                  )
+                }}
+                switcherIcon={<DownOutlined aria-hidden="true" />}
+                expandedKeys={
+                  filtering
+                    ? nodes.filter((n) => n.node_type === 'section').map((n) => n.node_id)
+                    : expandedIds
+                }
+                onExpand={(keys) => setExpandedIds(keys.map(String))}
+                selectedKeys={activeId ? [activeId] : []}
+                onSelect={(_, { node }) => selectOnly(String(node.key))}
+                checkedKeys={checkedIds}
+                onCheck={(keys) => {
+                  const checked = (Array.isArray(keys) ? keys : keys.checked)
+                    .map(String)
+                    .filter((id) => visibleIdsWithFolders.includes(id))
+                  setCheckedIds((previous) => [
+                    ...previous.filter((id) => !visibleIdsWithFolders.includes(id)),
+                    ...checked,
+                  ])
+                }}
+              />
+            ) : (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={filtering ? '没有匹配的用例' : '当前项目尚无用例目录和用例'}
+              />
+            )}
+          </div>
+          <footer className="tree-footer">
+            <span>
+              已选 {checkedNodes.length} 项（{selectedFolders} 目录，{selectedCases} 用例）
+            </span>
+            <Button
+              disabled={!selectedCases || library.status !== 'ready' || deleting || saving}
+              onClick={() =>
+                setTaskSelection(checkedNodes.filter((node) => node.node_type === 'testpoint'))
+              }
+            >
+              加入任务{selectedCases ? `（${selectedCases}）` : ''}
+            </Button>
+            <Button
+              size="small"
+              type="text"
+              disabled={!visibleIds.length || deleting}
+              onClick={() => setCheckedIds((ids) => [...new Set([...ids, ...visibleIds])])}
+            >
+              选择可见用例
+            </Button>
+            <Button
+              size="small"
+              type="text"
+              disabled={!checkedIds.length || deleting}
+              onClick={() => {
+                setCheckedIds([])
+                setActiveId('')
+              }}
+            >
+              清空选择
+            </Button>
+          </footer>
+        </section>
+        <section
+          className={`glass-card task-detail-panel backend-library-details ${active ? 'is-open' : ''}`}
+          aria-label="用例详情"
+          aria-hidden={!active}
+        >
+          {library.status === 'ready' && active && (
             <BackendCaseDetails
-              key={active.node_id}
+              key={`${active.node_id}:${active.latest_revision_ver}:${detailGeneration}`}
               projectName={library.data.project.name}
               point={active}
               onChanged={refreshAfterRevisionWrite}
+              onClose={() => {
+                setActiveId('')
+                setTrialRequest(null)
+              }}
+              actorId={actorId}
+              actorName={actorName}
+              onAddToTask={() => setTaskSelection([active])}
+              onCreateRevision={() => setRevisionTarget(active)}
+              trialRequest={trialRequest?.id === active.node_id ? trialRequest.sequence : undefined}
+              onTrialStarted={onTrialStarted}
+              onTrialFinished={onTrialFinished}
             />
           )}
-        </div>
-      </section>
+        </section>
+      </div>
+      <AddLibraryCasesToTask
+        projectId={projectId}
+        selection={taskSelection}
+        actorId={actorId}
+        onClose={() => setTaskSelection(null)}
+      />
+      {revisionTarget && (
+        <CreateLibraryRevisionDialog
+          key={revisionTarget.node_id}
+          point={revisionTarget}
+          actorId={actorId}
+          onClose={() => setRevisionTarget(null)}
+          onCreated={async () => {
+            await refreshAfterRevisionWrite()
+          }}
+        />
+      )}
       <Modal
         open={deletePlan !== null}
         title="确认删除"
@@ -673,7 +934,7 @@ export default function BackendLibraryPage({
               (!folders.length || versions.status !== 'ready' || !versions.data.length)),
         }}
         onCancel={() => {
-          if (!saving) setCreateKind(null)
+          if (!saving) closeCreate()
         }}
         onOk={() => form.submit()}
       >

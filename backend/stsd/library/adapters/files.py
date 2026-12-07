@@ -78,7 +78,7 @@ class LocalFileStore:
 
     def _read(self, path: Path, expected_hash: str) -> str:
         try:
-            content = path.read_text(encoding='utf-8')
+            content = path.read_text(encoding='utf-8', newline='')
         except (OSError, UnicodeError) as exc:
             raise ImplementationFileMissing(expected_hash) from exc
         if hash_content(content) != expected_hash:

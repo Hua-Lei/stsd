@@ -54,10 +54,6 @@ export default function TopBar({
         </Dropdown>
       )}
       <div className="topbar-tools">
-        <span className="demo-badge">
-          <i />
-          本地演示
-        </span>
         <Tooltip title="通知中心">
           <Badge dot={unreadCount > 0} offset={[-5, 5]}>
             <Button

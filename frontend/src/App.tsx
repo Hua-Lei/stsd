@@ -8,6 +8,7 @@ import Assistant from './components/Assistant'
 import CreationModal from './components/CreationModal'
 import type { CreationValues } from './components/CreationModal'
 import LibraryPage from './pages/LibraryPage'
+import BackendLibraryPage from './pages/BackendLibraryPage'
 import ProjectPage from './pages/ProjectPage'
 import TasksPage from './pages/TasksPage'
 import AIPage from './pages/AIPage'
@@ -73,7 +74,9 @@ import type {
 } from './types/platform'
 
 const workPages: PageId[] = ['project', 'library', 'tasks', 'ai', 'settings']
+
 const DEMO_PROJECT_ID = 'demo-project'
+
 function projectVisibleTo(
   account: Account | null,
   project: ProjectWorkspace,
@@ -86,11 +89,13 @@ function projectVisibleTo(
     project.members.some((member) => member.id === account.id)
   )
 }
+
 export default function App() {
   const { message, modal } = AntApp.useApp(),
     [state, setState, storageError] = useLocalStorage(PLATFORM_KEY, initialPlatform, isPlatform),
     [route, navigate] = useNavigation(),
     [createKind, setCreateKind] = useState<CreateKind | null>(null),
+    [createLibraryCase, setCreateLibraryCase] = useState(false),
     [notifications, setNotifications] = useState(false),
     [activeId, setActiveId] = useState(''),
     [query, setQuery] = useState(''),
@@ -107,6 +112,7 @@ export default function App() {
     live.current = state
   }, [state])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
+
   const visibleProjects = state.projects.filter((p) =>
       projectVisibleTo(state.account, p),
     ),
@@ -115,7 +121,9 @@ export default function App() {
         p.id === state.activeProjectId &&
         projectVisibleTo(state.account, p),
     ),
+    backendLibrary = route === 'library' && project?.webConfig !== undefined,
     page = workPages.includes(route) && !project ? 'start' : route,
+    
     workspace = workPages.includes(page),
     library = project?.library,
     point = library?.testPoints[activeId] ?? Object.values(library?.testPoints ?? {})[0],
@@ -450,6 +458,7 @@ export default function App() {
     }
   }
   function go(next: PageId) {
+    if (next !== 'library') setCreateLibraryCase(false)
     setTargetId('')
     if (next !== 'ai') setAiReference(undefined)
     navigate(next)
@@ -457,6 +466,7 @@ export default function App() {
   function selectProject(id: string) {
     const target = state.projects.find((item) => item.id === id)
     if (!target || !projectVisibleTo(state.account, target)) return
+    setCreateLibraryCase(false)
     setState((s) => ({ ...s, activeProjectId: id }))
     setActiveId('')
     setQuery('')
@@ -467,6 +477,11 @@ export default function App() {
     if (kind !== 'project' && !project) {
       void message.info('先使用示例项目，或创建自己的项目')
       go('start')
+      return
+    }
+    if (kind === 'case' && project?.webConfig !== undefined) {
+      setCreateLibraryCase(true)
+      go('library')
       return
     }
     if (
@@ -733,7 +748,7 @@ export default function App() {
       const result = await startTaskAndWait(
         project.id,
         task.id,
-        state.account?.email || 'web-console',
+        state.account?.id || 'web-console',
         knownRunIds,
         (status) => {
           setState((current) => ({
@@ -983,6 +998,17 @@ export default function App() {
         actorId={state.account?.id || 'web-console'}
       />
     )
+  else if (backendLibrary && project)
+    content = (
+      <BackendLibraryPage
+        key={project.id}
+        projectId={project.id}
+        actorId={state.account?.id || 'web-console'}
+        actorName={state.account?.name}
+        createCaseOpen={createLibraryCase}
+        onCreateCaseClose={() => setCreateLibraryCase(false)}
+      />
+    )
   else if (project && page === 'library')
     content = (
       <LibraryPage
@@ -1077,7 +1103,7 @@ export default function App() {
     <>
       <AppLayout
         page={page}
-        docked={workspace && page !== 'ai' && mode === 'docked'}
+        docked={workspace && page !== 'ai' && mode === 'docked' && !backendLibrary}
         topbar={topbar}
         sidebar={
           workspace ? (
@@ -1095,7 +1121,7 @@ export default function App() {
           ) : undefined
         }
         assistant={
-          workspace && page !== 'ai' && project ? (
+          workspace && page !== 'ai' && project && !backendLibrary ? (
             <Assistant
               key={project.id}
               projectId={project.id}

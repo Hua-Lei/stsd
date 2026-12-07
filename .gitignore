@@ -18,3 +18,6 @@ tests/
 
 # 本地 uv 缓存
 .uv-cache/
+
+# 数据库
+*.db

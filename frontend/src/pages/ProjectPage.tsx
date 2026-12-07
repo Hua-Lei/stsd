@@ -11,6 +11,7 @@ import {
   Segmented,
   Select,
   Tag,
+  Typography,
   Upload,
 } from 'antd'
 import {
@@ -221,6 +222,12 @@ export default function ProjectPage({
             <span className="eyebrow">PROJECT OVERVIEW</span>
             <h1>{project.name}</h1>
             <span className="muted service-address">被测服务：{project.baseUrl}</span>
+            <span className="muted project-id">
+              项目 ID：
+              <Typography.Text copyable={{ text: project.id }}>
+                {project.id}
+              </Typography.Text>
+            </span>
           </div>
           <div className="overview-actions">
             <Button

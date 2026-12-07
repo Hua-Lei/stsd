@@ -91,10 +91,11 @@ test('添加框创建项目、用例和任务，冻结清单后执行，刷新�
   await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click()
   await confirmSuccess(page)
   await page.getByRole('button', { name: '添加用例', exact: true }).click()
-  await select(page, '添加冻结用例', '检查健康状态')
   await page
     .getByRole('dialog')
-    .getByText('添加时固定已有的最近冻结修订，后续编辑用例不会改动此引用。')
+    .locator('.ant-tree-treenode')
+    .filter({ hasText: '检查健康状态' })
+    .locator('.ant-tree-checkbox')
     .click()
   await page.getByRole('dialog').getByRole('button', { name: '加入任务', exact: true }).click()
   await page.getByRole('button', { name: '锁定', exact: true }).click()

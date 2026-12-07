@@ -281,6 +281,17 @@
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+.project-id {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.project-id .ant-typography {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
 .overview-actions {
   display: flex;
   gap: 8px;
@@ -814,6 +825,18 @@
 }
 .detail-actions > .ant-tag {
   margin-right: auto;
+}
+.candidate-tree {
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid rgba(82, 99, 123, 0.16);
+  border-radius: 10px;
+}
+.candidate-tree-loading {
+  min-height: 120px;
+  display: grid;
+  place-items: center;
 }
 .task-detail-scroll .ant-table {
   font-size: 11px;

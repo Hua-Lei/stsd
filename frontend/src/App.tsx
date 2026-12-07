@@ -100,7 +100,9 @@ export default function App() {
     [aiReference, setAiReference] = useState<string>()
   const live = useRef(state),
     timers = useRef<ReturnType<typeof setTimeout>[]>([]),
-    serverTaskProjects = useRef(new Set<string>())
+    [serverTaskProjects, setServerTaskProjects] = useState<Set<string>>(
+      () => new Set(),
+    )
   useLayoutEffect(() => {
     live.current = state
   }, [state])
@@ -179,10 +181,19 @@ export default function App() {
     void loadProjectTasks(taskProjectId).then(async (tasks) => {
       if (cancelled) return
       if (tasks === null) {
-        serverTaskProjects.current.delete(taskProjectId)
+        setServerTaskProjects((current) => {
+          if (!current.has(taskProjectId)) return current
+          const next = new Set(current)
+          next.delete(taskProjectId)
+          return next
+        })
         return
       }
-      serverTaskProjects.current.add(taskProjectId)
+      setServerTaskProjects((current) =>
+        current.has(taskProjectId)
+          ? current
+          : new Set(current).add(taskProjectId),
+      )
       setLibrary((current) => ({ ...current, tasks }))
       const runs = await loadProjectRuns(tasks.map((task) => task.id))
       if (cancelled || runs === null) return
@@ -196,20 +207,25 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [taskProjectId, setLibrary, setState])
+  }, [taskProjectId, setLibrary, setState, setServerTaskProjects])
   const activeProjectId = project?.id
   useEffect(() => {
     if (!activeProjectId) return
     let cancelled = false
     void projectExists(activeProjectId).then((exists) => {
       if (cancelled) return
-      if (exists) serverTaskProjects.current.add(activeProjectId)
-      else serverTaskProjects.current.delete(activeProjectId)
+      setServerTaskProjects((current) => {
+        if (exists === current.has(activeProjectId)) return current
+        const next = new Set(current)
+        if (exists) next.add(activeProjectId)
+        else next.delete(activeProjectId)
+        return next
+      })
     })
     return () => {
       cancelled = true
     }
-  }, [activeProjectId])
+  }, [activeProjectId, setServerTaskProjects])
   useEffect(() => {
     if (!state.account || project) return
     const first = state.projects.find((item) =>
@@ -260,7 +276,7 @@ export default function App() {
     setState((s) => ({ ...s, projects: s.projects.map((p) => (p.id === next.id ? next : p)) }))
   }
   function usesServerTasks(projectId: string): boolean {
-    return serverTaskProjects.current.has(projectId)
+    return serverTaskProjects.has(projectId)
   }
   async function renameProjectTask(taskId: string, title: string) {
     if (!project) return
@@ -986,6 +1002,7 @@ export default function App() {
         key={`${project.id}:${targetId}`}
         project={project}
         targetId={targetId}
+        serverBacked={serverTaskProjects.has(project.id)}
         onCreate={() => openCreate('task')}
         onRun={runTask}
         onRenameTask={renameProjectTask}

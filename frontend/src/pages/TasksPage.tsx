@@ -11,13 +11,19 @@ import {
   Modal,
   Select,
   Segmented,
+  Spin,
   Table,
   Tag,
+  Tree,
 } from 'antd'
+import type { TreeDataNode } from 'antd'
 import {
   CloseOutlined,
+  DeleteOutlined,
   DownloadOutlined,
   EditOutlined,
+  FileTextOutlined,
+  FolderOutlined,
   LockOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -25,12 +31,15 @@ import {
   RobotOutlined,
   SearchOutlined,
   SettingOutlined,
-  DeleteOutlined,
 } from '@ant-design/icons'
 import type { DemoRun, ProjectWorkspace, RunItem } from '../types/platform'
 import type { LocalTask } from '../types/library'
-import { frozenSnapshot } from '../features/platform/store'
 import { downloadJson } from '../features/library/workspace'
+import {
+  loadFrozenCandidates,
+  localFrozenCandidates,
+  type FrozenCandidate,
+} from '../features/library/candidates'
 const resultLabels = { passed: '通过', failed: '失败', error: '错误', not_run: '未运行' }
 export function ResultTag({ status }: { status: RunItem['status'] }) {
   return (
@@ -60,6 +69,7 @@ function runCounts(run: DemoRun) {
 interface Props {
   project: ProjectWorkspace
   targetId?: string
+  serverBacked: boolean
   onCreate: () => void
   onRun: (id: string) => void
   onAnalyze: (run: DemoRun) => void
@@ -73,6 +83,7 @@ interface Props {
 export default function TasksPage({
   project,
   targetId,
+  serverBacked,
   onCreate,
   onRun,
   onAnalyze,
@@ -97,6 +108,8 @@ export default function TasksPage({
     [edit, setEdit] = useState(false),
     [add, setAdd] = useState(false),
     [newPoints, setNewPoints] = useState<string[]>([]),
+    [candidates, setCandidates] = useState<FrozenCandidate[]>([]),
+    [candidatesLoading, setCandidatesLoading] = useState(false),
     [removeIds, setRemoveIds] = useState<React.Key[]>([]),
     [form] = Form.useForm(),
     { message, modal } = App.useApp(),
@@ -124,6 +137,22 @@ export default function TasksPage({
       onOk: () => onLockTask(task.id),
     })
   }
+  async function openAdd() {
+    setNewPoints([])
+    setCandidates([])
+    setAdd(true)
+    if (!serverBacked) {
+      setCandidates(localFrozenCandidates(project.library))
+      return
+    }
+    setCandidatesLoading(true)
+    const loaded = await loadFrozenCandidates(project.id)
+    setCandidates(loaded ?? localFrozenCandidates(project.library))
+    setCandidatesLoading(false)
+  }
+  const addedIds = new Set(task?.pointIds ?? []),
+    candidateTree = candidateNodes(candidates, addedIds),
+    candidateIds = new Set(collectCandidateIds(candidates))
   function showRun(id: string) {
     setRunId(id)
     setItemId('')
@@ -394,10 +423,7 @@ export default function TasksPage({
                       size="small"
                       icon={<PlusOutlined aria-hidden="true" />}
                       disabled={task.status === 'locked'}
-                      onClick={() => {
-                        setNewPoints([])
-                        setAdd(true)
-                      }}
+                      onClick={() => void openAdd()}
                     >
                       添加用例
                     </Button>
@@ -688,23 +714,74 @@ export default function TasksPage({
           setAdd(false)
         }}
         okButtonProps={{ disabled: !newPoints.length }}
+        destroyOnHidden
       >
         <p className="muted">添加时固定已有的最近冻结修订，后续编辑用例不会改动此引用。</p>
-        <Select
-          aria-label="添加冻结用例"
-          mode="multiple"
-          style={{ width: '100%' }}
-          value={newPoints}
-          onChange={setNewPoints}
-          options={Object.values(project.library.testPoints)
-            .filter((p) => !task?.pointIds.includes(p.id))
-            .flatMap((p) => {
-              const s = frozenSnapshot(project.library, p.id)
-              return s ? [{ value: p.id, label: `${s.name} · r${s.revision}` }] : []
-            })}
-        />
+        {candidatesLoading ? (
+          <div className="candidate-tree-loading">
+            <Spin />
+          </div>
+        ) : candidateTree.length ? (
+          <div className="candidate-tree" aria-label="添加冻结用例">
+            <Tree
+              checkable
+              defaultExpandAll
+              showIcon
+              selectable={false}
+              treeData={candidateTree}
+              checkedKeys={newPoints}
+              onCheck={(keys) =>
+                setNewPoints(
+                  (Array.isArray(keys) ? keys : keys.checked)
+                    .map(String)
+                    .filter((id) => candidateIds.has(id)),
+                )
+              }
+            />
+          </div>
+        ) : (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="当前项目没有可加入的已冻结用例"
+          />
+        )}
       </Modal>
     </div>
+  )
+}
+function candidateNodes(
+  nodes: FrozenCandidate[],
+  added: Set<string>,
+): TreeDataNode[] {
+  return nodes.flatMap((node): TreeDataNode[] => {
+    if (node.children) {
+      const children = candidateNodes(node.children, added)
+      return children.length
+        ? [
+            {
+              key: node.id,
+              title: node.name,
+              icon: <FolderOutlined aria-hidden="true" />,
+              selectable: false,
+              children,
+            },
+          ]
+        : []
+    }
+    if (added.has(node.id)) return []
+    return [
+      {
+        key: node.id,
+        title: `${node.name} · r${node.frozenRevision}`,
+        icon: <FileTextOutlined aria-hidden="true" />,
+        isLeaf: true,
+      },
+    ]
+  })
+}
+function collectCandidateIds(nodes: FrozenCandidate[]): string[] {
+  return nodes.flatMap((node) =>
+    node.children ? collectCandidateIds(node.children) : [node.id],
   )
 }
 function TaskRow(props: React.HTMLAttributes<HTMLTableRowElement>) {

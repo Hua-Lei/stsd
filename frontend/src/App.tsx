@@ -17,6 +17,10 @@ import { AuthPage, StartPage, WelcomePage } from './pages/LandingPages'
 import { useLocalStorage } from './hooks/useLocalStorage'
 import { useNavigation } from './hooks/useNavigation'
 import {
+  createBackendProject,
+  loadBackendProjects,
+} from './features/access/projects'
+import {
   emptyProject,
   frozenSnapshot,
   initialPlatform,
@@ -74,7 +78,8 @@ function projectVisibleTo(
   account: Account | null,
   project: ProjectWorkspace,
 ): boolean {
-  if (!account) return true
+  if (!account)
+    return !project.ownerId || project.ownerId === 'guest'
   if (project.id === DEMO_PROJECT_ID) return false
   return (
     project.ownerId === account.id ||
@@ -217,6 +222,40 @@ export default function App() {
           : { ...current, activeProjectId: first.id },
       )
   }, [state.account, state.projects, project, setState])
+  useEffect(() => {
+    const account = state.account
+    if (!account?.id) return
+    let cancelled = false
+    void loadBackendProjects(account, live.current.projects)
+      .then((loaded) => {
+        if (cancelled || !loaded.length) return
+        setState((s) => {
+          const byId = new Map(loaded.map((item) => [item.id, item]))
+          const projects = s.projects.map((item) => byId.get(item.id) ?? item)
+          for (const item of loaded)
+            if (!projects.some((current) => current.id === item.id))
+              projects.push(item)
+          const visible = projects.filter((item) =>
+            projectVisibleTo(s.account, item),
+          )
+          return {
+            ...s,
+            projects,
+            activeProjectId: visible.some(
+              (item) => item.id === s.activeProjectId,
+            )
+              ? s.activeProjectId
+              : (visible[0]?.id ?? ''),
+          }
+        })
+      })
+      .catch(() => {
+        /* 后端不可用时保留本地项目。 */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [state.account, setState])
   function changeProject(next: ProjectWorkspace) {
     setState((s) => ({ ...s, projects: s.projects.map((p) => (p.id === next.id ? next : p)) }))
   }
@@ -451,11 +490,33 @@ export default function App() {
     const name = values.name.trim()
     if (!name) return
     if (createKind === 'project') {
-      const next = emptyProject(name, values.baseUrl!.trim())
+      const baseUrl = values.baseUrl!.trim()
       if (state.account) {
-        next.ownerId = state.account.id
-        next.members = [state.account]
+        const account = state.account
+        void (async () => {
+          try {
+            const next = await createBackendProject(name, baseUrl, account)
+            setState((s) => ({
+              ...s,
+              projects: [
+                ...s.projects.filter((item) => item.id !== next.id),
+                next,
+              ],
+              activeProjectId: next.id,
+            }))
+            setActiveId('')
+            setCreateKind(null)
+            go('project')
+            success('项目已创建', name, 'project', next.id)
+          } catch (error) {
+            void message.error(
+              error instanceof Error ? error.message : '项目创建失败',
+            )
+          }
+        })()
+        return
       }
+      const next = emptyProject(name, baseUrl)
       setState((s) => ({ ...s, projects: [...s.projects, next], activeProjectId: next.id }))
       setActiveId('')
       go('project')
@@ -499,58 +560,6 @@ export default function App() {
       setActiveId(next.id)
       navigate('library')
       success('用例已创建', name, 'library', project.id, next.id)
-    } else if (project && createKind === 'document') {
-      let document: Record<string, unknown> | undefined
-      if (values.documentType === 'api') {
-        try {
-          const parsed: unknown = JSON.parse(values.content!)
-          if (
-            !parsed ||
-            typeof parsed !== 'object' ||
-            Array.isArray(parsed) ||
-            !('paths' in parsed) ||
-            typeof parsed.paths !== 'object' ||
-            !parsed.paths
-          )
-            throw new Error('需要包含 paths 对象的 OpenAPI 文档')
-          document = parsed as Record<string, unknown>
-          if (
-            Array.isArray(document.paths) ||
-            Object.values(document.paths as Record<string, unknown>).some(
-              (item) =>
-                !item ||
-                typeof item !== 'object' ||
-                Array.isArray(item) ||
-                Object.entries(item).some(
-                  ([method, operation]) =>
-                    ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'].includes(method) &&
-                    (!operation || typeof operation !== 'object' || Array.isArray(operation)),
-                ),
-            )
-          )
-            throw new Error('接口路径与请求方法需要是对象')
-        } catch (error) {
-          void message.error(error instanceof Error ? error.message : '接口文档不是有效的 JSON')
-          return
-        }
-      }
-      changeProject({
-        ...project,
-        versions: project.versions.map((v) =>
-          v.id === values.version
-            ? {
-                ...v,
-                requirements:
-                  values.documentType === 'requirements'
-                    ? [...v.requirements, { id: crypto.randomUUID(), name, text: values.content! }]
-                    : v.requirements,
-                openapi: document ?? v.openapi,
-              }
-            : v,
-        ),
-      })
-      go('project')
-      success('文档已添加', `${name} · ${values.version}`, 'project', project.id)
     }
     setCreateKind(null)
   }
@@ -571,25 +580,12 @@ export default function App() {
   }
   function login(account: Account) {
     setState((s) => {
-      const projects = s.projects.map((p) =>
-        p.id !== DEMO_PROJECT_ID &&
-        (!p.ownerId || p.ownerId === 'guest')
-          ? {
-              ...p,
-              ownerId: account.id,
-              members: p.members.some((m) => m.id === account.id)
-                ? p.members
-                : [account, ...p.members],
-            }
-          : p,
-      )
-      const visible = projects.filter((p) =>
+      const visible = s.projects.filter((p) =>
         projectVisibleTo(account, p),
       )
       return {
         ...s,
         account,
-        projects,
         activeProjectId: visible.some(
           (p) => p.id === s.activeProjectId,
         )
@@ -968,7 +964,7 @@ export default function App() {
         project={project}
         onChange={changeProject}
         onCreateProject={() => openCreate('project')}
-        actorId={state.account?.email || 'web-console'}
+        actorId={state.account?.id || 'web-console'}
       />
     )
   else if (project && page === 'library')

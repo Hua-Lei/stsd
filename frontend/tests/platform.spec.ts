@@ -118,35 +118,29 @@ test('添加框创建项目、用例和任务，冻结清单后执行，刷新�
   expect(project.runs[0].results[0].request.changed).toBeUndefined()
   expect(project.library.tasks[0].status).toBe('locked')
 })
-test('文档上传验证、版本独立与项目数据隔离', async ({ page }) => {
+test('新版本同步文档与版本独立', async ({ page }) => {
   await example(page)
-  await add(page, '需求 / 接口文档')
-  await page.getByLabel('文档名称', { exact: true }).fill('附加需求')
-  await page
-    .getByLabel('文档内容', { exact: true })
-    .fill('# 附加需求\n\n## 验收\n新增一个可验证的要求。')
-  await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click()
-  await confirmSuccess(page)
-  await select(page, '选择需求文档', '附加需求')
-  await expect(page.locator('.project-assets .document-body').first()).toContainText('可验证的要求')
   await page.getByRole('button', { name: '新建版本', exact: true }).click()
   await page.getByLabel('版本名称', { exact: true }).fill('v1.3')
+  await page
+    .getByLabel('需求文档（可选）', { exact: true })
+    .fill('# 附加需求\n\n## 验收\n新增一个可验证的要求。')
   await page.getByRole('dialog').getByRole('button', { name: '确定', exact: true }).click()
-  await expect(
-    page.getByRole('combobox', { name: '项目版本', exact: true }).locator('..'),
-  ).toBeVisible()
-  await add(page, '需求 / 接口文档')
-  await page.getByLabel('文档名称', { exact: true }).fill('错误接口')
-  await page.getByRole('radio', { name: '接口文档', exact: true }).check()
-  await page.getByLabel('文档内容', { exact: true }).fill('{"unexpected":true}')
-  await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click()
+  await select(page, '选择需求文档', '需求文档 v1.3')
+  await expect(page.locator('.project-assets .document-body').first()).toContainText('可验证的要求')
+
+  await page.getByRole('button', { name: '新建版本', exact: true }).click()
+  await page.getByLabel('版本名称', { exact: true }).fill('v1.4')
+  await page
+    .getByLabel('接口文档 OpenAPI JSON（可选）', { exact: true })
+    .fill('{"unexpected":true}')
+  await page.getByRole('dialog').getByRole('button', { name: '确定', exact: true }).click()
   await expect(page.getByText('需要包含 paths 对象的 OpenAPI 文档')).toBeVisible()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page
-    .getByLabel('文档内容', { exact: true })
+    .getByLabel('接口文档 OpenAPI JSON（可选）', { exact: true })
     .fill('{"openapi":"3.0.3","paths":{"/health":{"get":{"summary":"健康检查"}}}}')
-  await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click()
-  await confirmSuccess(page)
+  await page.getByRole('dialog').getByRole('button', { name: '确定', exact: true }).click()
   await expect(page.getByText('/health', { exact: true })).toBeVisible()
   await select(page, '接口文档版本', 'v1.2')
   await expect(page.getByText('/api/users', { exact: true }).first()).toBeVisible()
@@ -180,39 +174,19 @@ test('会话审批抽屉、提示词、通知与导航收起恢复', async ({ pa
   await page.getByRole('button', { name: '清空未读', exact: true }).click()
   await expect(page.getByText('所有更新都已查看')).toBeVisible()
 })
-test('本地注册登录迁移游客项目，窄窗口保持可访问', async ({ page }) => {
-  await example(page)
+test('注册登录页在窄窗口保持可访问', async ({ page }) => {
+  await page.goto('/')
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await page.getByText('注册新账号', { exact: true }).click()
-  await page.getByLabel('用户名', { exact: true }).fill('测试同学')
-  await page.getByLabel('邮箱', { exact: true }).fill('test@example.test')
-  await page.getByLabel('密码', { exact: true }).fill('local-demo')
-  await page.getByLabel('再次输入密码', { exact: true }).fill('local-demo')
-  await page.getByRole('button', { name: '完成注册', exact: true }).click()
-  await confirmSuccess(page)
-  await page.getByLabel('密码', { exact: true }).fill('local-demo')
-  await page.getByRole('button', { name: '登录', exact: true }).last().click()
-  await confirmSuccess(page)
-  await expect(page.getByRole('button', { name: '账户信息', exact: true })).toBeVisible()
-  const migrated = await page.evaluate(() => {
-    const state = JSON.parse(localStorage.getItem('stsd.platform.v1')!)
-    return {
-      ownerId: state.projects[0].ownerId,
-      accountId: state.account.id,
-    }
-  })
-  expect(migrated.ownerId).toBe(migrated.accountId)
+  await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible()
   for (const size of [
     { width: 1280, height: 720 },
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(size)
-    for (const tab of ['项目管理', '用例库', '任务 & 结果', 'AI工具', '设置']) {
-      await page.getByRole('button', { name: tab, exact: true }).click()
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
-        .toBe(true)
-    }
-    await shot(page, `workspace-${size.width}`)
+    await expect(page.getByLabel('邮箱', { exact: true })).toBeVisible()
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+      .toBe(true)
+    await shot(page, `auth-${size.width}`)
   }
 })

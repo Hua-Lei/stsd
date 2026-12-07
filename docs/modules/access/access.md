@@ -5,7 +5,8 @@
 ## 写操作
 
 *   `CreateUser(actor_id, user_info)`，`user_info` 包含非空的 `name`、非空的 `password` 和可选的 `email`；密码只保存哈希，不进入读模型
-*   `CreateProject(actor_id, project_name, web_config)`，`web_config` 必须是可 JSON 序列化的对象
+*   `CreateProject(actor_id, project_name, web_config)`，`web_config` 必须是可 JSON 序列化的对象；`actor_id` 是已有用户时自动成为项目成员
+*   `UpdateProject(actor_id, project_id, project_name=None, web_config=None)`，至少提供一个要修改的字段
 *   `AddProjectVersion(actor_id, project_id, proj_ver, docs)`，`docs` 是文档列表，每份文档包含类型 `kind`（`requirements` 表示需求文档，`openapi` 表示接口文档）和非空原文 `text`；可以为空列表
 *   `AddUserToProject(actor_id, project_id, target_user_id)`：用户必须已经存在；重复添加按幂等处理，返回已有的成员关系
 *   `RemoveUserFromProject(actor_id, project_id, target_user_id)`：只删除成员关系，不删除用户；关系不存在时按幂等处理，返回 `removed=False`
@@ -42,7 +43,7 @@
 1.  项目版本添加后不可修改，也不可删除，其文档在添加时一次性提供。
 2.  同一项目内 `proj_ver` 唯一，重复添加报错；并发添加由唯一约束兜底。
 3.  用例库确认项目版本是否存在时，通过 `ProjectVersionLookup` 端口调用 `get_project_version`；
-4.  创建项目不会自动把创建者加入项目成员，成员关系只由 `AddUserToProject` 建立。
+4.  创建项目时，如果 `actor_id` 是已有用户，会自动把该用户加入项目成员。
 5.  `actor_id` 只用于记录操作者，不做成员或权限校验。
 6.  `RemoveUserFromProject` 不移除用户本身，也不影响该用户在其他项目中的成员关系。
 7.  密码只保存 PBKDF2 哈希；读模型和成员视图都不返回密码或哈希。

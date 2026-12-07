@@ -39,6 +39,14 @@ class AddProjectVersion:
 
 
 @dataclass(frozen=True)
+class UpdateProject:
+    actor_id: str
+    project_id: str
+    project_name: str | None = None
+    web_config: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
 class AddUserToProject:
     actor_id: str
     project_id: str

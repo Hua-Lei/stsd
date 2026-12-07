@@ -71,6 +71,17 @@
 .account-popover > span:not(.ant-avatar) {
   color: var(--text-secondary);
 }
+.account-popover > .account-id {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  max-width: 200px;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.readonly-id {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--text-secondary);
+}
 .page-content {
   flex: 1;
   min-width: 0;

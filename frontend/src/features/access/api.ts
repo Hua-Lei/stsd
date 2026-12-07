@@ -21,6 +21,25 @@ export interface UserView {
   email: string | null
 }
 
+export interface ProjectView {
+  project_id: string
+  name: string
+  web_config: Record<string, unknown>
+  created_at: string
+}
+
+export interface DocumentView {
+  kind: 'requirements' | 'openapi'
+  text: string
+}
+
+export interface ProjectVersionView {
+  project_id: string
+  proj_ver: string
+  docs: DocumentView[]
+  created_at: string
+}
+
 const AUTH_ACTOR_ID = 'web-console'
 
 export function registerUser(
@@ -49,8 +68,90 @@ export function loginUser(
   })
 }
 
+function projectPath(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}`
+}
+
+export function listUserProjects(
+  userId: string,
+  options: RequestOptions = {},
+): Promise<ProjectView[]> {
+  return request<ProjectView[]>(
+    `/users/${encodeURIComponent(userId)}/projects`,
+    { ...options, method: 'GET' },
+  )
+}
+
+export function createProject(
+  name: string,
+  webConfig: Record<string, unknown>,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectView> {
+  return request<ProjectView>('/projects', {
+    ...options,
+    method: 'POST',
+    actorId,
+    body: { name, web_config: webConfig },
+  })
+}
+
+export function updateProject(
+  projectId: string,
+  patch: { name?: string; web_config?: Record<string, unknown> },
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectView> {
+  return request<ProjectView>(projectPath(projectId), {
+    ...options,
+    method: 'PATCH',
+    actorId,
+    body: patch,
+  })
+}
+
+function versionsPath(projectId: string): string {
+  return `${projectPath(projectId)}/versions`
+}
+
+export function listProjectVersions(
+  projectId: string,
+  options: RequestOptions = {},
+): Promise<string[]> {
+  return request<string[]>(versionsPath(projectId), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export function getProjectVersion(
+  projectId: string,
+  version: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(
+    `${versionsPath(projectId)}/${encodeURIComponent(version)}`,
+    { ...options, method: 'GET' },
+  )
+}
+
+export function addProjectVersion(
+  projectId: string,
+  version: string,
+  docs: DocumentView[],
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(versionsPath(projectId), {
+    ...options,
+    method: 'POST',
+    actorId,
+    body: { proj_ver: version, docs },
+  })
+}
+
 function membersPath(projectId: string): string {
-  return `/projects/${encodeURIComponent(projectId)}/members`
+  return `${projectPath(projectId)}/members`
 }
 
 export function listProjectMembers(

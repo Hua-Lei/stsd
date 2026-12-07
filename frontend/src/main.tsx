@@ -6,6 +6,7 @@ import App from './App'
 import './styles/index.css'
 import './styles/App.css'
 import './styles/platform.css'
+import './styles/backend-library.css'
 import './styles/landing.css'
 
 createRoot(document.getElementById('root')!).render(

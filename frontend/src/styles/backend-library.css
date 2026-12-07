@@ -1,0 +1,106 @@
+.backend-library-project {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -8px 3px 16px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.backend-library-project > span {
+  min-width: 0;
+}
+.backend-library-project > .ant-btn,
+.backend-library-project > .ant-dropdown-trigger {
+  flex: none;
+}
+.backend-library-node-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.backend-library-delete-list {
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-left: 24px;
+}
+.backend-library-form-notice {
+  margin-bottom: 16px;
+}
+.backend-library-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.backend-library-row > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.backend-library-loading {
+  display: flex;
+  min-height: 160px;
+  align-items: center;
+  justify-content: center;
+}
+.backend-library-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 24px;
+  overflow-wrap: anywhere;
+}
+.backend-library-json {
+  padding: 16px;
+  background: #f4f7fc;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.backend-revision-status,
+.backend-revision-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+.backend-revision-status {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.backend-implementation-editor {
+  height: 380px;
+  min-height: 240px;
+  border: 1px solid #d8dfeb;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.backend-implementation-editor .cm-editor {
+  font-size: 12px;
+}
+.backend-revision-history {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.backend-revision-history > button {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  text-align: left;
+  border: 1px solid #d8dfeb;
+  border-radius: 10px;
+  background: #f7f9fd;
+  color: var(--text-body);
+}
+.backend-revision-history > button > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

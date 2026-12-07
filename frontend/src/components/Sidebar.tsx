@@ -18,8 +18,9 @@ const items = [
 ] as const
 interface Props {
   page: PageId
-  projects: ProjectWorkspace[]
+  projects: Pick<ProjectWorkspace, 'id' | 'name'>[]
   projectId: string
+  projectLocked?: boolean
   width: number
   onProject: (id: string) => void
   onWidth: (width: number) => void
@@ -29,6 +30,7 @@ export default function Sidebar({
   page,
   projects,
   projectId,
+  projectLocked = false,
   width,
   onProject,
   onWidth,
@@ -48,6 +50,7 @@ export default function Sidebar({
           <Select
             aria-label="选择项目"
             value={projectId || undefined}
+            disabled={projectLocked}
             placeholder="选择项目"
             options={projects.map((p) => ({ value: p.id, label: p.name }))}
             onChange={onProject}
@@ -72,7 +75,7 @@ export default function Sidebar({
         <div className="sidebar-bottom">
           <div className="workspace-note">
             <i className="online-dot" />
-            更改保存在本机
+            {projectLocked ? '用例库连接本机后端' : '更改保存在本机'}
           </div>
           <button
             className={`nav-item ${page === 'settings' ? 'active' : ''}`}

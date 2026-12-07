@@ -8,6 +8,8 @@ import Assistant from './components/Assistant'
 import CreationModal from './components/CreationModal'
 import type { CreationValues } from './components/CreationModal'
 import LibraryPage from './pages/LibraryPage'
+import BackendLibraryPage from './pages/BackendLibraryPage'
+import type { LibraryProject } from './features/library/types'
 import ProjectPage from './pages/ProjectPage'
 import TasksPage from './pages/TasksPage'
 import AIPage from './pages/AIPage'
@@ -53,6 +55,10 @@ import type {
 } from './types/platform'
 
 const workPages: PageId[] = ['project', 'library', 'tasks', 'ai', 'settings']
+// 项目模块接入前，仅在开发环境使用本机配置的真实项目。
+const libraryProjectId = import.meta.env.DEV
+  ? (import.meta.env.VITE_LIBRARY_PROJECT_ID?.trim() ?? '')
+  : ''
 export default function App() {
   const { message, modal } = AntApp.useApp(),
     [state, setState, storageError] = useLocalStorage(PLATFORM_KEY, initialPlatform, isPlatform),
@@ -64,7 +70,8 @@ export default function App() {
     [mode, setMode] = useState<AssistantMode>('minimized'),
     [updateId, setUpdateId] = useState<string | null>(null),
     [targetId, setTargetId] = useState(''),
-    [aiReference, setAiReference] = useState<string>()
+    [aiReference, setAiReference] = useState<string>(),
+    [backendProject, setBackendProject] = useState<LibraryProject | null>(null)
   const live = useRef(state),
     timers = useRef<ReturnType<typeof setTimeout>[]>([])
   useLayoutEffect(() => {
@@ -72,7 +79,8 @@ export default function App() {
   }, [state])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
   const project = state.projects.find((p) => p.id === state.activeProjectId),
-    page = workPages.includes(route) && !project ? 'start' : route,
+    backendLibrary = route === 'library' && !!libraryProjectId,
+    page = workPages.includes(route) && !project && !backendLibrary ? 'start' : route,
     workspace = workPages.includes(page),
     library = project?.library,
     point = library?.testPoints[activeId] ?? Object.values(library?.testPoints ?? {})[0],
@@ -495,7 +503,8 @@ export default function App() {
     page === 'welcome' ? null : (
       <TopBar
         account={state.account}
-        allowAdd={!['start', 'auth'].includes(page)}
+        allowAdd={!['start', 'auth'].includes(page) && !backendLibrary}
+        dataSourceLabel={backendLibrary ? '用例库 · 本机后端' : undefined}
         unreadCount={notices.length}
         onAdd={openCreate}
         onNotifications={() => setNotifications(true)}
@@ -530,6 +539,14 @@ export default function App() {
         project={project}
         onChange={changeProject}
         onUpload={() => openCreate('document')}
+      />
+    )
+  else if (backendLibrary)
+    content = (
+      <BackendLibraryPage
+        key={libraryProjectId}
+        projectId={libraryProjectId}
+        onProjectLoaded={setBackendProject}
       />
     )
   else if (project && page === 'library')
@@ -616,14 +633,19 @@ export default function App() {
     <>
       <AppLayout
         page={page}
-        docked={workspace && page !== 'ai' && mode === 'docked'}
+        docked={workspace && page !== 'ai' && mode === 'docked' && !backendLibrary}
         topbar={topbar}
         sidebar={
           workspace ? (
             <Sidebar
               page={page}
-              projects={state.projects}
-              projectId={state.activeProjectId}
+              projects={
+                backendLibrary
+                  ? [{ id: libraryProjectId, name: backendProject?.name ?? '本机配置的项目' }]
+                  : state.projects
+              }
+              projectId={backendLibrary ? libraryProjectId : state.activeProjectId}
+              projectLocked={backendLibrary}
               width={state.preferences.navWidth}
               onProject={selectProject}
               onWidth={(width) =>
@@ -634,7 +656,7 @@ export default function App() {
           ) : undefined
         }
         assistant={
-          workspace && page !== 'ai' && project ? (
+          workspace && page !== 'ai' && project && !backendLibrary ? (
             <Assistant
               key={project.id}
               projectId={project.id}

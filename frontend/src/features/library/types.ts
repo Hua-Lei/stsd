@@ -1,5 +1,12 @@
-/** 用例库后端读接口的响应类型，本地演示数据类型位于 src/types/library.ts。 */
+/** 用例库接口的数据类型，本地演示数据类型位于 src/types/library.ts。 */
 export type TestPointStatus = 'frozen' | 'draft'
+
+export interface LibraryProject {
+  project_id: string
+  name: string
+  web_config: Record<string, unknown>
+  created_at: string
+}
 
 export interface SectionTreeNode {
   node_type: 'section'
@@ -19,13 +26,46 @@ export interface TestPointTreeNode extends Omit<SectionTreeNode, 'node_type'> {
 
 export type LibraryTreeNode = SectionTreeNode | TestPointTreeNode
 
+export interface CreateTestPointInput {
+  section_id: string
+  name: string
+  proj_ver: string
+  description?: string
+}
+
+export interface CreateRevisionInput {
+  proj_ver: string
+  name: string
+  description: string
+}
+
+export interface ImplementationDraft {
+  kind: 'pytest'
+  requirements: { python_version: string; pip: string[] }
+  runtime_spec: { main_file: string }
+  inputs: string[]
+  files: Record<string, string>
+}
+
+export interface TestImplementation extends Omit<ImplementationDraft, 'files'> {
+  source: { files: { path: string; content_hash: string }[] }
+}
+
+export interface SaveImplementationInput {
+  implementation: TestImplementation
+  files: Record<string, string>
+}
+
+export type FullLibraryTreeNode =
+  (SectionTreeNode & { children: FullLibraryTreeNode[] }) | TestPointTreeNode
+
 export interface TestPointRevision {
   testpoint_id: string
   project_id: string
   revision_ver: number
   name: string
   description: string
-  implementation: unknown
+  implementation: TestImplementation | null
   proj_ver: string
   status: TestPointStatus
   testpoint_deleted: boolean

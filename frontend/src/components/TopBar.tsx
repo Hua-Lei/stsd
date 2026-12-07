@@ -11,6 +11,7 @@ import type { Account, CreateKind } from '../types/platform'
 interface Props {
   account: Account | null
   allowAdd?: boolean
+  dataSourceLabel?: string
   unreadCount: number
   onAdd: (kind: CreateKind) => void
   onNotifications: () => void
@@ -21,6 +22,7 @@ interface Props {
 export default function TopBar({
   account,
   allowAdd = true,
+  dataSourceLabel = '本地演示',
   unreadCount,
   onAdd,
   onNotifications,
@@ -59,7 +61,7 @@ export default function TopBar({
       <div className="topbar-tools">
         <span className="demo-badge">
           <i />
-          本地演示
+          {dataSourceLabel}
         </span>
         <Tooltip title="通知中心">
           <Badge dot={unreadCount > 0} offset={[-5, 5]}>

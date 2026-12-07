@@ -1,7 +1,26 @@
 import { request, type RequestOptions } from '../../api/http'
-import type { LibraryTreeNode, TestPointRevision } from './types'
+import type {
+  CreateTestPointInput,
+  CreateRevisionInput,
+  FullLibraryTreeNode,
+  LibraryProject,
+  LibraryTreeNode,
+  TestPointRevision,
+  SectionTreeNode,
+  TestPointTreeNode,
+  SaveImplementationInput,
+} from './types'
 
-// 真实接口入口保留独立；当前工作台的数据与操作由本地演示模型提供。
+export function getLibraryProject(
+  projectId: string,
+  options: RequestOptions = {},
+): Promise<LibraryProject> {
+  return request<LibraryProject>(`/projects/${encodeURIComponent(projectId)}`, {
+    ...options,
+    method: 'GET',
+  })
+}
+
 export function getSectionTree(
   projectId: string,
   sectionId: string | null = null,
@@ -16,6 +35,31 @@ export function getSectionTree(
     },
   )
 }
+
+// 从项目根开始逐层读取，为每个目录附上完整的 children。
+export async function getFullLibraryTree(
+  projectId: string,
+  options: RequestOptions = {},
+): Promise<FullLibraryTreeNode[]> {
+  async function readSection(sectionId: string | null): Promise<FullLibraryTreeNode[]> {
+    const nodes = await getSectionTree(projectId, sectionId, options)
+    const tree: FullLibraryTreeNode[] = []
+
+    for (const node of nodes) {
+      if (node.node_type === 'section') {
+        const children = await readSection(node.node_id)
+        tree.push({ ...node, children })
+      } else {
+        tree.push(node)
+      }
+    }
+
+    return tree
+  }
+
+  return readSection(null)
+}
+
 export function getLatestTestPointRevision(
   testpointId: string,
   options: RequestOptions = {},
@@ -24,4 +68,121 @@ export function getLatestTestPointRevision(
     `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/latest`,
     { ...options, method: 'GET' },
   )
+}
+
+export function getTestPointRevision(
+  testpointId: string,
+  revisionVer: number,
+  options: RequestOptions = {},
+): Promise<TestPointRevision> {
+  return request<TestPointRevision>(
+    `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/${revisionVer}`,
+    { ...options, method: 'GET' },
+  )
+}
+
+export function createSection(
+  projectId: string,
+  name: string,
+  parentId: string | null = null,
+  options: RequestOptions = {},
+): Promise<SectionTreeNode> {
+  return request<SectionTreeNode>(`/projects/${encodeURIComponent(projectId)}/library/sections`, {
+    ...options,
+    method: 'POST',
+    body: {
+      name,
+      parent_id: parentId,
+    },
+  })
+}
+
+export function createTestPoint(
+  projectId: string,
+  input: CreateTestPointInput,
+  options: RequestOptions = {},
+): Promise<TestPointTreeNode> {
+  return request<TestPointTreeNode>(
+    `/projects/${encodeURIComponent(projectId)}/library/testpoints`,
+    { ...options, method: 'POST', body: input },
+  )
+}
+
+export function getLibraryProjectVersions(
+  projectId: string,
+  options: RequestOptions = {},
+): Promise<string[]> {
+  return request<string[]>(`/projects/${encodeURIComponent(projectId)}/versions`, {
+    ...options,
+    method: 'GET',
+  })
+}
+
+// 后端统一删除目录或用例；删除目录时会同时软删除全部后代。
+export function deleteLibraryNode(nodeId: string, options: RequestOptions = {}): Promise<string[]> {
+  return request<string[]>(`/library/nodes/${encodeURIComponent(nodeId)}`, {
+    ...options,
+    method: 'DELETE',
+  })
+}
+
+export function createRevision(
+  testpointId: string,
+  input: CreateRevisionInput,
+  options: RequestOptions = {},
+): Promise<TestPointRevision> {
+  return request<TestPointRevision>(
+    `/library/testpoints/${encodeURIComponent(testpointId)}/revisions`,
+    {
+      ...options,
+      method: 'POST',
+      body: input,
+    },
+  )
+}
+
+export function saveImplementation(
+  testpointId: string,
+  revisionVer: number,
+  input: SaveImplementationInput,
+  options: RequestOptions = {},
+): Promise<TestPointRevision> {
+  return request<TestPointRevision>(
+    `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/${revisionVer}/implementation`,
+    { ...options, method: 'PUT', body: input },
+  )
+}
+
+export function getImplementationFiles(
+  testpointId: string,
+  revisionVer: number,
+  options: RequestOptions = {},
+): Promise<Record<string, string>> {
+  return request<Record<string, string>>(
+    `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/${revisionVer}/files`,
+    { ...options, method: 'GET' },
+  )
+}
+
+export function freezeRevision(
+  testpointId: string,
+  revisionVer: number,
+  options: RequestOptions = {},
+): Promise<TestPointRevision> {
+  return request<TestPointRevision>(
+    `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/${revisionVer}/freeze`,
+    { ...options, method: 'POST' },
+  )
+}
+
+// 后端尚无历史列表接口，先按真实的最新修订号逐条读取。
+export async function getRevisionHistory(
+  testpointId: string,
+  latestRevisionVer: number,
+  options: RequestOptions = {},
+): Promise<TestPointRevision[]> {
+  const history: TestPointRevision[] = []
+  for (let version = latestRevisionVer; version >= 1; version -= 1)
+    history.push(await getTestPointRevision(testpointId, version, options))
+  return history
 }

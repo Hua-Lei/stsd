@@ -46,14 +46,21 @@ class ExecutionSettings(BaseSettings):
 
 
 class LLMSettings(BaseSettings):
-    '''模型服务配置：STSD_LLM_BASE_URL / STSD_LLM_API_KEY /
-    STSD_LLM_MODEL / STSD_LLM_TIMEOUT。'''
+    '''模型服务配置：STSD_LLM_PROTOCOL / STSD_LLM_BASE_URL /
+    STSD_LLM_API_KEY / STSD_LLM_MODEL / STSD_LLM_TIMEOUT /
+    STSD_LLM_MAX_TOKENS / STSD_LLM_CONFIG_PATH。
+
+    这些值只是运行时配置文件不存在时的初值；前端保存的配置优先。
+    '''
     model_config = SettingsConfigDict(env_prefix='STSD_')
 
+    llm_protocol: str = 'openai'
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str = ''
     llm_timeout: float = 60.0
+    llm_max_tokens: int = 4096
+    llm_config_path: str = '.stsd/llm.json'
 
 
 class AgentRuntimeSettings(BaseSettings):

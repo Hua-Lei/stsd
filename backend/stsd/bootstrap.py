@@ -32,7 +32,11 @@ from stsd.agent import (
     build_agent_app,
 )
 from stsd.agent import store as agent_store
-from stsd.agent.adapters import OpenAICompatibleClient
+from stsd.agent.adapters import (
+    ConfigurableLLMClient,
+    LLMConfigStore,
+    LLMConnectionConfig,
+)
 from stsd.agent.store import recover_interrupted as recover_agent_turns
 from stsd.config import (
     AgentRuntimeSettings,
@@ -329,21 +333,28 @@ def _build_agent_app(
     executor: Executor,
     llm: LLMClient | None,
 ) -> AgentApp:
-    '''装配 Agent：跨模块端口走集成层，模型客户端默认为 OpenAI 兼容实现。
+    '''装配 Agent：跨模块端口走集成层，模型连接配置可运行时更新。
 
-    默认模型客户端在首次调用时才构造底层连接，没有模型配置也能完成装配；
-    真正的模型调用会在那时报 ``LLM_PROVIDER_ERROR``。
+    默认模型客户端按当前配置选择 OpenAI 或 Anthropic 协议，并在首次调用时
+    才构造底层连接；没有模型配置也能完成装配，真正的调用会在那时报
+    ``LLM_PROVIDER_ERROR``。
     '''
 
-    runtime = AgentRuntimeSettings()
-    if llm is None:
-        llm_settings = LLMSettings()
-        llm = OpenAICompatibleClient(
+    llm_settings = LLMSettings()
+    config_store = LLMConfigStore(
+        llm_settings.llm_config_path,
+        defaults=LLMConnectionConfig(
+            protocol=llm_settings.llm_protocol,
             model=llm_settings.llm_model,
             base_url=llm_settings.llm_base_url,
             api_key=llm_settings.llm_api_key,
             timeout=llm_settings.llm_timeout,
-        )
+            max_tokens=llm_settings.llm_max_tokens,
+        ),
+    )
+    runtime = AgentRuntimeSettings()
+    if llm is None:
+        llm = ConfigurableLLMClient(config_store)
     deps = AgentDeps(
         projects=AccessProjectContextReader(access),
         library=LibraryAgentReader(library),
@@ -359,7 +370,7 @@ def _build_agent_app(
         ),
         trials=TrialRunnerAdapter(executor.exec_testcase_for_test),
     )
-    return build_agent_app(session_factory, deps)
+    return build_agent_app(session_factory, deps, config_store)
 
 
 def _subscribe_handlers(

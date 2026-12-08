@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from stsd.agent.adapters.config import LLMConfigStore, LLMConnectionConfig
 from stsd.agent.command import (
     ApproveOperation,
     Chat,
@@ -19,11 +20,17 @@ from stsd.agent.command import (
     GetSession,
     ListSessions,
     StartSession,
+    UpdateLLMConfig,
 )
 from stsd.agent.deps import AgentDeps
 from stsd.agent.service import AgentService, SessionTurn
 from stsd.agent.store import AgentStore
-from stsd.agent.views import SessionSummary, SessionView
+from stsd.agent.views import (
+    LLMConfigView,
+    SessionSummary,
+    SessionView,
+    llm_config_view,
+)
 
 
 @dataclass(frozen=True)
@@ -40,16 +47,46 @@ class AgentApp:
     discard_operation_stream: Callable[[DiscardOperation], SessionTurn]
     get_session: Callable[[GetSession], SessionView]
     list_sessions: Callable[[ListSessions], list[SessionSummary]]
+    get_llm_config: Callable[[], LLMConfigView]
+    update_llm_config: Callable[[UpdateLLMConfig], LLMConfigView]
 
 
 def build_agent_app(
     session_factory: sessionmaker[Session],
     deps: AgentDeps,
+    llm_config: LLMConfigStore | None = None,
 ) -> AgentApp:
     '''装配存储、上下文装配器、循环引擎与审批服务，返回命令门面。'''
 
     store = AgentStore(session_factory)
     service = AgentService(deps, store)
+    config_store = llm_config or LLMConfigStore()
+
+    def get_llm_config() -> LLMConfigView:
+        return llm_config_view(config_store.read())
+
+    def update_llm_config(command: UpdateLLMConfig) -> LLMConfigView:
+        current = config_store.read()
+        updated = config_store.update(
+            LLMConnectionConfig(
+                protocol=command.protocol,
+                model=command.model,
+                base_url=command.base_url,
+                api_key=(
+                    current.api_key
+                    if command.api_key is None
+                    else command.api_key
+                ),
+                timeout=current.timeout,
+                max_tokens=(
+                    current.max_tokens
+                    if command.max_tokens is None
+                    else command.max_tokens
+                ),
+            )
+        )
+        return llm_config_view(updated)
+
     return AgentApp(
         start_session=service.start_session,
         start_session_stream=service.start_session_stream,
@@ -61,4 +98,6 @@ def build_agent_app(
         discard_operation_stream=service.discard_operation_stream,
         get_session=service.get_session,
         list_sessions=service.list_sessions,
+        get_llm_config=get_llm_config,
+        update_llm_config=update_llm_config,
     )

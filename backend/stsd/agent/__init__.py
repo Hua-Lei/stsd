@@ -24,6 +24,7 @@ from stsd.agent.command import (
     GetSession,
     ListSessions,
     StartSession,
+    UpdateLLMConfig,
 )
 from stsd.agent.deps import AgentDeps, AgentSettings
 from stsd.agent.engine import MAX_STEPS_MESSAGE
@@ -63,6 +64,7 @@ from stsd.agent.ports import (
 from stsd.agent.service import AgentService, SessionTurn, raise_turn_failure
 from stsd.agent.state import ContextReference, SessionStatus
 from stsd.agent.views import (
+    LLMConfigView,
     MessageView,
     OperationView,
     SessionSummary,
@@ -86,6 +88,7 @@ __all__ = [
     'InvalidArgument',
     'LLMClient',
     'LLMCompleted',
+    'LLMConfigView',
     'LLMProviderError',
     'LLMRequest',
     'LLMToolCall',
@@ -117,6 +120,7 @@ __all__ = [
     'ToolFailure',
     'TurnDone',
     'TurnFailed',
+    'UpdateLLMConfig',
     'build_agent_app',
     'raise_turn_failure',
 ]

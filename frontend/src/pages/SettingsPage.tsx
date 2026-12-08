@@ -1,6 +1,12 @@
-import { useState } from 'react'
-import { Alert, App, Button, Form, Input, Select, Switch, Tabs } from 'antd'
+import { useEffect, useState } from 'react'
+import { Alert, App, Button, Form, Input, InputNumber, Select, Switch, Tabs } from 'antd'
 import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons'
+import {
+  getLLMConfig,
+  updateLLMConfig,
+  type LLMConfigView,
+  type LLMProtocol,
+} from '../features/platform/llm'
 import type { Account, Preferences } from '../types/platform'
 export default function SettingsPage({
   account,
@@ -20,6 +26,59 @@ export default function SettingsPage({
     [text, setText] = useState<string>(),
     { message } = App.useApp(),
     current = preferences.promptTemplates.find((p) => p.id === prompt)
+  const [llm, setLlm] = useState<LLMConfigView | null>(null),
+    [protocol, setProtocol] = useState<LLMProtocol>('openai'),
+    [model, setModel] = useState(''),
+    [baseUrl, setBaseUrl] = useState(''),
+    [apiKey, setApiKey] = useState(''),
+    [maxTokens, setMaxTokens] = useState(4096),
+    [llmReady, setLlmReady] = useState(false),
+    [llmError, setLlmError] = useState<string | null>(null),
+    [llmSaving, setLlmSaving] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    getLLMConfig()
+      .then((value) => {
+        if (cancelled) return
+        setLlm(value)
+        setProtocol(value.protocol)
+        setModel(value.model)
+        setBaseUrl(value.base_url ?? '')
+        setMaxTokens(value.max_tokens)
+        setLlmReady(true)
+        setLlmError(null)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setLlmError(error instanceof Error ? error.message : '读取模型配置失败')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const saveLLMConfig = async () => {
+    setLlmSaving(true)
+    try {
+      const value = await updateLLMConfig({
+        protocol,
+        model,
+        base_url: baseUrl.trim() || null,
+        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+        max_tokens: maxTokens,
+      })
+      setLlm(value)
+      setApiKey('')
+      setLlmError(null)
+      void message.success('模型配置已保存，下一轮对话生效')
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : '保存模型配置失败')
+    } finally {
+      setLlmSaving(false)
+    }
+  }
+
   return (
     <div className="settings-page">
       <div className="page-title-row">
@@ -27,7 +86,7 @@ export default function SettingsPage({
           <span className="eyebrow">PREFERENCES</span>
           <h1>设置</h1>
         </div>
-        <span className="muted">此浏览器的本地配置</span>
+        <span className="muted">偏好保存在此浏览器，模型服务保存在服务端</span>
       </div>
       <section className="glass-card settings-card">
         <Tabs
@@ -187,24 +246,75 @@ export default function SettingsPage({
                   >
                     保存提示词
                   </Button>
-                  <h2 className="model-heading">模型配置</h2>
-                  <Alert type="info" title="仅保存连接配置草稿，当前会话页没有连接模型服务。" />
+                  <h2 className="model-heading">模型服务</h2>
+                  <Alert
+                    type="info"
+                    title="配置保存在服务端，下一轮 AI 对话生效；密钥保存后不再返回。"
+                  />
+                  {llmError && <Alert type="warning" title={llmError} />}
+                  <label>
+                    接口协议
+                    <Select
+                      aria-label="接口协议"
+                      value={protocol}
+                      onChange={(value) => setProtocol(value as LLMProtocol)}
+                      options={[
+                        { value: 'openai', label: 'OpenAI 兼容（Chat Completions）' },
+                        { value: 'anthropic', label: 'Anthropic 兼容（Messages）' },
+                      ]}
+                    />
+                  </label>
                   <label>
                     模型名称
                     <Input
-                      value={preferences.modelName}
-                      onChange={(e) => onPreferences({ ...preferences, modelName: e.target.value })}
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
                       placeholder="例如模型服务中的模型标识"
                     />
                   </label>
                   <label>
                     服务地址
                     <Input
-                      value={preferences.modelUrl}
-                      onChange={(e) => onPreferences({ ...preferences, modelUrl: e.target.value })}
-                      placeholder="https://example.com/v1"
+                      value={baseUrl}
+                      onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder={
+                        protocol === 'anthropic'
+                          ? 'https://api.anthropic.com（自动补 /v1/messages）'
+                          : 'https://api.openai.com/v1（留空使用官方地址）'
+                      }
                     />
                   </label>
+                  <label>
+                    API 密钥
+                    <Input.Password
+                      autoComplete="off"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder={
+                        llm?.api_key_set
+                          ? `已保存${llm.api_key_hint ? `（末四位 ${llm.api_key_hint}）` : ''}，留空保持不变`
+                          : '未配置'
+                      }
+                    />
+                  </label>
+                  <label>
+                    最大输出 tokens（Anthropic）
+                    <InputNumber
+                      aria-label="最大输出 tokens"
+                      min={1}
+                      value={maxTokens}
+                      onChange={(value) => setMaxTokens(Number(value) || 4096)}
+                    />
+                  </label>
+                  <Button
+                    type="primary"
+                    icon={<SaveOutlined aria-hidden="true" />}
+                    loading={llmSaving}
+                    disabled={!llmReady}
+                    onClick={() => void saveLLMConfig()}
+                  >
+                    保存模型配置
+                  </Button>
                 </div>
               ),
             },

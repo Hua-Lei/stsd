@@ -1,4 +1,9 @@
 /** Task 后端读模型与写操作回执，字段与 stsd.task.planning 保持一致。 */
+export type TaskLoadState =
+  | { status: 'loading' }
+  | { status: 'ready' }
+  | { status: 'error'; message: string }
+
 export type TaskStatus = 'DRAFT' | 'LOCKED'
 
 export interface TaskItemView {

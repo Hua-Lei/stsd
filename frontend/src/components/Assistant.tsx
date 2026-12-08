@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent } from 'react'
-import { App, Button, Empty, Input, Modal, Popover, Select, Tooltip } from 'antd'
+import { App, Button, Input, Select, Tooltip } from 'antd'
 import {
   ArrowUpOutlined,
   CheckOutlined,
-  DeleteOutlined,
   EditOutlined,
-  HistoryOutlined,
   MinusOutlined,
   PlusOutlined,
   PushpinOutlined,
@@ -15,7 +13,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import presets from '../mock/assistant.json'
-import { useConversations } from '../hooks/useConversations'
+import { updateConversations } from '../hooks/useConversations'
 import { now, pretty } from '../features/library/workspace'
 import type { TestPoint } from '../types/library'
 import type { AssistantMode, ChatMessage, Conversation, Proposal } from '../types/assistant'
@@ -25,7 +23,7 @@ import { newConversation } from '../features/platform/conversations'
 interface Props {
   projectId: string
   allowDock?: boolean
-  onReply?: (title: string) => void
+  onReply?: (title: string, conversationId: string) => void
   point?: TestPoint
   mode: AssistantMode
   onMode: (mode: AssistantMode) => void
@@ -43,14 +41,13 @@ export default function Assistant({
   onReply,
 }: Props) {
   const { message, modal } = App.useApp()
-  const [store, setStore, storageError] = useConversations(projectId)
+  const [conversation, setConversation] = useState<Conversation>(),
+    [storageError, setStorageError] = useState(false)
+  const currentSession = useRef<Conversation | undefined>(undefined)
   const [input, setInput] = useState(''),
     [preset, setPreset] = useState('free'),
-    [busy, setBusy] = useState<string[]>([]),
-    [historyOpen, setHistoryOpen] = useState(false)
-  const [rename, setRename] = useState<Conversation | null>(null),
-    [newName, setNewName] = useState(''),
-    [position, setPosition] = useState<{ left: number; top: number } | null>(null),
+    [busy, setBusy] = useState<string[]>([])
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null),
     [launcherPosition, setLauncherPosition] = useState<{ left: number; top: number } | null>(null),
     [launcherDragging, setLauncherDragging] = useState(false)
   const panel = useRef<HTMLElement>(null),
@@ -67,8 +64,6 @@ export default function Assistant({
     end = useRef<HTMLDivElement>(null),
     drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null),
     timers = useRef<ReturnType<typeof setTimeout>[]>([])
-  const conversation =
-    store.conversations.find((c) => c.id === store.activeId) ?? store.conversations[0]
   const isBusy = !!conversation && busy.includes(conversation.id)
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
   useEffect(() => {
@@ -98,54 +93,62 @@ export default function Assistant({
     return () => window.removeEventListener('resize', clamp)
   }, [])
   function create() {
-    const next = newConversation()
-    setStore((current) => ({
-      ...current,
-      activeId: next.id,
-      conversations: [next, ...current.conversations],
-    }))
+    currentSession.current = undefined
+    setConversation(undefined)
     setInput('')
     setPreset('free')
-    setHistoryOpen(false)
     if (mode === 'minimized') onMode('floating')
   }
-  function append(id: string, entry: ChatMessage) {
-    if (entry.role === 'assistant') onReply?.(entry.text.slice(0, 60))
-    setStore((current) => ({
+  // 浮窗只持有本次对话；写入归档供 AI 页查看，不恢复历史会话。
+  function saveSession(next: Conversation) {
+    currentSession.current = next
+    setConversation(next)
+    const saved = updateConversations(projectId, (current) => ({
       ...current,
-      conversations: current.conversations.map((c) =>
-        c.id === id ? { ...c, updatedAt: now(), messages: [...c.messages, entry] } : c,
-      ),
+      activeId: current.activeId || next.id,
+      conversations: current.conversations.some((c) => c.id === next.id)
+        ? current.conversations.map((c) => (c.id === next.id ? { ...next, title: c.title } : c))
+        : [next, ...current.conversations],
     }))
+    setStorageError(!saved)
+  }
+  function append(id: string, entry: ChatMessage) {
+    if (currentSession.current?.id === id) {
+      const next = {
+        ...currentSession.current,
+        updatedAt: now(),
+        messages: [...currentSession.current.messages, entry],
+      }
+      currentSession.current = next
+      setConversation(next)
+    }
+    let appended = false
+    const saved = updateConversations(projectId, (current) => {
+      appended = current.conversations.some((c) => c.id === id)
+      return {
+        ...current,
+        conversations: current.conversations.map((c) =>
+          c.id === id ? { ...c, updatedAt: now(), messages: [...c.messages, entry] } : c,
+        ),
+      }
+    })
+    setStorageError(!saved)
+    if (appended && entry.role === 'assistant') onReply?.(entry.text.slice(0, 60), id)
   }
   function send() {
     const text = input.trim()
     if (!text || isBusy) return
-    let session = conversation
-    if (!session) {
-      session = newConversation()
-      setStore((current) => ({
-        ...current,
-        activeId: session!.id,
-        conversations: [session!, ...current.conversations],
-      }))
-    }
+    const session = currentSession.current ?? newConversation()
     const id = session.id,
       snapshot = point ? structuredClone(point) : undefined,
       selectedPreset = preset
-    setStore((current) => ({
-      ...current,
-      conversations: current.conversations.map((c) =>
-        c.id === id
-          ? {
-              ...c,
-              title: c.messages.length === 0 ? text.replace(/请|「|」/g, '').slice(0, 18) : c.title,
-              updatedAt: now(),
-            }
-          : c,
-      ),
-    }))
-    append(id, { id: crypto.randomUUID(), role: 'user', text })
+    saveSession({
+      ...session,
+      title:
+        session.messages.length === 0 ? text.replace(/请|「|」/g, '').slice(0, 18) : session.title,
+      updatedAt: now(),
+      messages: [...session.messages, { id: crypto.randomUUID(), role: 'user', text }],
+    })
     setInput('')
     setBusy((ids) => [...ids, id])
     timers.current.push(
@@ -194,19 +197,12 @@ export default function Assistant({
     if (!entry.proposal || !conversation) return
     const write = () => {
       if (onWrite(entry.proposal!)) {
-        setStore((current) => ({
-          ...current,
-          conversations: current.conversations.map((c) =>
-            c.id === conversation.id
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === entry.id ? { ...m, applied: true } : m,
-                  ),
-                }
-              : c,
+        saveSession({
+          ...conversation,
+          messages: conversation.messages.map((m) =>
+            m.id === entry.id ? { ...m, applied: true } : m,
           ),
-        }))
+        })
         void message.success('已写入用例，更新提示点已出现')
       }
     }
@@ -287,80 +283,6 @@ export default function Assistant({
     mode === 'floating' && position
       ? { left: position.left, top: position.top, right: 'auto', bottom: 'auto' }
       : {}
-  const history = (
-    <div className="conversation-history">
-      <div className="conversation-history-heading">
-        <strong>会话记录</strong>
-        <Button
-          type="text"
-          size="small"
-          icon={<PlusOutlined aria-hidden="true" />}
-          onClick={create}
-        >
-          新建
-        </Button>
-      </div>
-      {store.conversations.length ? (
-        store.conversations.map((c) => (
-          <div
-            className={`conversation-item ${c.id === conversation?.id ? 'active' : ''}`}
-            key={c.id}
-          >
-            <button
-              className="conversation-select"
-              onClick={() => {
-                setStore((current) => ({ ...current, activeId: c.id }))
-                setHistoryOpen(false)
-                setInput('')
-              }}
-            >
-              <strong>{c.title}</strong>
-              <span>
-                {c.updatedAt.slice(5, 16)} · {c.messages.filter((m) => m.role === 'user').length}{' '}
-                条消息
-              </span>
-            </button>
-            <Button
-              type="text"
-              size="small"
-              aria-label={`重命名会话 ${c.title}`}
-              icon={<EditOutlined aria-hidden="true" />}
-              onClick={() => {
-                setRename(c)
-                setNewName(c.title)
-                setHistoryOpen(false)
-              }}
-            />
-            <Button
-              type="text"
-              size="small"
-              aria-label={`删除会话 ${c.title}`}
-              icon={<DeleteOutlined aria-hidden="true" />}
-              onClick={() =>
-                modal.confirm({
-                  title: '删除这个本地会话？',
-                  content: c.title,
-                  okButtonProps: { danger: true },
-                  onOk: () =>
-                    setStore((current) => {
-                      const remaining = current.conversations.filter((item) => item.id !== c.id)
-                      return {
-                        ...current,
-                        conversations: remaining,
-                        activeId:
-                          current.activeId === c.id ? (remaining[0]?.id ?? '') : current.activeId,
-                      }
-                    }),
-                })
-              }
-            />
-          </div>
-        ))
-      ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无会话" />
-      )}
-    </div>
-  )
   return (
     <>
       {mode !== 'minimized' && (
@@ -418,17 +340,6 @@ export default function Assistant({
             </div>
           </header>
           <div className="assistant-sessionbar">
-            <Popover
-              content={history}
-              trigger="click"
-              placement="bottomRight"
-              open={historyOpen}
-              onOpenChange={setHistoryOpen}
-            >
-              <Button type="text" size="small" icon={<HistoryOutlined aria-hidden="true" />}>
-                会话记录
-              </Button>
-            </Popover>
             <span className="session-title">{conversation?.title ?? '新对话'}</span>
             <Button
               type="text"
@@ -440,7 +351,7 @@ export default function Assistant({
           </div>
           <div className="assistant-context">
             <FileContext name={point?.name} />
-            <span>{storageError ? '无法自动保存' : '自动保存'}</span>
+            <span>{storageError ? '暂未保存' : '对话归档至 AI 页'}</span>
           </div>
           <div className="chat-messages">
             {!conversation?.messages.length && (
@@ -606,28 +517,6 @@ export default function Assistant({
           </button>
         </Tooltip>
       </div>
-      <Modal
-        title="重命名会话"
-        open={!!rename}
-        onCancel={() => setRename(null)}
-        okButtonProps={{ disabled: !newName.trim() }}
-        onOk={() => {
-          setStore((current) => ({
-            ...current,
-            conversations: current.conversations.map((c) =>
-              c.id === rename?.id ? { ...c, title: newName.trim() } : c,
-            ),
-          }))
-          setRename(null)
-        }}
-      >
-        <Input
-          aria-label="会话名称"
-          maxLength={40}
-          value={newName}
-          onChange={(event) => setNewName(event.target.value)}
-        />
-      </Modal>
     </>
   )
 }

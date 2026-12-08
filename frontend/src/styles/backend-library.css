@@ -190,13 +190,6 @@
   padding-bottom: 24px;
   overflow-wrap: anywhere;
 }
-.backend-library-json {
-  padding: 16px;
-  background: #f4f7fc;
-  border-radius: 12px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .backend-revision-status,
 .backend-revision-actions {
   display: flex;
@@ -423,8 +416,7 @@
 .backend-trial-result {
   margin: 16px 0;
 }
-.backend-trial-result pre,
-.backend-library-json {
+.backend-trial-result pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 360px;

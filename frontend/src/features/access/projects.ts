@@ -85,15 +85,6 @@ function versionFromBackend(
   }
 }
 
-function fallbackVersion(projectName: string, createdAt: string): ProjectVersion {
-  return {
-    id: 'v0.1',
-    createdAt,
-    requirements: [],
-    openapi: openapiDocument('', projectName, 'v0.1'),
-  }
-}
-
 function emptyLibrary(
   projectId: string,
   projectName: string,
@@ -120,40 +111,23 @@ function projectFromBackend(
   view: ProjectView,
   versions: ProjectVersionView[],
   account: Account,
-  existing?: ProjectWorkspace,
 ): ProjectWorkspace {
   const projectName = view.name
-  const mapped = versions.length
-    ? versions.map((version) => versionFromBackend(version, projectName))
-    : existing?.versions.length
-      ? existing.versions
-      : [fallbackVersion(projectName, localTime(view.created_at))]
-  const library = existing?.library
-    ? {
-        ...existing.library,
-        project: {
-          ...existing.library.project,
-          id: view.project_id,
-          name: projectName,
-          initial: projectName.slice(0, 1),
-          versions: mapped.map((version) => ({
-            value: version.id,
-            label: version.id,
-          })),
-        },
-      }
-    : emptyLibrary(view.project_id, projectName, mapped)
+  const mapped = versions.map((version) =>
+    versionFromBackend(version, projectName),
+  )
   return {
     id: view.project_id,
+    source: 'backend',
     name: projectName,
     baseUrl: String(view.web_config.base_url ?? ''),
     webConfig: { ...view.web_config },
     createdAt: localTime(view.created_at),
-    ownerId: existing?.ownerId ?? account.id,
-    members: existing?.members.length ? existing.members : [account],
+    ownerId: account.id,
+    members: [],
     versions: mapped,
-    library,
-    runs: existing?.runs ?? [],
+    library: emptyLibrary(view.project_id, projectName, mapped),
+    runs: [],
   }
 }
 
@@ -173,7 +147,6 @@ export function backendDocuments(version: ProjectVersion): DocumentView[] {
 async function loadProject(
   view: ProjectView,
   account: Account,
-  existing?: ProjectWorkspace,
 ): Promise<ProjectWorkspace> {
   const versionIds = await listProjectVersions(view.project_id)
   const versions = await Promise.all(
@@ -181,37 +154,26 @@ async function loadProject(
       getProjectVersion(view.project_id, version),
     ),
   )
-  return projectFromBackend(view, versions, account, existing)
+  return projectFromBackend(view, versions, account)
 }
 
 export async function loadBackendProjects(
   account: Account,
-  existingProjects: ProjectWorkspace[],
 ): Promise<ProjectWorkspace[]> {
   const views = await listUserProjects(account.id)
-  return Promise.all(
-    views.map((view) =>
-      loadProject(
-        view,
-        account,
-        existingProjects.find((project) => project.id === view.project_id),
-      ).catch(() =>
-        projectFromBackend(
-          view,
-          [],
-          account,
-          existingProjects.find((project) => project.id === view.project_id),
-        ),
-      ),
-    ),
-  )
+  return Promise.all(views.map((view) => loadProject(view, account)))
+}
+
+export interface CreateBackendProjectResult {
+  project: ProjectWorkspace
+  initialVersionError?: string
 }
 
 export async function createBackendProject(
   name: string,
   baseUrl: string,
   account: Account,
-): Promise<ProjectWorkspace> {
+): Promise<CreateBackendProjectResult> {
   const view = await createProject(
     name,
     { base_url: baseUrl },
@@ -224,10 +186,21 @@ export async function createBackendProject(
       [],
       account.id,
     )
-    return projectFromBackend(view, [version], account)
-  } catch {
-    return projectFromBackend(view, [], account)
+    return { project: projectFromBackend(view, [version], account) }
+  } catch (error) {
+    return {
+      project: projectFromBackend(view, [], account),
+      initialVersionError:
+        error instanceof Error ? error.message : '初始版本创建失败',
+    }
   }
+}
+
+export function retryInitialProjectVersion(
+  projectId: string,
+  actorId: string,
+): Promise<ProjectVersionView> {
+  return addProjectVersion(projectId, 'v0.1', [], actorId)
 }
 
 export async function updateBackendProject(

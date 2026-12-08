@@ -65,7 +65,7 @@ export function updateConversations(projectId: string, update: SetStateAction<Co
   return getStore(projectId).update(update)
 }
 
-/** AI 页面与浮窗共享同一项目的会话，统一更新和保存。 */
+/** AI 页面订阅项目会话归档，统一更新和保存到浏览器。 */
 export function useConversations(projectId: string) {
   const currentStore = getStore(projectId)
   const snapshot = useSyncExternalStore(currentStore.subscribe, currentStore.getSnapshot)

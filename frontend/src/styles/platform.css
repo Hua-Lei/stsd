@@ -933,6 +933,24 @@
   display: grid;
   place-items: center;
 }
+.project-gate,
+.task-load-state {
+  width: min(560px, calc(100vw - 48px));
+  margin: 12vh auto 0;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+.task-load-state {
+  margin-top: 60px;
+  width: auto;
+}
+.task-runs-error {
+  margin-bottom: 12px;
+}
 .task-detail-scroll .ant-table {
   font-size: 11px;
 }
@@ -1153,6 +1171,12 @@
 .ai-chat-heading h2 {
   font-size: 15px;
   margin: 0 0 5px;
+}
+.ai-chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 .ai-chat-heading .muted {
   font-size: 10px;

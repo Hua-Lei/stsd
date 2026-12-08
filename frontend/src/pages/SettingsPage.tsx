@@ -5,14 +5,12 @@ import type { Account, Preferences } from '../types/platform'
 export default function SettingsPage({
   account,
   preferences,
-  onAccount,
   onPreferences,
   onLogin,
   onLogout,
 }: {
   account: Account | null
   preferences: Preferences
-  onAccount: (account: Account) => void
   onPreferences: (prefs: Preferences) => void
   onLogin: () => void
   onLogout: () => void
@@ -44,51 +42,33 @@ export default function SettingsPage({
                   {account ? (
                     <Form
                       name="account-settings"
-                      key={account.email}
+                      key={account.id}
                       layout="vertical"
-                      initialValues={account}
-                      onFinish={(values) => {
-                        onAccount(values as Account)
-                        void message.success('账户显示信息已更新')
-                      }}
                     >
                       <Form.Item label="用户 ID" extra="他人添加你为项目成员时需要填写此 ID">
                         <Input className="readonly-id" value={account.id} readOnly />
                       </Form.Item>
-                      <Form.Item
-                        name="name"
-                        label="用户名"
-                        rules={[{ required: true, whitespace: true }]}
-                      >
-                        <Input maxLength={32} />
+                      <Form.Item label="用户名">
+                        <Input value={account.name} readOnly />
                       </Form.Item>
-                      <Form.Item
-                        name="email"
-                        label="邮箱"
-                        rules={[{ required: true }, { type: 'email' }]}
-                      >
-                        <Input />
+                      <Form.Item label="邮箱">
+                        <Input value={account.email} readOnly />
                       </Form.Item>
-                      <Button
-                        type="primary"
-                        htmlType="submit"
-                        icon={<SaveOutlined aria-hidden="true" />}
-                      >
-                        保存
-                      </Button>
                       <Button className="logout-button" onClick={onLogout}>
-                        退出演示账户
+                        退出登录
                       </Button>
                     </Form>
                   ) : (
                     <>
-                      <p>当前为游客身份。创建的项目和修改保存在本机。</p>
+                      <p>当前为游客身份，只能使用示例项目；登录后可创建服务端项目。</p>
                       <Button type="primary" onClick={onLogin}>
                         登录 / 注册
                       </Button>
                     </>
                   )}
-                  <p className="muted">用户名和邮箱的修改只保存在本机，登录凭据不变。</p>
+                  {account && (
+                    <p className="muted">账户资料由后端账号提供。</p>
+                  )}
                 </div>
               ),
             },

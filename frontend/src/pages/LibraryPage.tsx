@@ -13,6 +13,7 @@ import {
   setPointStatus,
 } from '../features/library/workspace'
 import { insertNode, removeNode, renameNode, sectionsIn } from '../features/library/tree'
+import { readDraft } from '../features/library/drafts'
 import { frozenSnapshot } from '../features/platform/store'
 
 interface Props {
@@ -112,15 +113,13 @@ export default function LibraryPage({
     const point = library.testPoints[id]
     if (!point) return
     if (['run', 'freeze', 'revise'].includes(action)) {
-      try {
-        const drafts = JSON.parse(localStorage.getItem('stsd.editor-drafts.v2') ?? '{}')
-        const draft = drafts[`${point.id}:${point.revision}`]
-        if (typeof draft === 'string' && draft !== JSON.stringify(point.json, null, 2)) {
-          void message.warning('请先保存当前 JSON，再执行此操作。')
-          return
-        }
-      } catch {
-        /* 损坏的草稿存储由编辑器恢复。 */
+      const draft = readDraft(`${point.id}:${point.revision}`)
+      if (
+        typeof draft === 'string' &&
+        draft !== JSON.stringify(point.json, null, 2)
+      ) {
+        void message.warning('请先保存当前 JSON，再执行此操作。')
+        return
       }
     }
     if (action === 'run') return run(point)

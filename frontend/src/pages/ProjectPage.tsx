@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  Alert,
   App,
   Avatar,
   Button,
@@ -10,6 +11,7 @@ import {
   Modal,
   Segmented,
   Select,
+  Spin,
   Tag,
   Typography,
   Upload,
@@ -29,7 +31,8 @@ import {
 } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
 import RatioRing from '../components/RatioRing'
-import type { ProjectWorkspace } from '../types/platform'
+import type { DemoRun, ProjectVersion, ProjectWorkspace } from '../types/platform'
+import { isBackendProject } from '../types/platform'
 import type { JsonObject } from '../types/library'
 import { now, pretty } from '../features/library/workspace'
 import {
@@ -41,10 +44,24 @@ import {
 import { ApiError } from '../api/http'
 import { getFullLibraryTree } from '../features/library/api'
 import type { FullLibraryTreeNode } from '../features/library/types'
+import { listTasks } from '../features/task/api'
+import { loadProjectRuns } from '../features/task/sync'
 import {
   addBackendProjectVersion,
   updateBackendProject,
 } from '../features/access/projects'
+function emptyVersion(projectName: string): ProjectVersion {
+  return {
+    id: '',
+    createdAt: '',
+    requirements: [],
+    openapi: {
+      openapi: '3.0.3',
+      info: { title: projectName, version: '' },
+      paths: {},
+    },
+  }
+}
 function apiEntries(document: JsonObject) {
   const paths = (document.paths ?? {}) as Record<string, Record<string, JsonObject>>
   return Object.entries(paths).flatMap(([path, methods]) =>
@@ -61,9 +78,13 @@ interface Props {
   onCreateProject: () => void
   actorId: string
 }
-type TestPointCount =
+type CountState =
   | { status: 'loading' }
   | { status: 'ready'; value: number }
+  | { status: 'error'; message: string }
+type LatestRunState =
+  | { status: 'loading' }
+  | { status: 'ready'; value?: DemoRun }
   | { status: 'error'; message: string }
 
 function countTestPoints(nodes: FullLibraryTreeNode[]): number {
@@ -78,11 +99,14 @@ export default function ProjectPage({
   onCreateProject,
   actorId,
 }: Props) {
-  const backendProject = project.webConfig !== undefined
-  const [testPointCount, setTestPointCount] = useState<TestPointCount>({ status: 'loading' })
+  const backend = isBackendProject(project)
+  const [testPointCount, setTestPointCount] = useState<CountState>({ status: 'loading' })
   const [countReload, setCountReload] = useState(0)
+  const [taskCount, setTaskCount] = useState<CountState>({ status: 'loading' })
+  const [latestRun, setLatestRun] = useState<LatestRunState>({ status: 'loading' })
+  const [taskStatsReload, setTaskStatsReload] = useState(0)
   const [collapsed, setCollapsed] = useState(false),
-    [version, setVersion] = useState(project.versions[0].id),
+    [version, setVersion] = useState(project.versions[0]?.id ?? ''),
     [reqVersion, setReqVersion] = useState(version),
     [apiVersion, setApiVersion] = useState(version),
     [view, setView] = useState('接口列表'),
@@ -101,6 +125,11 @@ export default function ProjectPage({
       openapi?: string
     }>(),
     [memberForm] = Form.useForm<{ id: string }>(),
+    [membersLoad, setMembersLoad] = useState<
+      'loading' | 'ready' | 'error'
+    >(backend ? 'loading' : 'ready'),
+    [membersError, setMembersError] = useState(''),
+    [membersReload, setMembersReload] = useState(0),
     { message } = App.useApp(),
     latestProject = useRef(project),
     changeRef = useRef(onChange)
@@ -109,7 +138,7 @@ export default function ProjectPage({
     changeRef.current = onChange
   })
   useEffect(() => {
-    if (!backendProject) return
+    if (!backend) return
     const controller = new AbortController()
     setTestPointCount({ status: 'loading' })
     getFullLibraryTree(project.id, { signal: controller.signal })
@@ -125,9 +154,46 @@ export default function ProjectPage({
           })
       })
     return () => controller.abort()
-  }, [project.id, backendProject, countReload])
+  }, [project.id, backend, countReload])
   useEffect(() => {
+    if (!backend) return
+    const controller = new AbortController()
+    // oxlint-disable-next-line react/set-state-in-effect
+    setTaskCount({ status: 'loading' })
+    setLatestRun({ status: 'loading' })
+    void (async () => {
+      try {
+        const tasks = await listTasks(project.id, { signal: controller.signal })
+        if (controller.signal.aborted) return
+        setTaskCount({ status: 'ready', value: tasks.length })
+        try {
+          const runs = await loadProjectRuns(tasks.map((task) => task.task_id))
+          if (!controller.signal.aborted) setLatestRun({ status: 'ready', value: runs[0] })
+        } catch (error: unknown) {
+          if (!controller.signal.aborted)
+            setLatestRun({
+              status: 'error',
+              message: error instanceof Error ? error.message : '读取最新测试结果失败',
+            })
+        }
+      } catch (error: unknown) {
+        if (controller.signal.aborted) return
+        const message = error instanceof Error ? error.message : '读取任务统计失败'
+        setTaskCount({ status: 'error', message })
+        setLatestRun({ status: 'error', message })
+      }
+    })()
+    return () => controller.abort()
+  }, [project.id, backend, taskStatsReload])
+  useEffect(() => {
+    if (!backend) {
+      // oxlint-disable-next-line react/set-state-in-effect
+      setMembersLoad('ready')
+      return
+    }
     let cancelled = false
+    setMembersLoad('loading')
+    setMembersError('')
     void listProjectMembers(project.id)
       .then((members) => {
         if (cancelled) return
@@ -139,24 +205,41 @@ export default function ProjectPage({
             email: member.email ?? '',
           })),
         })
+        setMembersLoad('ready')
       })
-      .catch(() => {
-        /* 本地项目或后端未启动时保留现有成员。 */
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setMembersLoad('error')
+        setMembersError(
+          error instanceof Error ? error.message : '成员读取失败',
+        )
       })
     return () => {
       cancelled = true
     }
-  }, [project.id])
-  const versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
-    req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0],
-    api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0],
+  }, [project.id, backend, membersReload])
+  useEffect(() => {
+    const ids = project.versions.map((entry) => entry.id)
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (!ids.includes(version)) setVersion(ids[0] ?? '')
+    if (!ids.includes(reqVersion)) setReqVersion(ids[0] ?? '')
+    if (!ids.includes(apiVersion)) setApiVersion(ids[0] ?? '')
+  }, [project.versions, version, reqVersion, apiVersion])
+  const placeholder = emptyVersion(project.name),
+    versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
+    req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0] ?? placeholder,
+    api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0] ?? placeholder,
     document = req.requirements.find((d) => d.id === documentId) ?? req.requirements[0]
   const entries = apiEntries(api.openapi).filter(
     (e) =>
       (method === '全部方法' || method === e.method) &&
       `${e.path} ${e.operation.summary ?? ''}`.toLowerCase().includes(query.toLowerCase()),
   )
-  const latest = project.runs[0],
+  const latest = backend
+      ? latestRun.status === 'ready'
+        ? latestRun.value
+        : undefined
+      : project.runs[0],
     passed =
       latest?.counts?.passed ??
       latest?.results.filter((r) => r.status === 'passed').length ??
@@ -166,12 +249,6 @@ export default function ProjectPage({
   function openAddMember() {
     memberForm.resetFields()
     setMemberDialog('add')
-  }
-  function backendUnavailable(error: unknown): boolean {
-    return (
-      error instanceof ApiError &&
-      (error.code === 'NETWORK_ERROR' || error.code === 'PROJECT_NOT_FOUND')
-    )
   }
   function memberFromView(view: ProjectMemberView) {
     return {
@@ -185,6 +262,15 @@ export default function ProjectPage({
     if (!id) return
     if (project.members.some((member) => member.id === id)) {
       void message.warning('成员已在项目中')
+      return
+    }
+    if (!backend) {
+      onChange({
+        ...project,
+        members: [...project.members, { id, name: id, email: '' }],
+      })
+      setMemberDialog(null)
+      void message.success('成员已添加')
       return
     }
     try {
@@ -201,15 +287,6 @@ export default function ProjectPage({
       setMemberDialog(null)
       void message.success('成员已添加')
     } catch (error) {
-      if (backendUnavailable(error)) {
-        onChange({
-          ...project,
-          members: [...project.members, { id, name: id, email: '' }],
-        })
-        setMemberDialog(null)
-        void message.info('后端项目不可用，已在本地添加成员')
-        return
-      }
       if (error instanceof ApiError && error.code === 'USER_NOT_FOUND') {
         void message.error('用户 ID 不存在，请确认该用户已创建')
         return
@@ -233,6 +310,10 @@ export default function ProjectPage({
       setRemoveMemberId('')
       void message.success(text)
     }
+    if (!backend) {
+      settle('成员已移除')
+      return
+    }
     try {
       const result = await removeProjectMember(
         project.id,
@@ -241,10 +322,6 @@ export default function ProjectPage({
       )
       settle(result.removed ? '成员已移除' : '成员已不在项目中')
     } catch (error) {
-      if (backendUnavailable(error)) {
-        settle('已在本地移除成员')
-        return
-      }
       void message.error(error instanceof Error ? error.message : '移除成员失败')
     }
   }
@@ -329,7 +406,24 @@ export default function ProjectPage({
                 项目成员 <span>{project.members.length} 人</span>
               </h3>
               <div className="member-list">
-                {project.members.length ? (
+                {backend && membersLoad === 'loading' ? (
+                  <Spin size="small" />
+                ) : backend && membersLoad === 'error' ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title="成员读取失败"
+                    description={membersError}
+                    action={
+                      <Button
+                        size="small"
+                        onClick={() => setMembersReload((value) => value + 1)}
+                      >
+                        重试
+                      </Button>
+                    }
+                  />
+                ) : project.members.length ? (
                   project.members.map((m) => (
                     <div key={m.id}>
                       <Avatar size={27}>{m.name.slice(0, 1)}</Avatar>
@@ -366,16 +460,16 @@ export default function ProjectPage({
                   测试点
                   <strong
                     aria-live="polite"
-                    aria-busy={backendProject && testPointCount.status === 'loading'}
+                    aria-busy={backend && testPointCount.status === 'loading'}
                   >
-                    {backendProject
+                    {backend
                       ? testPointCount.status === 'ready'
                         ? testPointCount.value
                         : '—'
                       : Object.keys(project.library.testPoints).length}
                     <small>个</small>
                   </strong>
-                  {backendProject && testPointCount.status === 'error' && (
+                  {backend && testPointCount.status === 'error' && (
                     <Button
                       type="link"
                       size="small"
@@ -387,34 +481,80 @@ export default function ProjectPage({
                     </Button>
                   )}
                 </span>
-                <span>
+                <span className="project-task-stat">
                   任务
-                  <strong>
-                    {project.library.tasks.length}
+                  <strong
+                    aria-live="polite"
+                    aria-busy={backend && taskCount.status === 'loading'}
+                  >
+                    {backend
+                      ? taskCount.status === 'ready'
+                        ? taskCount.value
+                        : '—'
+                      : project.library.tasks.length}
                     <small>个</small>
                   </strong>
+                  {backend && taskCount.status === 'error' && (
+                    <Button
+                      type="link"
+                      size="small"
+                      className="project-count-retry"
+                      aria-label="重试任务统计"
+                      title={taskCount.message}
+                      onClick={() => setTaskStatsReload((value) => value + 1)}
+                    >
+                      读取失败，重试
+                    </Button>
+                  )}
                 </span>
               </div>
               <p className="muted">已保留 {project.versions.length} 个项目版本</p>
             </div>
-            <div className="overview-tile">
+            <div className="overview-tile project-run-stat">
               <h3>
-                最新测试结果 <span>{latest?.id.toUpperCase() ?? '暂无执行'}</span>
+                最新测试结果
+                <span>
+                  {backend && latestRun.status !== 'ready'
+                    ? latestRun.status === 'loading'
+                      ? '正在读取…'
+                      : '读取失败'
+                    : latest?.id.toUpperCase() ?? '暂无执行'}
+                </span>
               </h3>
-              <div className="test-summary">
-                <RatioRing percent={percent} />
-                <div>
-                  <p>
-                    <i className="legend-dot failed" />
-                    其他 <strong>{total - passed}</strong>
-                  </p>
-                  <p>
-                    <i className="legend-dot passed" />
-                    通过 <strong>{passed}</strong>
-                  </p>
-                  <span className="muted">共 {total} 条用例</span>
+              {backend && latestRun.status === 'loading' ? (
+                <Spin size="small" aria-label="正在读取最新测试结果" />
+              ) : backend && latestRun.status === 'error' ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title="最新测试结果读取失败"
+                  description={latestRun.message}
+                  action={
+                    <Button
+                      size="small"
+                      aria-label="重试最新测试结果"
+                      onClick={() => setTaskStatsReload((value) => value + 1)}
+                    >
+                      重试
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="test-summary">
+                  <RatioRing percent={percent} />
+                  <div>
+                    <p>
+                      <i className="legend-dot failed" />
+                      其他 <strong>{total - passed}</strong>
+                    </p>
+                    <p>
+                      <i className="legend-dot passed" />
+                      通过 <strong>{passed}</strong>
+                    </p>
+                    <span className="muted">共 {total} 条用例</span>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             </div>
           </div>
@@ -548,7 +688,7 @@ export default function ProjectPage({
           layout="vertical"
           onFinish={async ({ name, baseUrl }: { name: string; baseUrl: string }) => {
             const nextName = name.trim()
-            if (actorId !== 'web-console') {
+            if (backend) {
               try {
                 const saved = await updateBackendProject(
                   project,
@@ -559,15 +699,12 @@ export default function ProjectPage({
                 onChange(saved)
                 setEdit(false)
                 void message.success('项目基本信息已保存')
-                return
               } catch (error) {
-                if (!backendUnavailable(error)) {
-                  void message.error(
-                    error instanceof Error ? error.message : '项目保存失败',
-                  )
-                  return
-                }
+                void message.error(
+                  error instanceof Error ? error.message : '项目保存失败',
+                )
               }
+              return
             }
             onChange({
               ...project,
@@ -630,7 +767,8 @@ export default function ProjectPage({
               void message.error('版本名称已存在')
               return
             }
-            const source = project.versions.find((v) => v.id === version)!
+            const source =
+              project.versions.find((v) => v.id === version) ?? placeholder
             let nextOpenapi = structuredClone(source.openapi)
             if (openapi?.trim()) {
               try {
@@ -673,7 +811,7 @@ export default function ProjectPage({
                 : structuredClone(source.requirements),
               openapi: nextOpenapi,
             }
-            if (actorId !== 'web-console') {
+            if (backend) {
               try {
                 await addBackendProjectVersion(
                   project,
@@ -682,12 +820,10 @@ export default function ProjectPage({
                   actorId,
                 )
               } catch (error) {
-                if (!backendUnavailable(error)) {
-                  void message.error(
-                    error instanceof Error ? error.message : '版本创建失败',
-                  )
-                  return
-                }
+                void message.error(
+                  error instanceof Error ? error.message : '版本创建失败',
+                )
+                return
               }
             }
             onChange({

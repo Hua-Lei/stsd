@@ -1,9 +1,23 @@
 import { useState } from 'react'
-import { Alert, App, Button, Collapse, Drawer, Empty, Input, Select, Tag, Tooltip } from 'antd'
+import {
+  Alert,
+  App,
+  Button,
+  Collapse,
+  Drawer,
+  Empty,
+  Input,
+  Modal,
+  Select,
+  Tag,
+  Tooltip,
+} from 'antd'
 import {
   ArrowUpOutlined,
   CheckOutlined,
   CopyOutlined,
+  DeleteOutlined,
+  EditOutlined,
   LinkOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -14,6 +28,7 @@ import {
 import { CatIcon } from '../components/Icons'
 import { useConversations } from '../hooks/useConversations'
 import { newConversation } from '../features/platform/conversations'
+import type { Conversation } from '../types/assistant'
 import type { Preferences, ProjectWorkspace } from '../types/platform'
 import { now } from '../features/library/workspace'
 export default function AIPage({
@@ -38,7 +53,9 @@ export default function AIPage({
     ),
     [references, setReferences] = useState<string[]>(reference ? [reference] : []),
     [operationId, setOperationId] = useState(''),
-    { message } = App.useApp()
+    [rename, setRename] = useState<Conversation | null>(null),
+    [newName, setNewName] = useState(''),
+    { message, modal } = App.useApp()
   const chat = store.conversations.find((c) => c.id === store.activeId) ?? store.conversations[0],
     operationMessage = chat?.messages.find((m) => m.operation?.id === operationId),
     operation = operationMessage?.operation
@@ -94,7 +111,9 @@ export default function AIPage({
     },
   ].filter((group) => group.items.length)
   const refOptions = [
-    { value: `version:${project.versions[0].id}`, label: `项目版本 · ${project.versions[0].id}` },
+    ...project.versions
+      .slice(0, 1)
+      .map((v) => ({ value: `version:${v.id}`, label: `项目版本 · ${v.id}` })),
     ...Object.values(project.library.testPoints).map((p) => ({
       value: `case:${p.id}`,
       label: `用例 · ${p.name} · r${p.revision}`,
@@ -249,12 +268,62 @@ export default function AIPage({
           <div>
             <h2>{chat?.title ?? '新对话'}</h2>
             <span className="muted">
-              {chat?.status === 'awaiting_op' ? '有待审批的演示操作' : '项目会话 · 本地保存'}
+              {chat?.status === 'awaiting_op' ? '有待审批的演示操作' : '项目会话 · 保存在此浏览器'}
             </span>
           </div>
-          <Tag color="default">离线展示</Tag>
+          <div className="ai-chat-actions">
+            <Tag color={storageError ? 'warning' : 'default'}>
+              {storageError ? '暂未保存' : '本机保存'}
+            </Tag>
+            <Tooltip title="重命名会话">
+              <Button
+                type="text"
+                size="small"
+                aria-label="重命名会话"
+                disabled={!chat}
+                icon={<EditOutlined aria-hidden="true" />}
+                onClick={() => {
+                  if (chat) {
+                    setRename(chat)
+                    setNewName(chat.title)
+                  }
+                }}
+              />
+            </Tooltip>
+            <Tooltip title="删除会话">
+              <Button
+                type="text"
+                size="small"
+                aria-label="删除会话"
+                disabled={!chat}
+                icon={<DeleteOutlined aria-hidden="true" />}
+                onClick={() => {
+                  if (chat)
+                    modal.confirm({
+                      title: '删除这个本地会话？',
+                      content: chat.title,
+                      okButtonProps: { danger: true },
+                      onOk: () =>
+                        setStore((current) => {
+                          const remaining = current.conversations.filter((c) => c.id !== chat.id)
+                          return {
+                            ...current,
+                            conversations: remaining,
+                            activeId:
+                              current.activeId === chat.id
+                                ? (remaining[0]?.id ?? '')
+                                : current.activeId,
+                          }
+                        }),
+                    })
+                }}
+              />
+            </Tooltip>
+          </div>
         </header>
-        {storageError && <Alert title="无法保存会话，请保留当前页面" type="warning" />}
+        {storageError && (
+          <Alert type="warning" showIcon title="会话暂未保存到浏览器，刷新后可能丢失。" />
+        )}
         {chat?.messages.length ? (
           <>
             <div className="ai-message-list">
@@ -404,6 +473,28 @@ export default function AIPage({
               : '已丢弃'}
         </Tag>
       </Drawer>
+      <Modal
+        title="重命名会话"
+        open={!!rename}
+        onCancel={() => setRename(null)}
+        okButtonProps={{ disabled: !newName.trim() }}
+        onOk={() => {
+          setStore((current) => ({
+            ...current,
+            conversations: current.conversations.map((c) =>
+              c.id === rename?.id ? { ...c, title: newName.trim() } : c,
+            ),
+          }))
+          setRename(null)
+        }}
+      >
+        <Input
+          aria-label="会话名称"
+          maxLength={40}
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+        />
+      </Modal>
     </div>
   )
 }

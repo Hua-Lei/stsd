@@ -12,8 +12,8 @@ dist
 dist-ssr
 playwright-report
 test-results
-!tests/
-!tests/*.spec.ts
+blob-report
+playwright/.cache
 *.local
 
 # Editor directories and files

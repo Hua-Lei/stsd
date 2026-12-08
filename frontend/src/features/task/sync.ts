@@ -1,4 +1,3 @@
-import { request } from '../../api/http'
 import type { LocalTask } from '../../types/library'
 import type { DemoRun, RunItem } from '../../types/platform'
 import {
@@ -17,40 +16,20 @@ import type {
   TaskView,
 } from './types'
 
-/** 判断项目是否已经存在于后端；网络或 404 都视为尚未接入。 */
-export async function projectExists(projectId: string): Promise<boolean> {
-  try {
-    await request(`/projects/${encodeURIComponent(projectId)}`, {
-      method: 'GET',
-    })
-    return true
-  } catch {
-    return false
-  }
-}
-
 /**
- * 从后端读取任务列表与详情，映射成本地页面使用的形状。
- * 后端不可用或项目尚未接入时返回 null，调用方保留本地演示数据。
+ * 从后端读取任务列表与详情，映射成页面使用的形状。
+ * 任一读取失败都会抛出，由页面展示错误并重试，不回退本地任务。
  */
-export async function loadProjectTasks(projectId: string): Promise<LocalTask[] | null> {
-  if (!(await projectExists(projectId))) return null
-
-  let summaries: TaskSummary[]
-  try {
-    summaries = await listTasks(projectId)
-  } catch {
-    return null
-  }
-
+export async function loadProjectTasks(projectId: string): Promise<LocalTask[]> {
+  const summaries = await listTasks(projectId)
   const details = await Promise.all(
-    summaries.map((summary) => getTask(projectId, summary.task_id).catch(() => null)),
+    summaries.map((summary) => getTask(projectId, summary.task_id)),
   )
   return summaries.map((summary, index) => toLocalTask(summary, details[index]))
 }
 
-function toLocalTask(summary: TaskSummary, detail: TaskView | null): LocalTask {
-  const items = detail?.items ?? []
+function toLocalTask(summary: TaskSummary, detail: TaskView): LocalTask {
+  const items = detail.items
   return {
     id: summary.task_id,
     name: summary.title ?? summary.task_id,
@@ -68,24 +47,20 @@ function toLocalTask(summary: TaskSummary, detail: TaskView | null): LocalTask {
   }
 }
 
-/** 读取项目下所有任务的执行摘要；任务详情按需再取。 */
-export async function loadProjectRuns(taskIds: string[]): Promise<DemoRun[] | null> {
+/** 读取项目下所有任务的执行摘要；任一读取失败都会抛出。 */
+export async function loadProjectRuns(taskIds: string[]): Promise<DemoRun[]> {
   if (!taskIds.length) return []
-  try {
-    const lists = await Promise.all(taskIds.map((taskId) => listRuns(taskId, 50)))
-    const seen = new Set<string>()
-    const runs: DemoRun[] = []
-    for (const list of lists) {
-      for (const summary of list) {
-        if (seen.has(summary.run_id)) continue
-        seen.add(summary.run_id)
-        runs.push(toDemoRunSummary(summary))
-      }
+  const lists = await Promise.all(taskIds.map((taskId) => listRuns(taskId, 50)))
+  const seen = new Set<string>()
+  const runs: DemoRun[] = []
+  for (const list of lists) {
+    for (const summary of list) {
+      if (seen.has(summary.run_id)) continue
+      seen.add(summary.run_id)
+      runs.push(toDemoRunSummary(summary))
     }
-    return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  } catch {
-    return null
   }
+  return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export function toDemoRunSummary(summary: RunSummary): DemoRun {

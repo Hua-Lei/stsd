@@ -3,7 +3,6 @@ import {
   Alert,
   App,
   Button,
-  Collapse,
   Descriptions,
   Drawer,
   Empty,
@@ -93,7 +92,6 @@ export default function BackendCaseDetails({
   const [savingImplementation, setSavingImplementation] = useState(false)
   const [trialRunning, setTrialRunning] = useState(false)
   const [trial, setTrial] = useState<RevisionTrialResult | null>(null)
-  const [previousJson, setPreviousJson] = useState('')
   const [revisionInfoOpen, setRevisionInfoOpen] = useState(false)
   const [creatorNames, setCreatorNames] = useState<Load<Record<string, string>>>({
     status: 'loading',
@@ -102,8 +100,7 @@ export default function BackendCaseDetails({
   const handledTrialRequest = useRef<number | undefined>(undefined)
   const trialResultRef = useRef<HTMLElement | null>(null)
   const writeLock = useRef(false)
-  const previousCacheKey = `testflow:backend-draft:${point.project_id}:${point.node_id}:${version}`
-  const cacheKey = `${previousCacheKey}:pytest`
+  const cacheKey = `testflow:backend-draft:${point.project_id}:${point.node_id}:${version}:pytest`
   const revision = loaded.status === 'ready' ? loaded.data.revision : null
   const dirty = loaded.status === 'ready' && text !== loaded.data.baseline
   const readOnly = revision?.status === 'frozen' || revision?.testpoint_deleted === true
@@ -156,20 +153,11 @@ export default function BackendCaseDetails({
           : {}
         if (controller.signal.aborted) return
         setTrial(null)
-        setPreviousJson('')
         const baseline = item.implementation ? implementationText(item.implementation, files) : ''
         let restored = baseline
         if (item.status === 'draft' && !item.testpoint_deleted) {
           try {
-            const previousRaw = localStorage.getItem(previousCacheKey)
-            const previous = previousRaw ? JSON.parse(previousRaw) : null
-            if (typeof previous?.text === 'string' && !isPytestDraftText(previous.text))
-              setPreviousJson(previous.text)
-            const raw =
-              localStorage.getItem(cacheKey) ??
-              (typeof previous?.text === 'string' && isPytestDraftText(previous.text)
-                ? previousRaw
-                : null)
+            const raw = localStorage.getItem(cacheKey)
             const cached: unknown = raw ? JSON.parse(raw) : null
             if (
               cached &&
@@ -199,7 +187,7 @@ export default function BackendCaseDetails({
         if (!controller.signal.aborted) setLoaded({ status: 'error', message: errorText(error) })
       })
     return () => controller.abort()
-  }, [point.node_id, point.project_id, version, reload, cacheKey, previousCacheKey])
+  }, [point.node_id, point.project_id, version, reload, cacheKey])
 
   useEffect(() => {
     if (!historyOpen) return
@@ -244,7 +232,7 @@ export default function BackendCaseDetails({
     persistText(value)
   }
 
-  function clearCache() {
+  function clearDraft() {
     try {
       localStorage.removeItem(cacheKey)
     } catch {
@@ -278,11 +266,11 @@ export default function BackendCaseDetails({
       setLoaded({ status: 'ready', data: { revision: result, baseline } })
       setText(baseline)
       setTrial(null)
-      clearCache()
       const files = await getImplementationFiles(point.node_id, version)
       const confirmed = implementationText(result.implementation, files)
       setLoaded({ status: 'ready', data: { revision: result, baseline: confirmed } })
       setText(confirmed)
+      clearDraft()
       void message.success('pytest 草稿已保存到后端并回读')
       await onChanged()
     } catch (error: unknown) {
@@ -345,7 +333,7 @@ export default function BackendCaseDetails({
           ? { status: 'ready', data: { ...current.data, revision: result } }
           : current,
       )
-      clearCache()
+      clearDraft()
       setFreezeOpen(false)
       void message.success('修订已冻结')
       await onChanged()
@@ -638,17 +626,6 @@ export default function BackendCaseDetails({
             />
             <pre>{trial.output || '暂无输出'}</pre>
           </section>
-        )}
-        {previousJson && (
-          <Collapse
-            items={[
-              {
-                key: 'previous-json',
-                label: '原本机业务 JSON（保留备份，不会自动转成 Python）',
-                children: <pre className="backend-library-json">{previousJson}</pre>,
-              },
-            ]}
-          />
         )}
       </div>
       <Drawer title="修订历史" open={historyOpen} onClose={() => setHistoryOpen(false)} width={420}>

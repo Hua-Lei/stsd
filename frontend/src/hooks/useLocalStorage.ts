@@ -4,6 +4,7 @@ export function useLocalStorage<T>(
   key: string,
   initial: () => T,
   validate: (value: unknown) => value is T,
+  serialize?: (value: T) => unknown,
 ) {
   const [storageError, setStorageError] = useState(false)
   const [value, setValue] = useState<T>(() => {
@@ -20,7 +21,7 @@ export function useLocalStorage<T>(
   })
   useEffect(() => {
     try {
-      localStorage.setItem(key, JSON.stringify(value))
+      localStorage.setItem(key, JSON.stringify(serialize ? serialize(value) : value))
       // 存储错误是浏览器外部状态，只在恢复可写时同步提示。
       // oxlint-disable-next-line react/set-state-in-effect
       if (storageError) setStorageError(false)
@@ -28,6 +29,6 @@ export function useLocalStorage<T>(
       // oxlint-disable-next-line react/set-state-in-effect
       if (!storageError) setStorageError(true)
     }
-  }, [key, value, storageError])
+  }, [key, value, storageError, serialize])
   return [value, setValue, storageError] as const
 }

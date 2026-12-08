@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -155,6 +155,20 @@ class ChatRequest(RequestBody):
 
     prompt: str
     references: list[ContextReferenceRequest] = Field(default_factory=list)
+
+
+class UpdateLLMConfigRequest(RequestBody):
+    '''更新模型服务连接配置。
+
+    ``api_key`` 省略或为 null 时保留服务端已保存的密钥，传空字符串清除；
+    ``max_tokens`` 省略时保留当前值。
+    '''
+
+    protocol: Literal['openai', 'anthropic'] = 'openai'
+    model: str = ''
+    base_url: str | None = None
+    api_key: str | None = None
+    max_tokens: int | None = Field(default=None, ge=1)
 
 
 # ---------------------------------------------------------------------------

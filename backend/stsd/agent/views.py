@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from stsd.agent.adapters.config import LLMConnectionConfig
 from stsd.agent.formatting import to_iso
 from stsd.agent.state import (
     ContextReference,
@@ -77,6 +78,19 @@ class SessionSummary:
     updated_at: str | None
 
 
+@dataclass(frozen=True)
+class LLMConfigView:
+    '''模型连接配置的读模型；密钥只给出是否设置与末四位。'''
+
+    protocol: str
+    model: str
+    base_url: str | None
+    api_key_set: bool
+    api_key_hint: str | None
+    max_tokens: int
+    timeout: float
+
+
 def message_view(message: Message) -> MessageView:
     return MessageView(
         message_id=message.message_id,
@@ -127,6 +141,19 @@ def session_summary(session: SessionState) -> SessionSummary:
         status=session.status,
         created_at=to_iso(session.created_at),
         updated_at=to_iso(session.updated_at),
+    )
+
+
+def llm_config_view(config: LLMConnectionConfig) -> LLMConfigView:
+    api_key = config.api_key or ''
+    return LLMConfigView(
+        protocol=config.protocol,
+        model=config.model,
+        base_url=config.base_url,
+        api_key_set=bool(api_key),
+        api_key_hint=api_key[-4:] if len(api_key) >= 8 else None,
+        max_tokens=config.max_tokens,
+        timeout=config.timeout,
     )
 
 

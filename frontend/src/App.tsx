@@ -1172,7 +1172,6 @@ export default function App() {
     content = (
       <SettingsPage
         account={state.account}
-        project={project}
         preferences={state.preferences}
         onPreferences={(preferences) => setState((s) => ({ ...s, preferences }))}
         onLogin={() => go('auth')}

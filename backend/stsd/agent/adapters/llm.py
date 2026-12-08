@@ -56,11 +56,13 @@ class OpenAICompatibleClient:
     def _require_configured(self) -> None:
         if not self._model or not self._model.strip():
             raise LLMProviderError(
-                'LLM model is not configured; set STSD_LLM_MODEL'
+                'LLM model is not configured; set it in model settings or '
+                'STSD_LLM_MODEL'
             )
         if not self._api_key and not self._base_url:
             raise LLMProviderError(
-                'LLM API key is not configured; set STSD_LLM_API_KEY'
+                'LLM API key is not configured; set it in model settings or '
+                'STSD_LLM_API_KEY'
             )
 
     def _stream(self, request: LLMRequest) -> Iterator[LLMEvent]:

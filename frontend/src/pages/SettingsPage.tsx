@@ -1,18 +1,34 @@
-import { useState } from 'react'
-import { Alert, App, Button, Form, Input, Select, Switch, Tabs } from 'antd'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Alert,
+  App,
+  Button,
+  Checkbox,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Spin,
+  Switch,
+  Tabs,
+} from 'antd'
 import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons'
-import type { Account, Preferences, ProjectWorkspace } from '../types/platform'
-type ModelDraft = { name: string; url: string; apiKey: string }
+import {
+  getLLMConfig,
+  updateLLMConfig,
+  type LLMConfigView,
+  type LLMProtocol,
+} from '../features/platform/llm'
+import type { Account, Preferences } from '../types/platform'
+type LLMForm = { protocol: LLMProtocol; model: string; baseUrl: string; maxTokens: number | null }
 export default function SettingsPage({
   account,
-  project,
   preferences,
   onPreferences,
   onLogin,
   onLogout,
 }: {
   account: Account | null
-  project?: Pick<ProjectWorkspace, 'id' | 'name'>
   preferences: Preferences
   onPreferences: (prefs: Preferences) => void
   onLogin: () => void
@@ -21,20 +37,89 @@ export default function SettingsPage({
   const [prompt, setPrompt] = useState(preferences.promptTemplates[0]?.id ?? ''),
     [name, setName] = useState<string>(),
     [text, setText] = useState<string>(),
-    [modelDrafts, setModelDrafts] = useState<Record<string, ModelDraft>>({}),
     { message } = App.useApp(),
     current = preferences.promptTemplates.find((p) => p.id === prompt)
-  const model = project ? modelDrafts[project.id] : undefined
-  function changeModel(field: keyof ModelDraft, value: string) {
-    if (!project) return
-    setModelDrafts((drafts) => ({
-      ...drafts,
-      [project.id]: {
-        ...(drafts[project.id] ?? { name: '', url: '', apiKey: '' }),
-        [field]: value,
-      },
-    }))
+  const [llm, setLlm] = useState<LLMConfigView | null>(null),
+    [llmForm, setLlmForm] = useState<LLMForm>({
+      protocol: 'openai',
+      model: '',
+      baseUrl: '',
+      maxTokens: 4096,
+    }),
+    [apiKey, setApiKey] = useState(''),
+    [clearKey, setClearKey] = useState(false),
+    [llmStatus, setLlmStatus] = useState<'loading' | 'ready' | 'error'>('loading'),
+    [llmError, setLlmError] = useState<string | null>(null),
+    [llmSaving, setLlmSaving] = useState(false),
+    [llmReload, setLlmReload] = useState(0)
+  const saveLock = useRef(false),
+    saving = useRef<AbortController | null>(null)
+  const applyConfig = useCallback((value: LLMConfigView) => {
+    setLlm(value)
+    setLlmForm({
+      protocol: value.protocol,
+      model: value.model,
+      baseUrl: value.base_url ?? '',
+      maxTokens: value.max_tokens,
+    })
+    setApiKey('')
+    setClearKey(false)
+  }, [])
+  const fieldsDisabled = llmStatus !== 'ready' || llmSaving
+  const validTokens =
+    llmForm.protocol !== 'anthropic' ||
+    (llmForm.maxTokens !== null && Number.isInteger(llmForm.maxTokens) && llmForm.maxTokens > 0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    // oxlint-disable-next-line react/set-state-in-effect
+    setLlmStatus('loading')
+    setLlmError(null)
+    getLLMConfig({ signal: controller.signal })
+      .then((value) => {
+        if (controller.signal.aborted) return
+        applyConfig(value)
+        setLlmStatus('ready')
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        setLlmStatus('error')
+        setLlmError(error instanceof Error ? error.message : '读取模型配置失败')
+      })
+    return () => controller.abort()
+  }, [llmReload, applyConfig])
+  useEffect(() => () => saving.current?.abort(), [])
+
+  const saveLLMConfig = async () => {
+    if (saveLock.current || fieldsDisabled || !validTokens) return
+    saveLock.current = true
+    const controller = new AbortController()
+    saving.current = controller
+    setLlmSaving(true)
+    setLlmError(null)
+    try {
+      const value = await updateLLMConfig(
+        {
+          protocol: llmForm.protocol,
+          model: llmForm.model.trim(),
+          base_url: llmForm.baseUrl.trim() || null,
+          ...(clearKey ? { api_key: '' } : apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+          ...(llmForm.protocol === 'anthropic' ? { max_tokens: llmForm.maxTokens! } : {}),
+        },
+        { signal: controller.signal },
+      )
+      if (controller.signal.aborted) return
+      applyConfig(value)
+      void message.success('平台共用模型配置已保存')
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setLlmError(error instanceof Error ? error.message : '保存模型配置失败')
+    } finally {
+      saveLock.current = false
+      if (!controller.signal.aborted) setLlmSaving(false)
+    }
   }
+
   return (
     <div className="settings-page">
       <div className="page-title-row">
@@ -42,7 +127,7 @@ export default function SettingsPage({
           <span className="eyebrow">PREFERENCES</span>
           <h1>设置</h1>
         </div>
-        <span className="muted">此浏览器的本地配置</span>
+        <span className="muted">偏好保存在此浏览器，模型服务保存在服务端</span>
       </div>
       <section className="glass-card settings-card">
         <Tabs
@@ -196,50 +281,118 @@ export default function SettingsPage({
                   >
                     保存提示词
                   </Button>
-                  <h2 className="model-heading">项目模型配置</h2>
+                  <h2 className="model-heading">平台共用模型配置</h2>
                   <Alert
                     type="info"
                     showIcon
-                    title="模型配置接口尚未接入"
-                    description={
-                      project
-                        ? `当前项目：${project.name}。每个项目需要单独配置；此处填写内容暂不提交，也不会用于会话请求。`
-                        : '请先选择项目。'
-                    }
+                    title="所有用户和项目共用此配置"
+                    description="保存到服务端后，后续模型调用使用新配置。密钥不会返回原文；保存配置不代表已验证模型连接。"
                   />
+                  {llmStatus === 'loading' && <Spin aria-label="正在读取模型配置" />}
+                  {llmError && (
+                    <Alert
+                      type="error"
+                      showIcon
+                      title={llmStatus === 'error' ? '模型配置读取失败' : '模型配置保存失败'}
+                      description={llmError}
+                      action={
+                        llmStatus === 'error' ? (
+                          <Button size="small" onClick={() => setLlmReload((value) => value + 1)}>
+                            重试读取
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  )}
+                  {llmStatus === 'ready' && !llm?.model && (
+                    <Alert type="warning" showIcon title="当前未配置模型" />
+                  )}
+                  <label>
+                    接口协议
+                    <Select
+                      aria-label="接口协议"
+                      style={{ width: '100%', marginTop: 9 }}
+                      disabled={fieldsDisabled}
+                      value={llmForm.protocol}
+                      onChange={(value) => setLlmForm((form) => ({ ...form, protocol: value }))}
+                      options={[
+                        { value: 'openai', label: 'OpenAI 兼容（Chat Completions）' },
+                        { value: 'anthropic', label: 'Anthropic 兼容（Messages）' },
+                      ]}
+                    />
+                  </label>
                   <label>
                     模型名称
                     <Input
                       aria-label="模型名称"
-                      value={model?.name ?? ''}
-                      disabled={!project}
-                      onChange={(e) => changeModel('name', e.target.value)}
-                      placeholder="填写服务方提供的模型标识"
+                      disabled={fieldsDisabled}
+                      value={llmForm.model}
+                      onChange={(e) => setLlmForm((form) => ({ ...form, model: e.target.value }))}
+                      placeholder="填写模型标识；留空保存表示不配置模型"
                     />
                   </label>
                   <label>
                     服务地址
                     <Input
                       aria-label="模型服务地址"
-                      value={model?.url ?? ''}
-                      disabled={!project}
-                      onChange={(e) => changeModel('url', e.target.value)}
-                      placeholder="模型 API 的 Base URL"
+                      disabled={fieldsDisabled}
+                      value={llmForm.baseUrl}
+                      onChange={(e) => setLlmForm((form) => ({ ...form, baseUrl: e.target.value }))}
+                      placeholder={
+                        llmForm.protocol === 'anthropic'
+                          ? 'https://api.anthropic.com（自动补 /v1/messages）'
+                          : 'https://api.openai.com/v1（留空使用官方地址）'
+                      }
                     />
                   </label>
                   <label>
                     API 密钥
                     <Input.Password
                       aria-label="模型 API 密钥"
-                      value={model?.apiKey ?? ''}
-                      disabled={!project}
-                      autoComplete="new-password"
-                      onChange={(e) => changeModel('apiKey', e.target.value)}
-                      placeholder="请输入 API 密钥"
+                      autoComplete="off"
+                      disabled={fieldsDisabled || clearKey}
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder={
+                        llm?.api_key_set
+                          ? `已保存${llm.api_key_hint ? `（末四位 ${llm.api_key_hint}）` : ''}，留空保持不变`
+                          : '未配置'
+                      }
                     />
                   </label>
-                  <Button icon={<SaveOutlined aria-hidden="true" />} disabled>
-                    保存模型配置（尚未接入）
+                  <Checkbox
+                    aria-label="清除已保存的密钥"
+                    checked={clearKey}
+                    disabled={fieldsDisabled || !llm?.api_key_set}
+                    onChange={(e) => {
+                      setClearKey(e.target.checked)
+                      if (e.target.checked) setApiKey('')
+                    }}
+                  >
+                    清除已保存的密钥（保存后生效）
+                  </Checkbox>
+                  {llmForm.protocol === 'anthropic' && (
+                    <label>
+                      最大输出 tokens（Anthropic）
+                      <InputNumber
+                        aria-label="最大输出 tokens"
+                        min={1}
+                        precision={0}
+                        disabled={fieldsDisabled}
+                        status={validTokens ? undefined : 'error'}
+                        value={llmForm.maxTokens}
+                        onChange={(value) => setLlmForm((form) => ({ ...form, maxTokens: value }))}
+                      />
+                    </label>
+                  )}
+                  <Button
+                    type="primary"
+                    icon={<SaveOutlined aria-hidden="true" />}
+                    loading={llmSaving}
+                    disabled={fieldsDisabled || !validTokens}
+                    onClick={() => void saveLLMConfig()}
+                  >
+                    保存模型配置
                   </Button>
                 </div>
               ),

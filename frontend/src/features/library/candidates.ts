@@ -10,14 +10,10 @@ export interface FrozenCandidate {
 }
 
 /** 从后端用例库递归读取当前项目下已有冻结修订的测试点。 */
-export async function loadFrozenCandidates(
+export function loadFrozenCandidates(
   projectId: string,
-): Promise<FrozenCandidate[] | null> {
-  try {
-    return await readSection(projectId, null)
-  } catch {
-    return null
-  }
+): Promise<FrozenCandidate[]> {
+  return readSection(projectId, null)
 }
 
 async function readSection(

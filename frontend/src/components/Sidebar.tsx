@@ -21,6 +21,7 @@ interface Props {
   projects: Pick<ProjectWorkspace, 'id' | 'name'>[]
   projectId: string
   projectLocked?: boolean
+  backend?: boolean
   width: number
   onProject: (id: string) => void
   onWidth: (width: number) => void
@@ -31,6 +32,7 @@ export default function Sidebar({
   projects,
   projectId,
   projectLocked = false,
+  backend = false,
   width,
   onProject,
   onWidth,
@@ -75,7 +77,7 @@ export default function Sidebar({
         <div className="sidebar-bottom">
           <div className="workspace-note">
             <i className="online-dot" />
-            {projectLocked ? '用例库连接本机后端' : '更改保存在本机'}
+            {backend ? '数据来自服务端' : '本地示例数据'}
           </div>
           <button
             className={`nav-item ${page === 'settings' ? 'active' : ''}`}

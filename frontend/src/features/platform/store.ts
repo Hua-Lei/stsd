@@ -3,8 +3,16 @@ import projectSeed from '../../mock/projects.json'
 import taskSeed from '../../mock/tasks.json'
 import promptSeed from '../../mock/assistant.json'
 import type { LibraryData, LocalTask } from '../../types/library'
-import type { PlatformState, ProjectWorkspace, Notice, PageId } from '../../types/platform'
+import type {
+  Account,
+  Notice,
+  PageId,
+  PlatformState,
+  Preferences,
+  ProjectWorkspace,
+} from '../../types/platform'
 export const PLATFORM_KEY = 'stsd.platform.v1'
+export const DEMO_PROJECT_ID = 'demo-project'
 export function frozenSnapshot(library: LibraryData, id: string) {
   const point = library.testPoints[id]
   if (!point) return undefined
@@ -47,44 +55,89 @@ export function makeDemoProject(existing?: LibraryData): ProjectWorkspace {
     ...structuredClone(projectSeed),
     id: library.project.id,
     name: library.project.name,
+    source: 'demo',
     library,
     runs: structuredClone(taskSeed.runs) as ProjectWorkspace['runs'],
     ownerId: 'guest',
   } as ProjectWorkspace
 }
-export function emptyProject(name: string, baseUrl: string): ProjectWorkspace {
-  const id = crypto.randomUUID(),
-    createdAt = now(),
-    firstVersion = {
-      id: 'v0.1',
-      createdAt,
-      requirements: [],
-      openapi: { openapi: '3.0.3', info: { title: name, version: '0.1' }, paths: {} },
-    }
+function defaultPreferences(): Preferences {
   return {
-    id,
-    name,
-    baseUrl,
-    createdAt,
-    ownerId: 'guest',
-    members: [],
-    versions: [firstVersion],
-    runs: [],
-    library: {
-      schemaVersion: 2,
-      project: {
-        id,
-        name,
-        initial: name.slice(0, 1),
-        versions: [{ value: 'v0.1', label: 'v0.1' }],
-      },
-      tree: [{ id: 'root-cases', name: '全部用例', children: [] }],
-      testPoints: {},
-      tasks: [],
-    },
+    navWidth: 184,
+    notifyTasks: true,
+    notifyAI: true,
+    notifyUpdates: true,
+    modelName: '',
+    modelUrl: '',
+    promptTemplates: structuredClone(promptSeed.presets),
   }
 }
+function legacyDemoProjects(value: unknown): ProjectWorkspace[] {
+  if (!value || typeof value !== 'object') return []
+  const projects = (value as { projects?: unknown }).projects
+  if (!Array.isArray(projects)) return []
+  return projects.flatMap((project) =>
+    project &&
+    typeof project === 'object' &&
+    (project as { id?: unknown }).id === DEMO_PROJECT_ID
+      ? [{ ...(project as ProjectWorkspace), source: 'demo' as const }]
+      : [],
+  )
+}
+function legacyAccount(value: unknown): Account | null {
+  if (!value || typeof value !== 'object') return null
+  const account = value as Partial<Account>
+  return typeof account.id === 'string' &&
+    typeof account.name === 'string' &&
+    typeof account.email === 'string'
+    ? {
+        id: account.id,
+        name: account.name,
+        email: account.email,
+        avatar: typeof account.avatar === 'string' ? account.avatar : undefined,
+      }
+    : null
+}
+function legacyPreferences(value: unknown): Preferences | null {
+  if (!value || typeof value !== 'object') return null
+  const preferences = value as Preferences
+  return typeof preferences.navWidth === 'number' &&
+    typeof preferences.notifyTasks === 'boolean' &&
+    typeof preferences.notifyAI === 'boolean' &&
+    typeof preferences.notifyUpdates === 'boolean' &&
+    Array.isArray(preferences.promptTemplates)
+    ? preferences
+    : null
+}
+/** 旧版本只保留示例项目与偏好；账户项目从后端重新读取。 */
 export function initialPlatform(): PlatformState {
+  try {
+    const raw = localStorage.getItem(PLATFORM_KEY)
+    if (raw) {
+      const value: unknown = JSON.parse(raw)
+      if (value && typeof value === 'object') {
+        const legacy = value as Partial<PlatformState>
+        const projects = legacyDemoProjects(value)
+        return {
+          schemaVersion: 2,
+          projects,
+          activeProjectId: projects.some(
+            (project) => project.id === legacy.activeProjectId,
+          )
+            ? legacy.activeProjectId!
+            : (projects[0]?.id ?? ''),
+          account: legacyAccount(legacy.account),
+          notifications: Array.isArray(legacy.notifications)
+            ? (legacy.notifications as Notice[])
+            : [],
+          preferences:
+            legacyPreferences(legacy.preferences) ?? defaultPreferences(),
+        }
+      }
+    }
+  } catch {
+    /* 损坏的旧数据回退到示例库。 */
+  }
   let projects: ProjectWorkspace[] = []
   try {
     const raw = localStorage.getItem(LIBRARY_KEY)
@@ -96,30 +149,23 @@ export function initialPlatform(): PlatformState {
     /* 旧原型数据无法读取时从空工作区开始。 */
   }
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     projects,
     activeProjectId: projects[0]?.id ?? '',
     account: null,
     notifications: [],
-    preferences: {
-      navWidth: 184,
-      notifyTasks: true,
-      notifyAI: true,
-      notifyUpdates: true,
-      modelName: '',
-      modelUrl: '',
-      promptTemplates: structuredClone(promptSeed.presets),
-    },
+    preferences: defaultPreferences(),
   }
 }
 export function isPlatform(value: unknown): value is PlatformState {
   if (!value || typeof value !== 'object') return false
   const p = value as Partial<PlatformState>
   return (
-    p.schemaVersion === 1 &&
+    p.schemaVersion === 2 &&
     Array.isArray(p.projects) &&
     p.projects.every(
       (project) =>
+        (project.source === 'demo' || project.source === 'backend') &&
         typeof project.id === 'string' &&
         Array.isArray(project.versions) &&
         Array.isArray(project.runs) &&

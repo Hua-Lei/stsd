@@ -10,15 +10,11 @@ export interface CreationValues {
 export default function CreationModal({
   kind,
   project,
-  guest,
-  projectCount,
   onClose,
   onCreate,
 }: {
   kind: CreateKind | null
   project?: ProjectWorkspace
-  guest: boolean
-  projectCount: number
   onClose: () => void
   onCreate: (values: CreationValues) => void
 }) {
@@ -38,13 +34,6 @@ export default function CreationModal({
       destroyOnHidden
       onOk={() => form.submit()}
     >
-      {guest && kind === 'project' && (
-        <Alert
-          type="info"
-          showIcon
-          title={`游客可创建 3 个自己的项目，目前已创建 ${projectCount} 个。登录本地演示账户后可保留现有项目。`}
-        />
-      )}
       {kind !== 'project' && !project ? (
         <Alert type="warning" title="请先选择或创建一个项目。" />
       ) : (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { App as AntApp, Button, Empty, Modal, Popover } from 'antd'
+import { Alert, App as AntApp, Button, Empty, Modal, Popover, Spin } from 'antd'
 import { CheckOutlined, HistoryOutlined } from '@ant-design/icons'
 import AppLayout from './components/AppLayout'
 import TopBar from './components/TopBar'
@@ -20,9 +20,10 @@ import { useNavigation } from './hooks/useNavigation'
 import {
   createBackendProject,
   loadBackendProjects,
+  retryInitialProjectVersion,
 } from './features/access/projects'
 import {
-  emptyProject,
+  DEMO_PROJECT_ID,
   frozenSnapshot,
   initialPlatform,
   isPlatform,
@@ -40,12 +41,8 @@ import {
   savePoint,
 } from './features/library/workspace'
 import { insertNode } from './features/library/tree'
-import {
-  chatKey,
-  initialConversations,
-  isConversationStore,
-  newConversation,
-} from './features/platform/conversations'
+import { readDraft } from './features/library/drafts'
+import { prepareAnalysisConversation } from './features/platform/conversationStore'
 import {
   addTaskItems,
   createTask,
@@ -57,10 +54,10 @@ import {
 import {
   loadProjectRuns,
   loadProjectTasks,
-  projectExists,
   startTaskAndWait,
   toDemoRun,
 } from './features/task/sync'
+import type { TaskLoadState } from './features/task/types'
 import type { AssistantMode, Proposal } from './types/assistant'
 import type { LibrarySetter, LocalTask } from './types/library'
 import type {
@@ -69,30 +66,45 @@ import type {
   DemoRun,
   Notice,
   PageId,
+  PlatformState,
   ProjectWorkspace,
   RunItem,
 } from './types/platform'
+import { isBackendProject } from './types/platform'
 
 const workPages: PageId[] = ['project', 'library', 'tasks', 'ai', 'settings']
-
-const DEMO_PROJECT_ID = 'demo-project'
 
 function projectVisibleTo(
   account: Account | null,
   project: ProjectWorkspace,
 ): boolean {
-  if (!account)
-    return !project.ownerId || project.ownerId === 'guest'
-  if (project.id === DEMO_PROJECT_ID) return false
-  return (
-    project.ownerId === account.id ||
-    project.members.some((member) => member.id === account.id)
+  return account
+    ? isBackendProject(project)
+    : project.source === 'demo'
+}
+function serializePlatform(value: PlatformState) {
+  const projects = value.projects.filter(
+    (project) => project.source === 'demo',
   )
+  return {
+    ...value,
+    projects,
+    activeProjectId: projects.some(
+      (project) => project.id === value.activeProjectId,
+    )
+      ? value.activeProjectId
+      : (projects[0]?.id ?? ''),
+  }
 }
 
 export default function App() {
   const { message, modal } = AntApp.useApp(),
-    [state, setState, storageError] = useLocalStorage(PLATFORM_KEY, initialPlatform, isPlatform),
+    [state, setState, storageError] = useLocalStorage(
+      PLATFORM_KEY,
+      initialPlatform,
+      isPlatform,
+      serializePlatform,
+    ),
     [route, navigate] = useNavigation(),
     [createKind, setCreateKind] = useState<CreateKind | null>(null),
     [createLibraryCase, setCreateLibraryCase] = useState(false),
@@ -105,9 +117,13 @@ export default function App() {
     [aiReference, setAiReference] = useState<string>()
   const live = useRef(state),
     timers = useRef<ReturnType<typeof setTimeout>[]>([]),
-    [serverTaskProjects, setServerTaskProjects] = useState<Set<string>>(
-      () => new Set(),
-    )
+    [projectsLoad, setProjectsLoad] = useState<TaskLoadState>(() =>
+      state.account ? { status: 'loading' } : { status: 'ready' },
+    ),
+    [projectsReload, setProjectsReload] = useState(0),
+    [taskLoad, setTaskLoad] = useState<TaskLoadState>({ status: 'ready' }),
+    [runsError, setRunsError] = useState(''),
+    [taskReload, setTaskReload] = useState(0)
   useLayoutEffect(() => {
     live.current = state
   }, [state])
@@ -121,7 +137,8 @@ export default function App() {
         p.id === state.activeProjectId &&
         projectVisibleTo(state.account, p),
     ),
-    backendLibrary = route === 'library' && project?.webConfig !== undefined,
+    backendLibrary =
+      route === 'library' && !!project && isBackendProject(project),
     page = workPages.includes(route) && !project ? 'start' : route,
     
     workspace = workPages.includes(page),
@@ -129,13 +146,13 @@ export default function App() {
     point = library?.testPoints[activeId] ?? Object.values(library?.testPoints ?? {})[0],
     updatePoint = updateId ? library?.testPoints[updateId] : undefined
   useEffect(() => {
-    if (library)
-      try {
-        localStorage.setItem(LIBRARY_KEY, JSON.stringify(library))
-      } catch {
-        /* 主存储提示由 useLocalStorage 统一提供。 */
-      }
-  }, [library])
+    if (!library || project?.source !== 'demo') return
+    try {
+      localStorage.setItem(LIBRARY_KEY, JSON.stringify(library))
+    } catch {
+      /* 主存储提示由 useLocalStorage 统一提供。 */
+    }
+  }, [library, project?.source])
   useEffect(() => {
     setState((s) => ({
       ...s,
@@ -182,113 +199,153 @@ export default function App() {
     },
     [setState, project?.id],
   )
-  const taskProjectId = page === 'tasks' ? project?.id : undefined
+  const taskProjectId = page === 'tasks' ? project?.id : undefined,
+    taskBackend = !!project && isBackendProject(project)
   useEffect(() => {
-    if (!taskProjectId) return
+    if (!taskProjectId || !taskBackend) {
+      // oxlint-disable-next-line react/set-state-in-effect
+      setTaskLoad({ status: 'ready' })
+      setRunsError('')
+      return
+    }
     let cancelled = false
-    void loadProjectTasks(taskProjectId).then(async (tasks) => {
-      if (cancelled) return
-      if (tasks === null) {
-        setServerTaskProjects((current) => {
-          if (!current.has(taskProjectId)) return current
-          const next = new Set(current)
-          next.delete(taskProjectId)
-          return next
+    setTaskLoad({ status: 'loading' })
+    setRunsError('')
+    setLibrary((current) => ({ ...current, tasks: [] }))
+    setState((current) => ({
+      ...current,
+      projects: current.projects.map((item) =>
+        item.id === taskProjectId ? { ...item, runs: [] } : item,
+      ),
+    }))
+    void (async () => {
+      try {
+        const tasks = await loadProjectTasks(taskProjectId)
+        if (cancelled) return
+        setLibrary((current) => ({ ...current, tasks }))
+        setTaskLoad({ status: 'ready' })
+        try {
+          const runs = await loadProjectRuns(tasks.map((task) => task.id))
+          if (cancelled) return
+          setState((current) => ({
+            ...current,
+            projects: current.projects.map((item) =>
+              item.id === taskProjectId ? { ...item, runs } : item,
+            ),
+          }))
+        } catch (error) {
+          if (cancelled) return
+          setRunsError(
+            error instanceof Error ? error.message : '执行记录加载失败',
+          )
+        }
+      } catch (error) {
+        if (cancelled) return
+        setTaskLoad({
+          status: 'error',
+          message: error instanceof Error ? error.message : '任务加载失败',
         })
-        return
       }
-      setServerTaskProjects((current) =>
-        current.has(taskProjectId)
-          ? current
-          : new Set(current).add(taskProjectId),
-      )
-      setLibrary((current) => ({ ...current, tasks }))
-      const runs = await loadProjectRuns(tasks.map((task) => task.id))
-      if (cancelled || runs === null) return
-      setState((current) => ({
-        ...current,
-        projects: current.projects.map((item) =>
-          item.id === taskProjectId ? { ...item, runs } : item,
-        ),
-      }))
-    })
+    })()
     return () => {
       cancelled = true
     }
-  }, [taskProjectId, setLibrary, setState, setServerTaskProjects])
-  const activeProjectId = project?.id
-  useEffect(() => {
-    if (!activeProjectId) return
-    let cancelled = false
-    void projectExists(activeProjectId).then((exists) => {
-      if (cancelled) return
-      setServerTaskProjects((current) => {
-        if (exists === current.has(activeProjectId)) return current
-        const next = new Set(current)
-        if (exists) next.add(activeProjectId)
-        else next.delete(activeProjectId)
-        return next
-      })
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [activeProjectId, setServerTaskProjects])
-  useEffect(() => {
-    if (!state.account || project) return
-    const first = state.projects.find((item) =>
-      projectVisibleTo(state.account, item),
-    )
-    if (first)
-      setState((current) =>
-        current.activeProjectId === first.id
-          ? current
-          : { ...current, activeProjectId: first.id },
-      )
-  }, [state.account, state.projects, project, setState])
+  }, [taskProjectId, taskBackend, taskReload, setLibrary, setState])
+  const accountProjectsOwner = useRef<string | null>(null)
   useEffect(() => {
     const account = state.account
-    if (!account?.id) return
+    if (!account?.id) {
+      accountProjectsOwner.current = null
+      // oxlint-disable-next-line react/set-state-in-effect
+      setProjectsLoad({ status: 'ready' })
+      setState((current) => {
+        if (!current.projects.some((item) => isBackendProject(item)))
+          return current
+        const demo = current.projects.filter(
+          (item) => item.source === 'demo',
+        )
+        return {
+          ...current,
+          projects: demo,
+          activeProjectId: demo.some(
+            (item) => item.id === current.activeProjectId,
+          )
+            ? current.activeProjectId
+            : (demo[0]?.id ?? ''),
+        }
+      })
+      return
+    }
     let cancelled = false
-    void loadBackendProjects(account, live.current.projects)
+    const switched = accountProjectsOwner.current !== account.id
+    accountProjectsOwner.current = account.id
+    setProjectsLoad({ status: 'loading' })
+    if (switched)
+      setState((current) => {
+        const demo = current.projects.filter(
+          (item) => item.source === 'demo',
+        )
+        return {
+          ...current,
+          projects: demo,
+          activeProjectId: demo.some(
+            (item) => item.id === current.activeProjectId,
+          )
+            ? current.activeProjectId
+            : '',
+        }
+      })
+    void loadBackendProjects(account)
       .then((loaded) => {
-        if (cancelled || !loaded.length) return
-        setState((s) => {
-          const byId = new Map(loaded.map((item) => [item.id, item]))
-          const projects = s.projects.map((item) => byId.get(item.id) ?? item)
-          for (const item of loaded)
-            if (!projects.some((current) => current.id === item.id))
-              projects.push(item)
-          const visible = projects.filter((item) =>
-            projectVisibleTo(s.account, item),
+        if (cancelled) return
+        setState((current) => {
+          const demo = current.projects.filter(
+            (item) => item.source === 'demo',
           )
           return {
-            ...s,
-            projects,
-            activeProjectId: visible.some(
-              (item) => item.id === s.activeProjectId,
+            ...current,
+            projects: [...demo, ...loaded],
+            activeProjectId: loaded.some(
+              (item) => item.id === current.activeProjectId,
             )
-              ? s.activeProjectId
-              : (visible[0]?.id ?? ''),
+              ? current.activeProjectId
+              : (loaded[0]?.id ?? ''),
           }
         })
+        setProjectsLoad({ status: 'ready' })
       })
-      .catch(() => {
-        /* 后端不可用时保留本地项目。 */
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setState((current) => {
+          const demo = current.projects.filter(
+            (item) => item.source === 'demo',
+          )
+          return {
+            ...current,
+            projects: demo,
+            activeProjectId: demo.some(
+              (item) => item.id === current.activeProjectId,
+            )
+              ? current.activeProjectId
+              : (demo[0]?.id ?? ''),
+          }
+        })
+        setProjectsLoad({
+          status: 'error',
+          message:
+            error instanceof Error ? error.message : '项目加载失败',
+        })
       })
     return () => {
       cancelled = true
     }
-  }, [state.account, setState])
+  }, [state.account, projectsReload, setState])
   function changeProject(next: ProjectWorkspace) {
     setState((s) => ({ ...s, projects: s.projects.map((p) => (p.id === next.id ? next : p)) }))
   }
-  function usesServerTasks(projectId: string): boolean {
-    return serverTaskProjects.has(projectId)
-  }
   async function renameProjectTask(taskId: string, title: string) {
     if (!project) return
-    if (!usesServerTasks(project.id)) {
+    if (!isBackendProject(project)) {
       setLibrary((current) => ({
         ...current,
         tasks: current.tasks.map((task) =>
@@ -313,7 +370,7 @@ export default function App() {
   }
   async function lockProjectTask(taskId: string) {
     if (!project) return
-    if (!usesServerTasks(project.id)) {
+    if (!isBackendProject(project)) {
       setLibrary((current) => ({
         ...current,
         tasks: current.tasks.map((task) =>
@@ -342,7 +399,7 @@ export default function App() {
   }
   async function addProjectTaskItems(taskId: string, testpointIds: string[]) {
     if (!project) return
-    if (!usesServerTasks(project.id)) {
+    if (!isBackendProject(project)) {
       const snapshots = testpointIds.flatMap((id) => {
         const snapshot = frozenSnapshot(project.library, id)
         return snapshot ? [snapshot] : []
@@ -421,7 +478,7 @@ export default function App() {
   }
   async function removeProjectTaskItems(taskId: string, testpointIds: string[]) {
     if (!project) return
-    if (!usesServerTasks(project.id)) {
+    if (!isBackendProject(project)) {
       const removed = new Set(testpointIds)
       setLibrary((current) => ({
         ...current,
@@ -474,22 +531,24 @@ export default function App() {
     setMode('minimized')
   }
   function openCreate(kind: CreateKind) {
+    if (kind === 'project' && !state.account) {
+      void message.info('登录后才能创建项目')
+      go('auth')
+      return
+    }
     if (kind !== 'project' && !project) {
       void message.info('先使用示例项目，或创建自己的项目')
       go('start')
       return
     }
-    if (kind === 'case' && project?.webConfig !== undefined) {
+    if (kind === 'case' && project && isBackendProject(project)) {
       setCreateLibraryCase(true)
       go('library')
       return
     }
-    if (
-      kind === 'project' &&
-      !state.account &&
-      state.projects.filter((p) => p.id !== 'demo-project').length >= 3
-    ) {
-      void message.warning('游客最多创建 3 个自己的项目，可登录演示账户后继续')
+    if (kind === 'task' && project && !project.versions.length) {
+      void message.warning('请先在项目中创建版本，再创建任务')
+      go('project')
       return
     }
     setCreateKind(kind)
@@ -521,50 +580,79 @@ export default function App() {
     const name = values.name.trim()
     if (!name) return
     if (createKind === 'project') {
-      const baseUrl = values.baseUrl!.trim()
-      if (state.account) {
-        const account = state.account
-        void (async () => {
-          try {
-            const next = await createBackendProject(name, baseUrl, account)
-            setState((s) => ({
-              ...s,
-              projects: [
-                ...s.projects.filter((item) => item.id !== next.id),
-                next,
-              ],
-              activeProjectId: next.id,
-            }))
-            setActiveId('')
-            setCreateKind(null)
-            go('project')
-            success('项目已创建', name, 'project', next.id)
-          } catch (error) {
-            void message.error(
-              error instanceof Error ? error.message : '项目创建失败',
-            )
-          }
-        })()
+      const account = state.account
+      if (!account) {
+        setCreateKind(null)
+        go('auth')
         return
       }
-      const next = emptyProject(name, baseUrl)
-      setState((s) => ({ ...s, projects: [...s.projects, next], activeProjectId: next.id }))
-      setActiveId('')
-      go('project')
-      success('项目已创建', name, 'project', next.id)
-    } else if (project && createKind === 'task') {
-      const version = values.version ?? project.versions[0]?.id ?? 'v0.1'
+      const baseUrl = values.baseUrl?.trim() ?? ''
       void (async () => {
-        const server =
-          usesServerTasks(project.id) || (await projectExists(project.id))
-        if (!server) {
-          const id = crypto.randomUUID()
-          addLocalTask(id, name, version)
-          setTargetId(id)
-          navigate('tasks')
-          success('任务已创建', `${name}，接下来可以添加冻结用例。`, 'tasks', project.id, id)
-          return
+        try {
+          const result = await createBackendProject(name, baseUrl, account)
+          setState((s) => ({
+            ...s,
+            projects: [...s.projects, result.project],
+            activeProjectId: result.project.id,
+          }))
+          setActiveId('')
+          setCreateKind(null)
+          go('project')
+          if (result.initialVersionError)
+            modal.confirm({
+              title: '项目已创建，初始版本创建失败',
+              content: `${result.initialVersionError}。可以重试创建 v0.1，或稍后在项目页新建版本。`,
+              okText: '重试',
+              cancelText: '稍后处理',
+              onOk: async () => {
+                try {
+                  await retryInitialProjectVersion(
+                    result.project.id,
+                    account.id,
+                  )
+                  setProjectsReload((value) => value + 1)
+                  void message.success('初始版本已创建')
+                } catch (error) {
+                  void message.error(
+                    error instanceof Error
+                      ? error.message
+                      : '初始版本创建失败',
+                  )
+                  throw error
+                }
+              },
+            })
+          else
+            success(
+              '项目已创建',
+              name,
+              'project',
+              result.project.id,
+            )
+        } catch (error) {
+          void message.error(
+            error instanceof Error ? error.message : '项目创建失败',
+          )
         }
+      })()
+      return
+    }
+    if (project && createKind === 'task') {
+      const version = values.version ?? project.versions[0]?.id ?? ''
+      if (!version) {
+        void message.error('请先在项目中创建版本')
+        return
+      }
+      if (!isBackendProject(project)) {
+        const id = crypto.randomUUID()
+        addLocalTask(id, name, version)
+        setTargetId(id)
+        setCreateKind(null)
+        navigate('tasks')
+        success('任务已创建', `${name}，接下来可以添加冻结用例。`, 'tasks', project.id, id)
+        return
+      }
+      void (async () => {
         try {
           const result = await createTask(project.id, version, name)
           addLocalTask(result.task_id, name, version)
@@ -610,29 +698,14 @@ export default function App() {
     go('project')
   }
   function login(account: Account) {
-    setState((s) => {
-      const visible = s.projects.filter((p) =>
-        projectVisibleTo(account, p),
-      )
-      return {
-        ...s,
-        account,
-        activeProjectId: visible.some(
-          (p) => p.id === s.activeProjectId,
-        )
-          ? s.activeProjectId
-          : (visible[0]?.id ?? ''),
-      }
-    })
+    setState((s) => ({ ...s, account, activeProjectId: '' }))
     modal.success({
       okText: '确定',
       title: '登录成功',
       content: '点击确定进入工作空间。',
       onOk: () =>
         go(
-          live.current.projects.some((p) =>
-            projectVisibleTo(account, p),
-          )
+          live.current.projects.some((p) => isBackendProject(p))
             ? 'project'
             : 'start',
         ),
@@ -661,15 +734,10 @@ export default function App() {
       void message.warning('用例已变化，请重新生成建议')
       return false
     }
-    try {
-      const drafts = JSON.parse(localStorage.getItem('stsd.editor-drafts.v2') ?? '{}')
-      const draft = drafts[`${current.id}:${current.revision}`]
-      if (typeof draft === 'string' && draft !== pretty(current.json)) {
-        void message.warning('请先保存或放弃未保存的编辑')
-        return false
-      }
-    } catch {
-      /* 编辑器会恢复损坏的本地草稿。 */
+    const draft = readDraft(`${current.id}:${current.revision}`)
+    if (typeof draft === 'string' && draft !== pretty(current.json)) {
+      void message.warning('请先保存或放弃未保存的编辑')
+      return false
     }
     const after = pretty(proposal.json)
     if (after === proposal.base) {
@@ -698,7 +766,7 @@ export default function App() {
     }))
   }
   async function loadRunDetail(runId: string) {
-    if (!project || !usesServerTasks(project.id)) return
+    if (!project || !isBackendProject(project)) return
     try {
       const view = await getRun(runId)
       const run = toDemoRun(view)
@@ -825,7 +893,7 @@ export default function App() {
     const p = live.current.projects.find((p) => p.id === live.current.activeProjectId),
       task = p?.library.tasks.find((t) => t.id === id)
     if (!p || !task || task.status !== 'locked' || !task.snapshots?.length) return
-    if (usesServerTasks(p.id)) {
+    if (isBackendProject(p)) {
       void runServerTask(p, task)
       return
     }
@@ -969,7 +1037,50 @@ export default function App() {
       />
     )
   let content
-  if (page === 'welcome') content = <WelcomePage onNavigate={go} />
+  if (
+    state.account &&
+    projectsLoad.status !== 'ready' &&
+    !project &&
+    !['welcome', 'auth', 'help'].includes(page)
+  )
+    content = (
+      <div className="start-page">
+        <section className="glass-card project-gate">
+          {projectsLoad.status === 'error' ? (
+            <>
+              <Alert
+                type="error"
+                showIcon
+                title="项目加载失败"
+                description={projectsLoad.message}
+              />
+              <div className="landing-actions">
+                <Button
+                  type="primary"
+                  onClick={() => setProjectsReload((value) => value + 1)}
+                >
+                  重试
+                </Button>
+                <Button
+                  onClick={() => {
+                    setState((s) => ({ ...s, account: null }))
+                    go('start')
+                  }}
+                >
+                  退出登录
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <Spin size="large" />
+              <p className="muted">正在读取项目…</p>
+            </>
+          )}
+        </section>
+      </div>
+    )
+  else if (page === 'welcome') content = <WelcomePage onNavigate={go} />
   else if (page === 'start')
     content = (
       <StartPage
@@ -1028,7 +1139,9 @@ export default function App() {
         key={`${project.id}:${targetId}`}
         project={project}
         targetId={targetId}
-        serverBacked={serverTaskProjects.has(project.id)}
+        loadState={taskLoad}
+        runsError={runsError}
+        onReload={() => setTaskReload((value) => value + 1)}
         onCreate={() => openCreate('task')}
         onRun={runTask}
         onRenameTask={renameProjectTask}
@@ -1037,21 +1150,7 @@ export default function App() {
         onRemoveItems={removeProjectTaskItems}
         onLoadRun={(runId) => void loadRunDetail(runId)}
         onAnalyze={(run) => {
-          try {
-            const saved: unknown = JSON.parse(localStorage.getItem(chatKey(project.id)) ?? 'null')
-            const chats = isConversationStore(saved) ? saved : initialConversations(project.id)
-            const next = { ...newConversation(), title: `分析 ${run.id}` }
-            localStorage.setItem(
-              chatKey(project.id),
-              JSON.stringify({
-                ...chats,
-                activeId: next.id,
-                conversations: [next, ...chats.conversations],
-              }),
-            )
-          } catch {
-            void message.info('无法保存新会话，将在当前会话中展示引用。')
-          }
+          prepareAnalysisConversation(project.id, `分析 ${run.id}`)
           setAiReference(`run:${run.id}`)
           navigate('ai')
         }}
@@ -1085,12 +1184,6 @@ export default function App() {
       <SettingsPage
         account={state.account}
         preferences={state.preferences}
-        onAccount={(account) =>
-          setState((s) => ({
-            ...s,
-            account: { ...account, id: s.account?.id ?? account.id },
-          }))
-        }
         onPreferences={(preferences) => setState((s) => ({ ...s, preferences }))}
         onLogin={() => go('auth')}
         onLogout={() => {
@@ -1111,6 +1204,7 @@ export default function App() {
               page={page}
               projects={visibleProjects}
               projectId={project?.id ?? ''}
+              backend={!!project && isBackendProject(project)}
               width={state.preferences.navWidth}
               onProject={selectProject}
               onWidth={(width) =>
@@ -1156,8 +1250,6 @@ export default function App() {
         key={`${createKind}:${project?.id}`}
         kind={createKind}
         project={project}
-        guest={!state.account}
-        projectCount={state.projects.filter((p) => p.id !== 'demo-project').length}
         onClose={() => setCreateKind(null)}
         onCreate={create}
       />

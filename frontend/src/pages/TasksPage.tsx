@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  Alert,
   App,
   Button,
   Collapse,
@@ -33,7 +34,9 @@ import {
   SettingOutlined,
 } from '@ant-design/icons'
 import type { DemoRun, ProjectWorkspace, RunItem } from '../types/platform'
+import { isBackendProject } from '../types/platform'
 import type { LocalTask } from '../types/library'
+import type { TaskLoadState } from '../features/task/types'
 import { downloadJson } from '../features/library/workspace'
 import {
   loadFrozenCandidates,
@@ -69,7 +72,9 @@ function runCounts(run: DemoRun) {
 interface Props {
   project: ProjectWorkspace
   targetId?: string
-  serverBacked: boolean
+  loadState: TaskLoadState
+  runsError?: string
+  onReload: () => void
   onCreate: () => void
   onRun: (id: string) => void
   onAnalyze: (run: DemoRun) => void
@@ -83,7 +88,9 @@ interface Props {
 export default function TasksPage({
   project,
   targetId,
-  serverBacked,
+  loadState,
+  runsError,
+  onReload,
   onCreate,
   onRun,
   onAnalyze,
@@ -110,11 +117,13 @@ export default function TasksPage({
     [newPoints, setNewPoints] = useState<string[]>([]),
     [candidates, setCandidates] = useState<FrozenCandidate[]>([]),
     [candidatesLoading, setCandidatesLoading] = useState(false),
+    [candidatesError, setCandidatesError] = useState(''),
     [removeIds, setRemoveIds] = useState<React.Key[]>([]),
     [form] = Form.useForm(),
     { message, modal } = App.useApp(),
     requestedRuns = useRef(new Set<string>())
-  const task = project.library.tasks.find((t) => t.id === taskId),
+  const backend = isBackendProject(project),
+    task = project.library.tasks.find((t) => t.id === taskId),
     run = project.runs.find((r) => r.id === runId),
     detail = tab === '任务' ? !!task : !!run,
     item = run?.results.find((r) => r.id === itemId) ?? run?.results[0]
@@ -140,15 +149,22 @@ export default function TasksPage({
   async function openAdd() {
     setNewPoints([])
     setCandidates([])
+    setCandidatesError('')
     setAdd(true)
-    if (!serverBacked) {
+    if (!backend) {
       setCandidates(localFrozenCandidates(project.library))
       return
     }
     setCandidatesLoading(true)
-    const loaded = await loadFrozenCandidates(project.id)
-    setCandidates(loaded ?? localFrozenCandidates(project.library))
-    setCandidatesLoading(false)
+    try {
+      setCandidates(await loadFrozenCandidates(project.id))
+    } catch (error) {
+      setCandidatesError(
+        error instanceof Error ? error.message : '读取用例库失败',
+      )
+    } finally {
+      setCandidatesLoading(false)
+    }
   }
   const addedIds = new Set(task?.pointIds ?? []),
     candidateTree = candidateNodes(candidates, addedIds),
@@ -204,6 +220,27 @@ export default function TasksPage({
       render: (_: unknown, r: DemoRun) => runCounts(r)[s],
     })),
   ]
+  if (backend && loadState.status !== 'ready')
+    return (
+      <div className="tasks-page">
+        <section className="glass-card task-load-state">
+          {loadState.status === 'loading' ? (
+            <>
+              <Spin size="large" />
+              <p className="muted">正在读取任务…</p>
+            </>
+          ) : (
+            <Alert
+              type="error"
+              showIcon
+              title="任务加载失败"
+              description={loadState.message}
+              action={<Button onClick={onReload}>重试</Button>}
+            />
+          )}
+        </section>
+      </div>
+    )
   return (
     <div className="tasks-page">
       <div className="page-title-row">
@@ -478,6 +515,20 @@ export default function TasksPage({
                 <div className="section-title">
                   <h3>历史执行记录</h3>
                 </div>
+                {runsError && (
+                  <Alert
+                    className="task-runs-error"
+                    type="error"
+                    showIcon
+                    title="执行记录加载失败"
+                    description={runsError}
+                    action={
+                      <Button size="small" onClick={onReload}>
+                        重试
+                      </Button>
+                    }
+                  />
+                )}
                 <div className="run-history">
                   {project.runs
                     .filter((r) => r.taskId === task.id)
@@ -721,6 +772,18 @@ export default function TasksPage({
           <div className="candidate-tree-loading">
             <Spin />
           </div>
+        ) : candidatesError ? (
+          <Alert
+            type="error"
+            showIcon
+            title="读取用例库失败"
+            description={candidatesError}
+            action={
+              <Button size="small" onClick={() => void openAdd()}>
+                重试
+              </Button>
+            }
+          />
         ) : candidateTree.length ? (
           <div className="candidate-tree" aria-label="添加冻结用例">
             <Tree

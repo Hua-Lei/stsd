@@ -125,13 +125,13 @@ export function StartPage({
             icon={<PlusOutlined aria-hidden="true" />}
             onClick={onCreate}
           >
-            创建我的项目
+            {guest ? '登录后创建项目' : '创建我的项目'}
           </Button>
         </div>
         <span className="landing-note">
           {guest
-            ? '游客模式 · 无需配置服务即可体验 · 数据保存在当前浏览器'
-            : '账户项目保存在当前浏览器'}
+            ? '游客模式 · 仅示例项目保存在当前浏览器'
+            : '项目数据保存在服务端'}
         </span>
       </section>
     </div>
@@ -209,7 +209,7 @@ export function AuthPage({
                 modal.success({
                   okText: '确定',
                   title: '注册成功',
-                  content: '当前游客项目将在登录后归入该账户。点击确定继续登录。',
+                  content: '请使用刚创建的账号登录。',
                   onOk: () => {
                     setTab('登录')
                     form.resetFields()

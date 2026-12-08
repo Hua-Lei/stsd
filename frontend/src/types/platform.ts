@@ -2,6 +2,8 @@ import type { JsonObject, LibraryData } from './library'
 export type PageId =
   'welcome' | 'start' | 'auth' | 'help' | 'project' | 'library' | 'tasks' | 'ai' | 'settings'
 export type CreateKind = 'project' | 'task' | 'case'
+/** 示例项目只存在本机；backend 项目只从后端读取，不写入本地存储。 */
+export type ProjectSource = 'demo' | 'backend'
 export interface Account {
   id: string
   name: string
@@ -53,6 +55,7 @@ export interface DemoRun {
 }
 export interface ProjectWorkspace {
   id: string
+  source: ProjectSource
   name: string
   baseUrl: string
   webConfig?: Record<string, unknown>
@@ -84,10 +87,13 @@ export interface Preferences {
   promptTemplates: { id: string; name: string; text: string }[]
 }
 export interface PlatformState {
-  schemaVersion: 1
+  schemaVersion: 2
   projects: ProjectWorkspace[]
   activeProjectId: string
   account: Account | null
   notifications: Notice[]
   preferences: Preferences
+}
+export function isBackendProject(project: ProjectWorkspace): boolean {
+  return project.source === 'backend'
 }

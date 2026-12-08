@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  Alert,
   App,
   Avatar,
   Button,
@@ -10,6 +11,7 @@ import {
   Modal,
   Segmented,
   Select,
+  Spin,
   Tag,
   Typography,
   Upload,
@@ -29,7 +31,8 @@ import {
 } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
 import RatioRing from '../components/RatioRing'
-import type { ProjectWorkspace } from '../types/platform'
+import type { ProjectVersion, ProjectWorkspace } from '../types/platform'
+import { isBackendProject } from '../types/platform'
 import type { JsonObject } from '../types/library'
 import { now, pretty } from '../features/library/workspace'
 import {
@@ -43,6 +46,18 @@ import {
   addBackendProjectVersion,
   updateBackendProject,
 } from '../features/access/projects'
+function emptyVersion(projectName: string): ProjectVersion {
+  return {
+    id: '',
+    createdAt: '',
+    requirements: [],
+    openapi: {
+      openapi: '3.0.3',
+      info: { title: projectName, version: '' },
+      paths: {},
+    },
+  }
+}
 function apiEntries(document: JsonObject) {
   const paths = (document.paths ?? {}) as Record<string, Record<string, JsonObject>>
   return Object.entries(paths).flatMap(([path, methods]) =>
@@ -65,8 +80,9 @@ export default function ProjectPage({
   onCreateProject,
   actorId,
 }: Props) {
+  const backend = isBackendProject(project)
   const [collapsed, setCollapsed] = useState(false),
-    [version, setVersion] = useState(project.versions[0].id),
+    [version, setVersion] = useState(project.versions[0]?.id ?? ''),
     [reqVersion, setReqVersion] = useState(version),
     [apiVersion, setApiVersion] = useState(version),
     [view, setView] = useState('接口列表'),
@@ -85,6 +101,11 @@ export default function ProjectPage({
       openapi?: string
     }>(),
     [memberForm] = Form.useForm<{ id: string }>(),
+    [membersLoad, setMembersLoad] = useState<
+      'loading' | 'ready' | 'error'
+    >(backend ? 'loading' : 'ready'),
+    [membersError, setMembersError] = useState(''),
+    [membersReload, setMembersReload] = useState(0),
     { message } = App.useApp(),
     latestProject = useRef(project),
     changeRef = useRef(onChange)
@@ -93,7 +114,14 @@ export default function ProjectPage({
     changeRef.current = onChange
   })
   useEffect(() => {
+    if (!backend) {
+      // oxlint-disable-next-line react/set-state-in-effect
+      setMembersLoad('ready')
+      return
+    }
     let cancelled = false
+    setMembersLoad('loading')
+    setMembersError('')
     void listProjectMembers(project.id)
       .then((members) => {
         if (cancelled) return
@@ -105,17 +133,30 @@ export default function ProjectPage({
             email: member.email ?? '',
           })),
         })
+        setMembersLoad('ready')
       })
-      .catch(() => {
-        /* 本地项目或后端未启动时保留现有成员。 */
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setMembersLoad('error')
+        setMembersError(
+          error instanceof Error ? error.message : '成员读取失败',
+        )
       })
     return () => {
       cancelled = true
     }
-  }, [project.id])
-  const versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
-    req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0],
-    api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0],
+  }, [project.id, backend, membersReload])
+  useEffect(() => {
+    const ids = project.versions.map((entry) => entry.id)
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (!ids.includes(version)) setVersion(ids[0] ?? '')
+    if (!ids.includes(reqVersion)) setReqVersion(ids[0] ?? '')
+    if (!ids.includes(apiVersion)) setApiVersion(ids[0] ?? '')
+  }, [project.versions, version, reqVersion, apiVersion])
+  const placeholder = emptyVersion(project.name),
+    versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
+    req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0] ?? placeholder,
+    api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0] ?? placeholder,
     document = req.requirements.find((d) => d.id === documentId) ?? req.requirements[0]
   const entries = apiEntries(api.openapi).filter(
     (e) =>
@@ -133,12 +174,6 @@ export default function ProjectPage({
     memberForm.resetFields()
     setMemberDialog('add')
   }
-  function backendUnavailable(error: unknown): boolean {
-    return (
-      error instanceof ApiError &&
-      (error.code === 'NETWORK_ERROR' || error.code === 'PROJECT_NOT_FOUND')
-    )
-  }
   function memberFromView(view: ProjectMemberView) {
     return {
       id: view.user_id,
@@ -151,6 +186,15 @@ export default function ProjectPage({
     if (!id) return
     if (project.members.some((member) => member.id === id)) {
       void message.warning('成员已在项目中')
+      return
+    }
+    if (!backend) {
+      onChange({
+        ...project,
+        members: [...project.members, { id, name: id, email: '' }],
+      })
+      setMemberDialog(null)
+      void message.success('成员已添加')
       return
     }
     try {
@@ -167,15 +211,6 @@ export default function ProjectPage({
       setMemberDialog(null)
       void message.success('成员已添加')
     } catch (error) {
-      if (backendUnavailable(error)) {
-        onChange({
-          ...project,
-          members: [...project.members, { id, name: id, email: '' }],
-        })
-        setMemberDialog(null)
-        void message.info('后端项目不可用，已在本地添加成员')
-        return
-      }
       if (error instanceof ApiError && error.code === 'USER_NOT_FOUND') {
         void message.error('用户 ID 不存在，请确认该用户已创建')
         return
@@ -199,6 +234,10 @@ export default function ProjectPage({
       setRemoveMemberId('')
       void message.success(text)
     }
+    if (!backend) {
+      settle('成员已移除')
+      return
+    }
     try {
       const result = await removeProjectMember(
         project.id,
@@ -207,10 +246,6 @@ export default function ProjectPage({
       )
       settle(result.removed ? '成员已移除' : '成员已不在项目中')
     } catch (error) {
-      if (backendUnavailable(error)) {
-        settle('已在本地移除成员')
-        return
-      }
       void message.error(error instanceof Error ? error.message : '移除成员失败')
     }
   }
@@ -295,7 +330,24 @@ export default function ProjectPage({
                 项目成员 <span>{project.members.length} 人</span>
               </h3>
               <div className="member-list">
-                {project.members.length ? (
+                {backend && membersLoad === 'loading' ? (
+                  <Spin size="small" />
+                ) : backend && membersLoad === 'error' ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title="成员读取失败"
+                    description={membersError}
+                    action={
+                      <Button
+                        size="small"
+                        onClick={() => setMembersReload((value) => value + 1)}
+                      >
+                        重试
+                      </Button>
+                    }
+                  />
+                ) : project.members.length ? (
                   project.members.map((m) => (
                     <div key={m.id}>
                       <Avatar size={27}>{m.name.slice(0, 1)}</Avatar>
@@ -496,7 +548,7 @@ export default function ProjectPage({
           layout="vertical"
           onFinish={async ({ name, baseUrl }: { name: string; baseUrl: string }) => {
             const nextName = name.trim()
-            if (actorId !== 'web-console') {
+            if (backend) {
               try {
                 const saved = await updateBackendProject(
                   project,
@@ -507,15 +559,12 @@ export default function ProjectPage({
                 onChange(saved)
                 setEdit(false)
                 void message.success('项目基本信息已保存')
-                return
               } catch (error) {
-                if (!backendUnavailable(error)) {
-                  void message.error(
-                    error instanceof Error ? error.message : '项目保存失败',
-                  )
-                  return
-                }
+                void message.error(
+                  error instanceof Error ? error.message : '项目保存失败',
+                )
               }
+              return
             }
             onChange({
               ...project,
@@ -578,7 +627,8 @@ export default function ProjectPage({
               void message.error('版本名称已存在')
               return
             }
-            const source = project.versions.find((v) => v.id === version)!
+            const source =
+              project.versions.find((v) => v.id === version) ?? placeholder
             let nextOpenapi = structuredClone(source.openapi)
             if (openapi?.trim()) {
               try {
@@ -621,7 +671,7 @@ export default function ProjectPage({
                 : structuredClone(source.requirements),
               openapi: nextOpenapi,
             }
-            if (actorId !== 'web-console') {
+            if (backend) {
               try {
                 await addBackendProjectVersion(
                   project,
@@ -630,12 +680,10 @@ export default function ProjectPage({
                   actorId,
                 )
               } catch (error) {
-                if (!backendUnavailable(error)) {
-                  void message.error(
-                    error instanceof Error ? error.message : '版本创建失败',
-                  )
-                  return
-                }
+                void message.error(
+                  error instanceof Error ? error.message : '版本创建失败',
+                )
+                return
               }
             }
             onChange({

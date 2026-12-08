@@ -48,9 +48,7 @@ import {
   loadCasePaths,
   loadCaseRunRecords,
   newerRecord,
-  readTrialRecords,
   runLabels,
-  storeTrialRecords,
 } from '../features/library/presentation'
 import type { CaseRunRecord, LibraryRunStatus } from '../features/library/presentation'
 import { RevisionBadge } from '../components/StatusMark'
@@ -152,7 +150,7 @@ export default function BackendLibraryPage({
   const deleteLock = useRef(false)
   const [runFilter, setRunFilter] = useState<LibraryRunStatus | 'all'>('all')
   const [taskRuns, setTaskRuns] = useState<Record<string, CaseRunRecord>>({})
-  const [trialRecords, setTrialRecords] = useState(() => readTrialRecords(projectId))
+  const [trialRecords, setTrialRecords] = useState<Record<string, CaseRunRecord>>({})
   const [runRead, setRunRead] = useState<'loading' | 'ready' | 'error'>('loading')
   const [runIncomplete, setRunIncomplete] = useState(false)
   const [runningIds, setRunningIds] = useState<string[]>([])
@@ -192,14 +190,6 @@ export default function BackendLibraryPage({
     })
     return () => controller.abort()
   }, [library])
-
-  useEffect(() => {
-    try {
-      storeTrialRecords(projectId, trialRecords)
-    } catch {
-      void message.warning('试跑结果无法暂存，刷新后可能需要重新读取任务结果。')
-    }
-  }, [projectId, trialRecords, message])
 
   const caseRunRecord = useCallback(
     (id: string) => newerRecord(taskRuns[id], trialRecords[id]),

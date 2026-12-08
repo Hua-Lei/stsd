@@ -9,7 +9,15 @@ wheels/
 # Virtual environments
 .venv
 
+# 测试源码与测试产物
 tests/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+.pytest_cache/
+.coverage
+htmlcov/
 
 .claude
 

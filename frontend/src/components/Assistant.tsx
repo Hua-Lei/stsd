@@ -15,17 +15,12 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import presets from '../mock/assistant.json'
-import { useLocalStorage } from '../hooks/useLocalStorage'
 import { now, pretty } from '../features/library/workspace'
 import type { TestPoint } from '../types/library'
 import type { AssistantMode, ChatMessage, Conversation, Proposal } from '../types/assistant'
 import { CatIcon } from './Icons'
-import {
-  chatKey,
-  initialConversations,
-  isConversationStore,
-  newConversation,
-} from '../features/platform/conversations'
+import { newConversation } from '../features/platform/conversations'
+import { useConversations } from '../features/platform/conversationStore'
 
 interface Props {
   projectId: string
@@ -46,11 +41,7 @@ export default function Assistant({
   onReply,
 }: Props) {
   const { message, modal } = App.useApp()
-  const [store, setStore, storageError] = useLocalStorage(
-    chatKey(projectId),
-    () => initialConversations(projectId),
-    isConversationStore,
-  )
+  const [store, setStore] = useConversations(projectId)
   const [input, setInput] = useState(''),
     [preset, setPreset] = useState('free'),
     [busy, setBusy] = useState<string[]>([]),
@@ -391,7 +382,7 @@ export default function Assistant({
           </div>
           <div className="assistant-context">
             <FileContext name={point?.name} />
-            <span>{storageError ? '无法自动保存' : '自动保存'}</span>
+            <span>仅当前页面</span>
           </div>
           <div className="chat-messages">
             {!conversation?.messages.length && (

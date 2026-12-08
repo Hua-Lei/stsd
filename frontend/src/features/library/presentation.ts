@@ -21,32 +21,6 @@ export const runLabels = {
   unknown: '未知',
 }
 export type LibraryRunStatus = keyof typeof runLabels
-const trialKey = (projectId: string) => `stsd.library-trials.v1:${projectId}`
-
-export function readTrialRecords(projectId: string): Record<string, CaseRunRecord> {
-  try {
-    const data: unknown = JSON.parse(localStorage.getItem(trialKey(projectId)) ?? '{}')
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
-    return Object.fromEntries(
-      Object.entries(data).filter(
-        ([id, item]) =>
-          item &&
-          item.testpoint_id === id &&
-          Number.isInteger(item.revision_ver) &&
-          ['passed', 'failed', 'error', 'not_run'].includes(item.status) &&
-          item.source === 'trial' &&
-          Number.isFinite(Date.parse(item.recorded_at)),
-      ),
-    )
-  } catch {
-    return {}
-  }
-}
-
-export function storeTrialRecords(projectId: string, records: Record<string, CaseRunRecord>) {
-  localStorage.setItem(trialKey(projectId), JSON.stringify(records))
-}
-
 export function newerRecord(a?: CaseRunRecord, b?: CaseRunRecord): CaseRunRecord | undefined {
   if (!a) return b
   if (!b) return a

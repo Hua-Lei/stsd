@@ -838,6 +838,24 @@
   display: grid;
   place-items: center;
 }
+.project-gate,
+.task-load-state {
+  width: min(560px, calc(100vw - 48px));
+  margin: 12vh auto 0;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+.task-load-state {
+  margin-top: 60px;
+  width: auto;
+}
+.task-runs-error {
+  margin-bottom: 12px;
+}
 .task-detail-scroll .ant-table {
   font-size: 11px;
 }

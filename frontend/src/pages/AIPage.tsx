@@ -12,13 +12,8 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { CatIcon } from '../components/Icons'
-import { useLocalStorage } from '../hooks/useLocalStorage'
-import {
-  chatKey,
-  initialConversations,
-  isConversationStore,
-  newConversation,
-} from '../features/platform/conversations'
+import { newConversation } from '../features/platform/conversations'
+import { useConversations } from '../features/platform/conversationStore'
 import type { Preferences, ProjectWorkspace } from '../types/platform'
 import { now } from '../features/library/workspace'
 export default function AIPage({
@@ -32,11 +27,7 @@ export default function AIPage({
   reference?: string
   onReference: (id: string) => void
 }) {
-  const [store, setStore, storageError] = useLocalStorage(
-      chatKey(project.id),
-      () => initialConversations(project.id),
-      isConversationStore,
-    ),
+  const [store, setStore] = useConversations(project.id),
     [query, setQuery] = useState(''),
     [filter, setFilter] = useState('all'),
     [timeRange, setTimeRange] = useState(0),
@@ -258,12 +249,13 @@ export default function AIPage({
           <div>
             <h2>{chat?.title ?? '新对话'}</h2>
             <span className="muted">
-              {chat?.status === 'awaiting_op' ? '有待审批的演示操作' : '项目会话 · 本地保存'}
+              {chat?.status === 'awaiting_op'
+                ? '有待审批的演示操作'
+                : '项目会话 · 仅当前页面'}
             </span>
           </div>
-          <Tag color="default">离线展示</Tag>
+          <Tag color="default">不保存会话</Tag>
         </header>
-        {storageError && <Alert title="无法保存会话，请保留当前页面" type="warning" />}
         {chat?.messages.length ? (
           <>
             <div className="ai-message-list">

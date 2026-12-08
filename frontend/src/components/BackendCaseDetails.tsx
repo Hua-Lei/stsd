@@ -3,7 +3,6 @@ import {
   Alert,
   App,
   Button,
-  Collapse,
   Descriptions,
   Drawer,
   Empty,
@@ -31,7 +30,6 @@ import {
 import {
   createPytestDraft,
   implementationText,
-  isPytestDraftText,
   prepareImplementation,
 } from '../features/library/implementation'
 import type {
@@ -41,6 +39,7 @@ import type {
 } from '../features/library/types'
 import { RevisionBadge } from './StatusMark'
 import { listProjectMembers } from '../features/access/api'
+import { readDraft, useDrafts } from '../features/library/drafts'
 
 const PytestImplementationEditor = lazy(() => import('./PytestImplementationEditor'))
 type Load<T> =
@@ -83,7 +82,6 @@ export default function BackendCaseDetails({
   const [editorOpen, setEditorOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
-  const [cacheError, setCacheError] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [history, setHistory] = useState<Load<TestPointRevision[]>>({ status: 'loading' })
   const [historyReload, setHistoryReload] = useState(0)
@@ -91,7 +89,6 @@ export default function BackendCaseDetails({
   const [savingImplementation, setSavingImplementation] = useState(false)
   const [trialRunning, setTrialRunning] = useState(false)
   const [trial, setTrial] = useState<RevisionTrialResult | null>(null)
-  const [previousJson, setPreviousJson] = useState('')
   const [revisionInfoOpen, setRevisionInfoOpen] = useState(false)
   const [creatorNames, setCreatorNames] = useState<Load<Record<string, string>>>({
     status: 'loading',
@@ -100,8 +97,8 @@ export default function BackendCaseDetails({
   const handledTrialRequest = useRef<number | undefined>(undefined)
   const trialResultRef = useRef<HTMLElement | null>(null)
   const writeLock = useRef(false)
-  const previousCacheKey = `testflow:backend-draft:${point.project_id}:${point.node_id}:${version}`
-  const cacheKey = `${previousCacheKey}:pytest`
+  const [, setDrafts] = useDrafts()
+  const draftKey = `backend:${point.project_id}:${point.node_id}:${version}`
   const revision = loaded.status === 'ready' ? loaded.data.revision : null
   const dirty = loaded.status === 'ready' && text !== loaded.data.baseline
   const readOnly = revision?.status === 'frozen' || revision?.testpoint_deleted === true
@@ -154,35 +151,14 @@ export default function BackendCaseDetails({
           : {}
         if (controller.signal.aborted) return
         setTrial(null)
-        setPreviousJson('')
-        const baseline = item.implementation ? implementationText(item.implementation, files) : ''
-        let restored = baseline
-        if (item.status === 'draft' && !item.testpoint_deleted) {
-          try {
-            const previousRaw = localStorage.getItem(previousCacheKey)
-            const previous = previousRaw ? JSON.parse(previousRaw) : null
-            if (typeof previous?.text === 'string' && !isPytestDraftText(previous.text))
-              setPreviousJson(previous.text)
-            const raw =
-              localStorage.getItem(cacheKey) ??
-              (typeof previous?.text === 'string' && isPytestDraftText(previous.text)
-                ? previousRaw
-                : null)
-            const cached: unknown = raw ? JSON.parse(raw) : null
-            if (
-              cached &&
-              typeof cached === 'object' &&
-              'baseline' in cached &&
-              cached.baseline === baseline &&
-              'text' in cached &&
-              typeof cached.text === 'string' &&
-              isPytestDraftText(cached.text)
-            )
-              restored = cached.text
-          } catch {
-            /* 本机缓存不可用时仍读取后端保存的内容。 */
-          }
-        }
+        const baseline = item.implementation
+          ? implementationText(item.implementation, files)
+          : ''
+        const savedDraft =
+          item.status === 'draft' && !item.testpoint_deleted
+            ? readDraft(draftKey)
+            : undefined
+        const restored = savedDraft ?? baseline
         setText(restored)
         setEditorOpen(item.implementation !== null || restored.length > 0)
         setLoaded({
@@ -197,7 +173,7 @@ export default function BackendCaseDetails({
         if (!controller.signal.aborted) setLoaded({ status: 'error', message: errorText(error) })
       })
     return () => controller.abort()
-  }, [point.node_id, point.project_id, version, reload, cacheKey, previousCacheKey])
+  }, [point.node_id, point.project_id, version, reload, draftKey])
 
   useEffect(() => {
     if (!historyOpen) return
@@ -212,25 +188,11 @@ export default function BackendCaseDetails({
     return () => controller.abort()
   }, [historyOpen, point.node_id, latestVersion, historyReload])
 
-  function persistText(value: string): boolean {
-    if (loaded.status !== 'ready') return false
-    try {
-      localStorage.setItem(
-        cacheKey,
-        JSON.stringify({ baseline: loaded.data.baseline, text: value }),
-      )
-      return true
-    } catch {
-      setCacheError(true)
-      return false
-    }
-  }
-
   function updateText(value: string) {
     if (readOnly || busy) return
     setText(value)
     setTrial(null)
-    persistText(value)
+    setDrafts((current) => ({ ...current, [draftKey]: value }))
   }
 
   function addImplementation() {
@@ -239,15 +201,15 @@ export default function BackendCaseDetails({
     setEditorOpen(true)
     setText(value)
     setActionError('')
-    persistText(value)
+    setDrafts((current) => ({ ...current, [draftKey]: value }))
   }
 
-  function clearCache() {
-    try {
-      localStorage.removeItem(cacheKey)
-    } catch {
-      setCacheError(true)
-    }
+  function clearDraft() {
+    setDrafts((current) => {
+      const next = { ...current }
+      delete next[draftKey]
+      return next
+    })
   }
 
   const showRevision = useCallback((nextVersion: number) => {
@@ -276,11 +238,11 @@ export default function BackendCaseDetails({
       setLoaded({ status: 'ready', data: { revision: result, baseline } })
       setText(baseline)
       setTrial(null)
-      clearCache()
       const files = await getImplementationFiles(point.node_id, version)
       const confirmed = implementationText(result.implementation, files)
       setLoaded({ status: 'ready', data: { revision: result, baseline: confirmed } })
       setText(confirmed)
+      clearDraft()
       void message.success('pytest 草稿已保存到后端并回读')
       await onChanged()
     } catch (error: unknown) {
@@ -343,7 +305,7 @@ export default function BackendCaseDetails({
           ? { status: 'ready', data: { ...current.data, revision: result } }
           : current,
       )
-      clearCache()
+      clearDraft()
       setFreezeOpen(false)
       void message.success('修订已冻结')
       await onChanged()
@@ -553,13 +515,6 @@ export default function BackendCaseDetails({
             description={actionError}
           />
         )}
-        {cacheError && (
-          <Alert
-            className="backend-library-form-notice"
-            type="warning"
-            title="本机暂存不可用，请先复制编辑内容，避免丢失。"
-          />
-        )}
         {editorOpen ? (
           <Suspense fallback={<Spin />}>
             <PytestImplementationEditor
@@ -592,17 +547,6 @@ export default function BackendCaseDetails({
             />
             <pre>{trial.output || '暂无输出'}</pre>
           </section>
-        )}
-        {previousJson && (
-          <Collapse
-            items={[
-              {
-                key: 'previous-json',
-                label: '原本机业务 JSON（保留备份，不会自动转成 Python）',
-                children: <pre className="backend-library-json">{previousJson}</pre>,
-              },
-            ]}
-          />
         )}
       </div>
       <Drawer title="修订历史" open={historyOpen} onClose={() => setHistoryOpen(false)} width={420}>

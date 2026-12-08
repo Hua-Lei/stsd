@@ -21,14 +21,9 @@ import {
 import type { CaseAction, TestPoint } from '../types/library'
 import { parseDocument, pretty } from '../features/library/workspace'
 import { RevisionBadge, RunBadge } from './StatusMark'
-import { useLocalStorage } from '../hooks/useLocalStorage'
+import { useDrafts } from '../features/library/drafts'
 
 const JsonEditor = lazy(() => import('./JsonEditor'))
-const isDrafts = (value: unknown): value is Record<string, string> =>
-  !!value &&
-  typeof value === 'object' &&
-  !Array.isArray(value) &&
-  Object.values(value).every((v) => typeof v === 'string')
 interface Props {
   point?: TestPoint
   onSave: (id: string, text: string) => void
@@ -39,11 +34,7 @@ export default function CaseDetails({ point, onSave, onAction, onUpdate }: Props
   const { message, modal } = App.useApp()
   const [tab, setTab] = useState<'json' | 'history'>('json'),
     [version, setVersion] = useState<number | null>(null)
-  const [drafts, setDrafts] = useLocalStorage<Record<string, string>>(
-    'stsd.editor-drafts.v2',
-    () => ({}),
-    isDrafts,
-  )
+  const [drafts, setDrafts] = useDrafts()
   const key = point ? `${point.id}:${point.revision}` : ''
   const historical =
     point && version !== null && version !== point.revision

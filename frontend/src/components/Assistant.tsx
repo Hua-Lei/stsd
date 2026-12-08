@@ -15,20 +15,16 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import presets from '../mock/assistant.json'
-import { useLocalStorage } from '../hooks/useLocalStorage'
+import { useConversations } from '../hooks/useConversations'
 import { now, pretty } from '../features/library/workspace'
 import type { TestPoint } from '../types/library'
 import type { AssistantMode, ChatMessage, Conversation, Proposal } from '../types/assistant'
 import { CatIcon } from './Icons'
-import {
-  chatKey,
-  initialConversations,
-  isConversationStore,
-  newConversation,
-} from '../features/platform/conversations'
+import { newConversation } from '../features/platform/conversations'
 
 interface Props {
   projectId: string
+  allowDock?: boolean
   onReply?: (title: string) => void
   point?: TestPoint
   mode: AssistantMode
@@ -38,6 +34,7 @@ interface Props {
 }
 export default function Assistant({
   projectId,
+  allowDock = true,
   point,
   mode,
   onMode,
@@ -46,19 +43,27 @@ export default function Assistant({
   onReply,
 }: Props) {
   const { message, modal } = App.useApp()
-  const [store, setStore, storageError] = useLocalStorage(
-    chatKey(projectId),
-    () => initialConversations(projectId),
-    isConversationStore,
-  )
+  const [store, setStore, storageError] = useConversations(projectId)
   const [input, setInput] = useState(''),
     [preset, setPreset] = useState('free'),
     [busy, setBusy] = useState<string[]>([]),
     [historyOpen, setHistoryOpen] = useState(false)
   const [rename, setRename] = useState<Conversation | null>(null),
     [newName, setNewName] = useState(''),
-    [position, setPosition] = useState<{ left: number; top: number } | null>(null)
+    [position, setPosition] = useState<{ left: number; top: number } | null>(null),
+    [launcherPosition, setLauncherPosition] = useState<{ left: number; top: number } | null>(null),
+    [launcherDragging, setLauncherDragging] = useState(false)
   const panel = useRef<HTMLElement>(null),
+    launcherDock = useRef<HTMLDivElement>(null),
+    launcherDrag = useRef<{
+      pointerId: number
+      x: number
+      y: number
+      left: number
+      top: number
+      moved: boolean
+    } | null>(null),
+    suppressLauncherClick = useRef(false),
     end = useRef<HTMLDivElement>(null),
     drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null),
     timers = useRef<ReturnType<typeof setTimeout>[]>([])
@@ -70,7 +75,7 @@ export default function Assistant({
     end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [conversation?.messages.length, isBusy, mode])
   useEffect(() => {
-    const clamp = () =>
+    const clamp = () => {
       setPosition((current) =>
         current
           ? {
@@ -85,6 +90,10 @@ export default function Assistant({
             }
           : null,
       )
+      setLauncherPosition((current) =>
+        current ? clampLauncherPosition(current.left, current.top) : null,
+      )
+    }
     window.addEventListener('resize', clamp)
     return () => window.removeEventListener('resize', clamp)
   }, [])
@@ -236,6 +245,44 @@ export default function Assistant({
       ),
     })
   }
+  function clampLauncherPosition(left: number, top: number) {
+    return {
+      left: Math.max(8, Math.min(innerWidth - (launcherDock.current?.offsetWidth ?? 58) - 8, left)),
+      top: Math.max(8, Math.min(innerHeight - (launcherDock.current?.offsetHeight ?? 60) - 8, top)),
+    }
+  }
+  function launcherPointerDown(event: PointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0 || !launcherDock.current) return
+    const rect = launcherDock.current.getBoundingClientRect()
+    suppressLauncherClick.current = false
+    launcherDrag.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      left: rect.left,
+      top: rect.top,
+      moved: false,
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+  function launcherPointerMove(event: PointerEvent<HTMLButtonElement>) {
+    const current = launcherDrag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    const dx = event.clientX - current.x
+    const dy = event.clientY - current.y
+    if (!current.moved && Math.hypot(dx, dy) < 4) return
+    current.moved = true
+    setLauncherDragging(true)
+    setLauncherPosition(clampLauncherPosition(current.left + dx, current.top + dy))
+  }
+  function launcherPointerUp(event: PointerEvent<HTMLButtonElement>) {
+    const current = launcherDrag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    suppressLauncherClick.current = current.moved
+    launcherDrag.current = null
+    setLauncherDragging(false)
+    event.currentTarget.releasePointerCapture(event.pointerId)
+  }
   const floatingStyle: CSSProperties =
     mode === 'floating' && position
       ? { left: position.left, top: position.top, right: 'auto', bottom: 'auto' }
@@ -345,18 +392,20 @@ export default function Assistant({
               </span>
             </div>
             <div className="assistant-window-actions">
-              <Tooltip title={mode === 'docked' ? '恢复浮窗' : '停靠到右侧'}>
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label={mode === 'docked' ? '恢复浮窗' : '停靠右侧栏'}
-                  icon={<PushpinOutlined aria-hidden="true" />}
-                  onClick={() => {
-                    setPosition(null)
-                    onMode(mode === 'docked' ? 'floating' : 'docked')
-                  }}
-                />
-              </Tooltip>
+              {allowDock && (
+                <Tooltip title={mode === 'docked' ? '恢复浮窗' : '停靠到右侧'}>
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label={mode === 'docked' ? '恢复浮窗' : '停靠右侧栏'}
+                    icon={<PushpinOutlined aria-hidden="true" />}
+                    onClick={() => {
+                      setPosition(null)
+                      onMode(mode === 'docked' ? 'floating' : 'docked')
+                    }}
+                  />
+                </Tooltip>
+              )}
               <Tooltip title="最小化">
                 <Button
                   type="text"
@@ -512,12 +561,41 @@ export default function Assistant({
           </div>
         </section>
       )}
-      <div className="cat-dock">
-        <Tooltip title={mode === 'minimized' ? '打开用例助手' : '最小化助手'}>
+      <div
+        ref={launcherDock}
+        className={`cat-dock ${launcherDragging ? 'is-dragging' : ''}`}
+        style={
+          launcherPosition ? { ...launcherPosition, right: 'auto', bottom: 'auto' } : undefined
+        }
+        data-label-side={launcherPosition && launcherPosition.left < 160 ? 'right' : undefined}
+      >
+        <Tooltip
+          title={
+            launcherDragging ? undefined : mode === 'minimized' ? '打开用例助手' : '最小化助手'
+          }
+        >
           <button
             className="cat-launcher"
             aria-label={mode === 'minimized' ? '打开用例助手' : '切换助手窗口'}
-            onClick={() => onMode(mode === 'minimized' ? 'floating' : 'minimized')}
+            onPointerDown={launcherPointerDown}
+            onPointerMove={launcherPointerMove}
+            onPointerUp={launcherPointerUp}
+            onPointerCancel={() => {
+              suppressLauncherClick.current = !!launcherDrag.current?.moved
+              launcherDrag.current = null
+              setLauncherDragging(false)
+            }}
+            onLostPointerCapture={() => {
+              launcherDrag.current = null
+              setLauncherDragging(false)
+            }}
+            onClick={() => {
+              if (suppressLauncherClick.current) {
+                suppressLauncherClick.current = false
+                return
+              }
+              onMode(mode === 'minimized' ? 'floating' : 'minimized')
+            }}
           >
             <CatIcon />
           </button>
@@ -527,7 +605,6 @@ export default function Assistant({
             <PlusOutlined aria-hidden="true" />
           </button>
         </Tooltip>
-        {mode === 'minimized' && <span>用例助手</span>}
       </div>
       <Modal
         title="重命名会话"

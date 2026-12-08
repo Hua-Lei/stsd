@@ -537,6 +537,46 @@ export default function BackendLibraryPage({
             </div>
           </div>
           <div className="backend-library-toolbar">
+            <Input
+              size="small"
+              className="backend-library-search"
+              aria-label="搜索名称或请求路径"
+              placeholder="搜索名称或请求路径"
+              allowClear
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+
+            <Select
+              size="small"
+              className="backend-library-revision-filter"
+              popupMatchSelectWidth={150}
+              labelRender={({ value, label }) => (value === 'all' ? '全部状态' : label)}
+              aria-label="修订状态筛选"
+              value={status}
+              onChange={setStatus}
+              options={[
+                { value: 'all', label: '全部修订状态' },
+                { value: 'draft', label: '修订中' },
+                { value: 'frozen', label: '已冻结' },
+              ]}
+            />
+            <Select
+              size="small"
+              className="backend-library-result-filter"
+              popupMatchSelectWidth={150}
+              labelRender={({ value, label }) => (value === 'all' ? '全部结果' : label)}
+              aria-label="运行结果筛选"
+              value={runFilter}
+              onChange={setRunFilter}
+              options={[
+                { value: 'all', label: '全部运行结果' },
+                ...(['passed', 'failed', 'error', 'not_run', 'running', 'unknown'] as const).map(
+                  (value) => ({ value, label: runLabels[value] }),
+                ),
+              ]}
+            />
+
             <div className="backend-library-node-actions" aria-label="目录和用例操作">
               <Tooltip title={deleteDisabledReason(checkedIds) || '删除所选目录或用例'}>
                 <span>
@@ -590,7 +630,7 @@ export default function BackendLibraryPage({
                   onClick: ({ key }) => openCreate(key as CreateKind),
                 }}
               >
-                <Button disabled={library.status !== 'ready' || deleting}>
+                <Button size="small" disabled={library.status !== 'ready' || deleting}>
                   新建 <DownOutlined aria-hidden="true" />
                 </Button>
               </Dropdown>
@@ -607,38 +647,6 @@ export default function BackendLibraryPage({
               onClose={() => setDeleteError('')}
             />
           )}
-          <div className="tree-tools">
-            <Input
-              aria-label="搜索名称或请求路径"
-              placeholder="搜索名称或请求路径"
-              allowClear
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <div className="filter-row">
-              <Select
-                aria-label="修订状态筛选"
-                value={status}
-                onChange={setStatus}
-                options={[
-                  { value: 'all', label: '全部修订状态' },
-                  { value: 'draft', label: '修订中' },
-                  { value: 'frozen', label: '已冻结' },
-                ]}
-              />
-              <Select
-                aria-label="运行结果筛选"
-                value={runFilter}
-                onChange={setRunFilter}
-                options={[
-                  { value: 'all', label: '全部运行结果' },
-                  ...(['passed', 'failed', 'error', 'not_run', 'running', 'unknown'] as const).map(
-                    (value) => ({ value, label: runLabels[value] }),
-                  ),
-                ]}
-              />
-            </div>
-          </div>
           <div className="tree-view-controls">
             <span className="text-tab active">全部用例</span>
             <button className="text-tab" disabled title="后端尚未提供未读更新数据">

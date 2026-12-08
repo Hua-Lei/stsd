@@ -40,12 +40,8 @@ import {
   savePoint,
 } from './features/library/workspace'
 import { insertNode } from './features/library/tree'
-import {
-  chatKey,
-  initialConversations,
-  isConversationStore,
-  newConversation,
-} from './features/platform/conversations'
+import { newConversation } from './features/platform/conversations'
+import { updateConversations } from './hooks/useConversations'
 import {
   addTaskItems,
   createTask,
@@ -104,6 +100,9 @@ export default function App() {
     [targetId, setTargetId] = useState(''),
     [aiReference, setAiReference] = useState<string>()
   const live = useRef(state),
+    expandedNavigationWidth = useRef(
+      state.preferences.navWidth >= 120 ? state.preferences.navWidth : 184,
+    ),
     timers = useRef<ReturnType<typeof setTimeout>[]>([]),
     [serverTaskProjects, setServerTaskProjects] = useState<Set<string>>(
       () => new Set(),
@@ -125,6 +124,8 @@ export default function App() {
     page = workPages.includes(route) && !project ? 'start' : route,
     
     workspace = workPages.includes(page),
+    assistantDockable = workspace && page !== 'ai' && !backendLibrary,
+    navigationWidth = state.preferences.navWidth < 120 ? 72 : state.preferences.navWidth,
     library = project?.library,
     point = library?.testPoints[activeId] ?? Object.values(library?.testPoints ?? {})[0],
     updatePoint = updateId ? library?.testPoints[updateId] : undefined
@@ -473,6 +474,11 @@ export default function App() {
     setTargetId('')
     setMode('minimized')
   }
+  function resizeNavigation(width: number) {
+    const next = width < 120 ? 72 : Math.min(300, width)
+    if (next >= 120) expandedNavigationWidth.current = next
+    setState((s) => ({ ...s, preferences: { ...s.preferences, navWidth: next } }))
+  }
   function openCreate(kind: CreateKind) {
     if (kind !== 'project' && !project) {
       void message.info('先使用示例项目，或创建自己的项目')
@@ -649,6 +655,10 @@ export default function App() {
   function write(proposal: Proposal) {
     const p = live.current.projects.find((p) => p.id === live.current.activeProjectId),
       current = p?.library.testPoints[proposal.pointId]
+    if (p?.webConfig !== undefined) {
+      void message.info('示例建议尚未接入后端用例写入。')
+      return false
+    }
     if (!p || !current) {
       void message.error('目标用例已不存在')
       return false
@@ -960,6 +970,18 @@ export default function App() {
       <TopBar
         account={state.account}
         allowAdd={!['start', 'auth'].includes(page)}
+        workspace={
+          workspace
+            ? {
+                collapsed: navigationWidth < 120,
+                projects: visibleProjects,
+                projectId: project?.id ?? '',
+                onProject: selectProject,
+                onToggleNavigation: () =>
+                  resizeNavigation(navigationWidth < 120 ? expandedNavigationWidth.current : 72),
+              }
+            : undefined
+        }
         unreadCount={notices.length}
         onAdd={openCreate}
         onNotifications={() => setNotifications(true)}
@@ -1038,17 +1060,13 @@ export default function App() {
         onLoadRun={(runId) => void loadRunDetail(runId)}
         onAnalyze={(run) => {
           try {
-            const saved: unknown = JSON.parse(localStorage.getItem(chatKey(project.id)) ?? 'null')
-            const chats = isConversationStore(saved) ? saved : initialConversations(project.id)
             const next = { ...newConversation(), title: `分析 ${run.id}` }
-            localStorage.setItem(
-              chatKey(project.id),
-              JSON.stringify({
-                ...chats,
-                activeId: next.id,
-                conversations: [next, ...chats.conversations],
-              }),
-            )
+            const saved = updateConversations(project.id, (chats) => ({
+              ...chats,
+              activeId: next.id,
+              conversations: [next, ...chats.conversations],
+            }))
+            if (!saved) throw new Error('会话保存失败')
           } catch {
             void message.info('无法保存新会话，将在当前会话中展示引用。')
           }
@@ -1103,38 +1121,35 @@ export default function App() {
     <>
       <AppLayout
         page={page}
-        docked={workspace && page !== 'ai' && mode === 'docked' && !backendLibrary}
+        navigationWidth={navigationWidth}
+        docked={assistantDockable && mode === 'docked'}
         topbar={topbar}
         sidebar={
           workspace ? (
             <Sidebar
               page={page}
-              projects={visibleProjects}
-              projectId={project?.id ?? ''}
-              width={state.preferences.navWidth}
-              onProject={selectProject}
-              onWidth={(width) =>
-                setState((s) => ({ ...s, preferences: { ...s.preferences, navWidth: width } }))
-              }
+              width={navigationWidth}
+              onWidth={resizeNavigation}
               onNavigate={go}
             />
           ) : undefined
         }
         assistant={
-          workspace && page !== 'ai' && project && !backendLibrary ? (
             <Assistant
-              key={project.id}
-              projectId={project.id}
-              onReply={(title) =>
+              key={project?.id ?? 'global'}
+              projectId={project?.id ?? 'global'}
+              allowDock={assistantDockable}
+              onReply={(title) => {
+                if (!project) return
                 setState((s) => ({
                   ...s,
                   notifications: s.preferences.notifyAI
                     ? [notification('助手有新消息', title, 'ai', project.id), ...s.notifications]
                     : s.notifications,
                 }))
-              }
-              point={point}
-              mode={mode}
+              }}
+              point={project?.webConfig === undefined ? point : undefined}
+              mode={!assistantDockable && mode === 'docked' ? 'floating' : mode}
               onMode={setMode}
               onWrite={write}
               onUpdate={(id) => {
@@ -1142,7 +1157,6 @@ export default function App() {
                 showUpdate(id)
               }}
             />
-          ) : undefined
         }
       >
         {content}

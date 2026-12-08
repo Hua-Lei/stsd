@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Alert, App, Button, Form, Input, Modal, Select, Tooltip } from 'antd'
 import {
   CopyOutlined,
@@ -6,6 +6,7 @@ import {
   PlusOutlined,
   DeleteOutlined,
   LockOutlined,
+  RightOutlined,
 } from '@ant-design/icons'
 import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import { python } from '@codemirror/lang-python'
@@ -46,8 +47,11 @@ export default function PytestImplementationEditor({
   const [adding, setAdding] = useState(false)
   const [fileName, setFileName] = useState('')
   const [fileError, setFileError] = useState('')
+  const [configurationOpen, setConfigurationOpen] = useState(false)
+  const configurationId = useId()
   const active = paths.includes(selected) ? selected : paths[0]
   const content = draft.files[active] ?? ''
+  const configurationSummary = `Python ${draft.requirements.python_version || '未设置'} · 入口 ${draft.runtime_spec.main_file} · ${draft.requirements.pip.filter((item) => item.trim()).length} 项依赖`
   async function copyCode() {
     try {
       await navigator.clipboard.writeText(content)
@@ -71,43 +75,72 @@ export default function PytestImplementationEditor({
   }
   return (
     <div className="backend-pytest-editor">
-      <Form className="backend-pytest-configuration" layout="vertical" disabled={readOnly}>
-        <div className="backend-pytest-settings">
-          <Form.Item label="Python 版本">
-            <Input
-              aria-label="Python 版本"
-              value={draft.requirements.python_version}
-              onChange={(e) =>
-                change({
-                  ...draft,
-                  requirements: { ...draft.requirements, python_version: e.target.value },
-                })
-              }
-            />
-          </Form.Item>
-          <Form.Item label="pytest 入口文件">
-            <Select
-              aria-label="pytest 入口文件"
-              value={draft.runtime_spec.main_file}
-              options={paths.map((path) => ({ value: path, label: path }))}
-              onChange={(path) => change({ ...draft, runtime_spec: { main_file: path } })}
-            />
-          </Form.Item>
+      <section className="backend-pytest-configuration">
+        <button
+          type="button"
+          className="backend-pytest-configuration-toggle"
+          aria-label="pytest 执行配置"
+          aria-expanded={configurationOpen}
+          aria-controls={configurationId}
+          onClick={() => setConfigurationOpen((open) => !open)}
+        >
+          <RightOutlined aria-hidden="true" />
+          <strong>执行配置</strong>
+          <span className="backend-pytest-configuration-summary" title={configurationSummary}>
+            {configurationSummary}
+          </span>
+        </button>
+        <div
+          id={configurationId}
+          className={`overview-collapse backend-pytest-configuration-collapse ${configurationOpen ? '' : 'is-collapsed'}`}
+          aria-hidden={!configurationOpen}
+          inert={!configurationOpen}
+        >
+          <div className="overview-collapse-inner">
+            <Form
+              className="backend-pytest-configuration-form"
+              layout="vertical"
+              disabled={readOnly}
+            >
+              <div className="backend-pytest-settings">
+                <Form.Item label="Python 版本">
+                  <Input
+                    aria-label="Python 版本"
+                    value={draft.requirements.python_version}
+                    onChange={(e) =>
+                      change({
+                        ...draft,
+                        requirements: { ...draft.requirements, python_version: e.target.value },
+                      })
+                    }
+                  />
+                </Form.Item>
+                <Form.Item label="pytest 入口文件">
+                  <Select
+                    aria-label="pytest 入口文件"
+                    value={draft.runtime_spec.main_file}
+                    options={paths.map((path) => ({ value: path, label: path }))}
+                    onChange={(path) => change({ ...draft, runtime_spec: { main_file: path } })}
+                  />
+                </Form.Item>
+              </div>
+              <Form.Item label="pip 依赖（每行一个）">
+                <Input.TextArea
+                  aria-label="pip 依赖"
+                  rows={2}
+                  value={draft.requirements.pip.join('\n')}
+                  onChange={(e) =>
+                    change({
+                      ...draft,
+                      requirements: { ...draft.requirements, pip: e.target.value.split('\n') },
+                    })
+                  }
+                />
+              </Form.Item>
+            </Form>
+          </div>
         </div>
-        <Form.Item label="pip 依赖（每行一个）">
-          <Input.TextArea
-            aria-label="pip 依赖"
-            rows={2}
-            value={draft.requirements.pip.join('\n')}
-            onChange={(e) =>
-              change({
-                ...draft,
-                requirements: { ...draft.requirements, pip: e.target.value.split('\n') },
-              })
-            }
-          />
-        </Form.Item>
-      </Form>
+      </section>
       <div className="backend-code-card">
         <div className="backend-file-toolbar">
           <FileTextOutlined className="backend-file-icon" aria-hidden="true" />

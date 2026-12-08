@@ -12,13 +12,8 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { CatIcon } from '../components/Icons'
-import { useLocalStorage } from '../hooks/useLocalStorage'
-import {
-  chatKey,
-  initialConversations,
-  isConversationStore,
-  newConversation,
-} from '../features/platform/conversations'
+import { useConversations } from '../hooks/useConversations'
+import { newConversation } from '../features/platform/conversations'
 import type { Preferences, ProjectWorkspace } from '../types/platform'
 import { now } from '../features/library/workspace'
 export default function AIPage({
@@ -32,11 +27,7 @@ export default function AIPage({
   reference?: string
   onReference: (id: string) => void
 }) {
-  const [store, setStore, storageError] = useLocalStorage(
-      chatKey(project.id),
-      () => initialConversations(project.id),
-      isConversationStore,
-    ),
+  const [store, setStore, storageError] = useConversations(project.id),
     [query, setQuery] = useState(''),
     [filter, setFilter] = useState('all'),
     [timeRange, setTimeRange] = useState(0),

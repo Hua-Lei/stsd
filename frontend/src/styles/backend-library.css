@@ -17,7 +17,28 @@
   gap: 8px;
 }
 .backend-library-page .backend-library-detail-body {
-  padding: 20px;
+  padding: 14px 20px 20px;
+}
+.backend-library-details {
+  container-type: inline-size;
+}
+.backend-case-heading {
+  position: relative;
+  padding: 16px 20px 12px;
+}
+.backend-case-heading-content {
+  width: 100%;
+}
+.backend-case-heading .case-title-row {
+  padding-right: 32px;
+}
+.backend-revision-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }
 .backend-case-heading > div {
   min-width: 0;
@@ -27,24 +48,60 @@
 }
 .backend-case-heading > .ant-btn {
   flex: none;
+  position: absolute;
+  top: 16px;
+  right: 14px;
 }
 .backend-case-heading .backend-revision-status {
-  margin: 8px 0 0;
+  margin: 0;
+  flex-wrap: nowrap;
+  gap: 8px;
+  white-space: nowrap;
 }
 .backend-library-toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  margin: -8px 3px 16px;
+  gap: 6px;
+  margin: 0 3px;
   color: var(--text-secondary);
-  overflow-wrap: anywhere;
+}
+.backend-library-toolbar .backend-library-search {
+  flex: 1;
+  min-width: 88px;
+  max-width: 280px;
+}
+.backend-library-revision-filter {
+  width: 82px;
+  flex: none;
+}
+.backend-library-result-filter {
+  width: 86px;
+  flex: none;
+}
+.backend-library-toolbar .ant-select,
+.backend-library-toolbar .ant-input {
+  font-size: 11px;
+}
+.backend-library-toolbar .ant-select {
+  height: 24px;
+}
+.backend-library-page .panel-heading {
+  padding-bottom: 14px;
+}
+.backend-library-page .tree-view-controls {
+  margin: 12px 3px 8px;
+  padding-bottom: 8px;
 }
 .backend-library-node-actions {
   display: flex;
   align-items: center;
   gap: 3px;
   flex: none;
+  margin-left: auto;
+}
+.backend-library-node-actions .ant-btn-icon-only {
+  width: 20px;
+  min-width: 20px;
 }
 .backend-library-delete-list {
   max-height: 180px;
@@ -153,17 +210,72 @@
   font-size: 12px;
 }
 .backend-revision-actions {
-  gap: 8px;
+  gap: 3px;
+  margin: 0;
+  flex-wrap: wrap;
 }
-.backend-revision-actions > .ant-btn {
-  padding-inline: 10px;
-  font-size: 12px;
+.backend-revision-action {
+  display: inline-flex;
+}
+.backend-revision-actions .ant-btn {
+  flex-direction: column;
+  gap: 3px;
+  min-width: 34px;
+  height: 40px;
+  padding: 4px 5px;
+  font-size: 13px;
+  line-height: 1;
+}
+.backend-action-label {
+  display: inline;
+  font-size: 10px;
+  line-height: 1;
+}
+@container (max-width: 600px) {
+  .backend-case-heading .backend-revision-status {
+    font-size: 11px;
+    gap: 6px;
+  }
+  .backend-revision-status > .ant-btn {
+    font-size: 11px;
+  }
+}
+@container (max-width: 520px) {
+  .backend-revision-info-label {
+    display: none;
+  }
+}
+@container (max-width: 390px) {
+  .backend-library-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: 'search actions' 'revision result';
+  }
+  .backend-library-toolbar .backend-library-search {
+    grid-area: search;
+    min-width: 0;
+    max-width: none;
+  }
+  .backend-library-revision-filter {
+    grid-area: revision;
+    width: 100%;
+  }
+  .backend-library-result-filter {
+    grid-area: result;
+    width: 100%;
+  }
+  .backend-library-node-actions {
+    grid-area: actions;
+  }
 }
 .backend-implementation-editor {
   height: 380px;
   min-height: 240px;
   border-top: 1px solid #e4eaf4;
   overflow: hidden;
+}
+.backend-implementation-editor > .cm-theme-light {
+  height: 100%;
 }
 .backend-implementation-editor .cm-editor {
   font-size: 13px;
@@ -175,11 +287,63 @@
   box-shadow: 0 4px 16px #223c6810;
 }
 .backend-pytest-configuration {
-  padding: 16px 16px 0;
-  margin: 16px 0;
+  margin: 0 0 12px;
   background: #f5f8fd;
   border: 1px solid #e7edf6;
   border-radius: 12px;
+}
+.backend-pytest-configuration-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  padding: 10px 12px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.backend-pytest-configuration-toggle:focus-visible {
+  outline: 2px solid #43849c;
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+.backend-pytest-configuration-toggle > .anticon {
+  flex: none;
+  font-size: 10px;
+  transition: transform 0.75s cubic-bezier(0.22, 0.8, 0.26, 1);
+}
+.backend-pytest-configuration-toggle[aria-expanded='true'] > .anticon {
+  transform: rotate(90deg);
+}
+.backend-pytest-configuration-toggle > strong {
+  flex: none;
+  font-weight: 500;
+}
+.backend-pytest-configuration-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.backend-pytest-configuration-form {
+  padding: 8px 14px 0;
+  border-top: 1px solid #e7edf6;
+}
+.backend-pytest-configuration-collapse {
+  margin-top: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .backend-pytest-configuration-toggle > .anticon {
+    transition: none;
+  }
+}
+.backend-pytest-configuration-form .ant-form-item {
+  margin-bottom: 14px;
 }
 .backend-code-statusbar {
   display: flex;

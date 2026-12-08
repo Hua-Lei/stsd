@@ -695,3 +695,111 @@ test('历史联调标识没有对应用户名时不显示为当前用户', async
   await expect(info).toContainText('local-library-debug')
   await expect(info).not.toContainText('当前用户')
 })
+
+test('项目测试点统计读取后端用例，创建后返回概览更新数量', async ({ page }) => {
+  await mockLibrary(page, false, { loggedIn: true })
+  await page.goto('/#project')
+  const count = page.locator('.project-testpoint-stat strong')
+  await expect(count).toHaveText(/2\s*个/)
+  expect(
+    await page.evaluate(() =>
+      Object.keys(
+        JSON.parse(localStorage.getItem('stsd.platform.v1')!).projects[0].library.testPoints,
+      ),
+    ),
+  ).toEqual([])
+  await page.getByRole('button', { name: '用例库', exact: true }).click()
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  await page.getByRole('menuitem', { name: '用例', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新建用例', exact: true })
+  await dialog.getByRole('textbox', { name: '用例名称' }).fill('统计新增用例')
+  await dialog.getByRole('combobox', { name: '所属目录' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('联调目录', { exact: true }).click()
+  await dialog.getByRole('button', { name: '创建', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  await page.getByRole('button', { name: '项目管理', exact: true }).click()
+  await expect(count).toHaveText(/3\s*个/)
+})
+
+test('子目录读取失败不显示假零，重试成功后显示完整用例数量', async ({ page }) => {
+  await mockLibrary(page, false, { loggedIn: true })
+  let fail = true
+  await page.route('**/library/tree?section_id=section-1', (route) =>
+    fail
+      ? route.fulfill({ status: 500, json: { error: { message: '模拟子目录读取失败' } } })
+      : route.fallback(),
+  )
+  await page.goto('/#project')
+  const stat = page.locator('.project-testpoint-stat')
+  await expect(stat.locator('strong')).toHaveText(/—\s*个/)
+  await expect(stat.getByRole('button', { name: '读取失败，重试' })).toHaveAttribute(
+    'title',
+    '模拟子目录读取失败',
+  )
+  fail = false
+  await stat.getByRole('button', { name: '读取失败，重试' }).click()
+  await expect(stat.locator('strong')).toHaveText(/2\s*个/)
+})
+
+test('小猫在所有页面显示，AI 页面与浮窗共用会话且刷新保留', async ({ page, browser }) => {
+  await mockLibrary(page, false, { loggedIn: true })
+  await page.goto('/#library')
+  for (const route of [
+    'library',
+    'project',
+    'tasks',
+    'ai',
+    'settings',
+    'help',
+    'welcome',
+    'start',
+    'auth',
+  ]) {
+    await page.evaluate((route) => {
+      location.hash = route
+    }, route)
+    await expect(page.locator(`.platform.page-${route}`)).toBeVisible()
+    await expect(page.locator('.cat-launcher')).toBeVisible()
+  }
+  await page.evaluate(() => {
+    location.hash = 'ai'
+  })
+  const history = page.locator('.history-entries .history-group > button')
+  const savedCount = () =>
+    page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem('stsd.assistant.v1.library-api-check')!).conversations
+          .length,
+    )
+  const initial = await savedCount()
+  await page.locator('.ai-history').getByRole('button', { name: '新建对话', exact: true }).click()
+  await expect.poll(savedCount).toBe(initial + 1)
+  await page.getByRole('button', { name: '小猫新建对话', exact: true }).click()
+  await expect.poll(savedCount).toBe(initial + 2)
+  await expect(history).toHaveCount(initial + 2)
+  await page
+    .getByRole('region', { name: '用例助手', exact: true })
+    .getByRole('button', { name: '新建对话', exact: true })
+    .click()
+  await expect.poll(savedCount).toBe(initial + 3)
+  await expect(history).toHaveCount(initial + 3)
+  await page.reload()
+  await expect(history).toHaveCount(initial + 3)
+  const guest = await browser.newPage()
+  try {
+    await guest.route(
+      (url) => url.pathname.startsWith('/api/'),
+      (route) => route.abort(),
+    )
+    await guest.goto(new URL('/#welcome', page.url()).href)
+    for (const route of ['welcome', 'start', 'auth', 'help']) {
+      await guest.evaluate((route) => {
+        location.hash = route
+      }, route)
+      await expect(guest.locator(`.platform.page-${route}`)).toBeVisible()
+      await expect(guest.locator('.cat-launcher')).toBeVisible()
+    }
+  } finally {
+    await guest.close()
+  }
+})

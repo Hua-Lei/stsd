@@ -39,6 +39,8 @@ import {
   type ProjectMemberView,
 } from '../features/access/api'
 import { ApiError } from '../api/http'
+import { getFullLibraryTree } from '../features/library/api'
+import type { FullLibraryTreeNode } from '../features/library/types'
 import {
   addBackendProjectVersion,
   updateBackendProject,
@@ -59,12 +61,26 @@ interface Props {
   onCreateProject: () => void
   actorId: string
 }
+type TestPointCount =
+  | { status: 'loading' }
+  | { status: 'ready'; value: number }
+  | { status: 'error'; message: string }
+
+function countTestPoints(nodes: FullLibraryTreeNode[]): number {
+  return nodes.reduce(
+    (total, node) => total + (node.node_type === 'testpoint' ? 1 : countTestPoints(node.children)),
+    0,
+  )
+}
 export default function ProjectPage({
   project,
   onChange,
   onCreateProject,
   actorId,
 }: Props) {
+  const backendProject = project.webConfig !== undefined
+  const [testPointCount, setTestPointCount] = useState<TestPointCount>({ status: 'loading' })
+  const [countReload, setCountReload] = useState(0)
   const [collapsed, setCollapsed] = useState(false),
     [version, setVersion] = useState(project.versions[0].id),
     [reqVersion, setReqVersion] = useState(version),
@@ -92,6 +108,24 @@ export default function ProjectPage({
     latestProject.current = project
     changeRef.current = onChange
   })
+  useEffect(() => {
+    if (!backendProject) return
+    const controller = new AbortController()
+    setTestPointCount({ status: 'loading' })
+    getFullLibraryTree(project.id, { signal: controller.signal })
+      .then((tree) => {
+        if (!controller.signal.aborted)
+          setTestPointCount({ status: 'ready', value: countTestPoints(tree) })
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setTestPointCount({
+            status: 'error',
+            message: error instanceof Error ? error.message : '读取用例数量失败',
+          })
+      })
+    return () => controller.abort()
+  }, [project.id, backendProject, countReload])
   useEffect(() => {
     let cancelled = false
     void listProjectMembers(project.id)
@@ -328,12 +362,30 @@ export default function ProjectPage({
                     <small>项</small>
                   </strong>
                 </span>
-                <span>
+                <span className="project-testpoint-stat">
                   测试点
-                  <strong>
-                    {Object.keys(project.library.testPoints).length}
+                  <strong
+                    aria-live="polite"
+                    aria-busy={backendProject && testPointCount.status === 'loading'}
+                  >
+                    {backendProject
+                      ? testPointCount.status === 'ready'
+                        ? testPointCount.value
+                        : '—'
+                      : Object.keys(project.library.testPoints).length}
                     <small>个</small>
                   </strong>
+                  {backendProject && testPointCount.status === 'error' && (
+                    <Button
+                      type="link"
+                      size="small"
+                      className="project-count-retry"
+                      title={testPointCount.message}
+                      onClick={() => setCountReload((value) => value + 1)}
+                    >
+                      读取失败，重试
+                    </Button>
+                  )}
                 </span>
                 <span>
                   任务

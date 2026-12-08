@@ -1,16 +1,25 @@
-import { Avatar, Badge, Button, Dropdown, Popover, Tooltip } from 'antd'
+import { Avatar, Badge, Button, Dropdown, Popover, Select, Tooltip } from 'antd'
 import {
   AppstoreOutlined,
   BellOutlined,
   DownOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   PlusOutlined,
   QuestionCircleOutlined,
   SettingOutlined,
 } from '@ant-design/icons'
-import type { Account, CreateKind } from '../types/platform'
+import type { Account, CreateKind, ProjectWorkspace } from '../types/platform'
 interface Props {
   account: Account | null
   allowAdd?: boolean
+  workspace?: {
+    collapsed: boolean
+    projects: Pick<ProjectWorkspace, 'id' | 'name'>[]
+    projectId: string
+    onProject: (id: string) => void
+    onToggleNavigation: () => void
+  }
   unreadCount: number
   onAdd: (kind: CreateKind) => void
   onNotifications: () => void
@@ -21,6 +30,7 @@ interface Props {
 export default function TopBar({
   account,
   allowAdd = true,
+  workspace,
   unreadCount,
   onAdd,
   onNotifications,
@@ -29,33 +39,75 @@ export default function TopBar({
   onLogin,
 }: Props) {
   return (
-    <header className="topbar">
-      <a href="#welcome" className="brand" aria-label="STSD 欢迎页">
-        <span className="brand-icon">
-          <AppstoreOutlined aria-hidden="true" />
-        </span>
-        <strong>STSD</strong>
-      </a>
-      {allowAdd && (
-        <Dropdown
-          menu={{
-            items: [
-              { key: 'project', label: '项目' },
-              { key: 'task', label: '任务' },
-              { key: 'case', label: '用例' },
-            ],
-            onClick: ({ key }) => onAdd(key as CreateKind),
-          }}
-          trigger={['click']}
-        >
-          <Button className="global-add" icon={<PlusOutlined aria-hidden="true" />}>
-            添加 <DownOutlined aria-hidden="true" />
-          </Button>
-        </Dropdown>
-      )}
+    <header className={`topbar ${workspace ? 'workspace-topbar' : ''}`}>
+      <div className={`topbar-navigation ${workspace?.collapsed ? 'is-collapsed' : ''}`}>
+        <a href="#welcome" className="brand" aria-label="STSD 欢迎页">
+          <span className="brand-icon">
+            <AppstoreOutlined aria-hidden="true" />
+          </span>
+          <strong>STSD</strong>
+        </a>
+        {workspace && (
+          <Tooltip title={workspace.collapsed ? '展开导航' : '收起导航'}>
+            <Button
+              type="text"
+              className="collapse-navigation"
+              aria-label={workspace.collapsed ? '展开导航' : '收起导航'}
+              aria-expanded={!workspace.collapsed}
+              icon={
+                workspace.collapsed ? (
+                  <MenuUnfoldOutlined aria-hidden="true" />
+                ) : (
+                  <MenuFoldOutlined aria-hidden="true" />
+                )
+              }
+              onClick={workspace.onToggleNavigation}
+            />
+          </Tooltip>
+        )}
+      </div>
+      <div className="topbar-project-actions">
+        {workspace && (
+          <Select
+            className="topbar-project-select"
+            aria-label="选择项目"
+            value={workspace.projectId || undefined}
+            placeholder="选择项目"
+            options={workspace.projects.map((project) => ({
+              value: project.id,
+              label: project.name,
+            }))}
+            onChange={workspace.onProject}
+            popupMatchSelectWidth={250}
+          />
+        )}
+        {allowAdd && (
+          <Dropdown
+            menu={{
+              items: [
+                { key: 'project', label: '项目' },
+                { key: 'task', label: '任务' },
+                { key: 'case', label: '用例' },
+              ],
+              onClick: ({ key }) => onAdd(key as CreateKind),
+            }}
+            trigger={['click']}
+          >
+            <Button
+              className="global-add"
+              aria-label="添加"
+              icon={<PlusOutlined aria-hidden="true" />}
+            >
+              <span className="global-add-label">
+                添加 <DownOutlined aria-hidden="true" />
+              </span>
+            </Button>
+          </Dropdown>
+        )}
+      </div>
       <div className="topbar-tools">
         <Tooltip title="通知中心">
-          <Badge dot={unreadCount > 0} offset={[-5, 5]}>
+          <Badge className="topbar-notifications" dot={unreadCount > 0} offset={[-5, 5]}>
             <Button
               type="text"
               aria-label="通知中心"
@@ -67,6 +119,7 @@ export default function TopBar({
         <Tooltip title="帮助文档">
           <Button
             type="text"
+            className="topbar-help"
             aria-label="帮助文档"
             icon={<QuestionCircleOutlined aria-hidden="true" />}
             onClick={onHelp}

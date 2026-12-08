@@ -10,8 +10,10 @@ import {
   Modal,
   Popover,
   Spin,
+  Tooltip,
 } from 'antd'
 import {
+  FileAddOutlined,
   HistoryOutlined,
   InfoCircleOutlined,
   CloseOutlined,
@@ -419,68 +421,163 @@ export default function BackendCaseDetails({
   return (
     <>
       <header className="detail-panel-heading backend-case-heading">
-        <div>
+        <div className="backend-case-heading-content">
           <div className="case-title-row">
             <h2>{revision.name}</h2>
             <span className="revision-number">r{revision.revision_ver}</span>
           </div>
-          <div className="backend-revision-status">
-            <RevisionBadge status={revision.status} />
-            <span>项目版本：{revision.proj_ver}</span>
-            {dirty && <span className="draft-indicator">未保存</span>}
-            <Popover
-              open={revisionInfoOpen}
-              onOpenChange={(open) => {
-                setRevisionInfoOpen(open)
-                if (open) setCreatorNames({ status: 'loading' })
-              }}
-              trigger="click"
-              placement="bottomLeft"
-              title="修订信息"
-              content={
-                <Descriptions
+          <div className="backend-revision-toolbar">
+            <div className="backend-revision-status">
+              <RevisionBadge status={revision.status} />
+              <span>项目版本：{revision.proj_ver}</span>
+              {dirty && <span className="draft-indicator">未保存</span>}
+              <Popover
+                open={revisionInfoOpen}
+                onOpenChange={(open) => {
+                  setRevisionInfoOpen(open)
+                  if (open) setCreatorNames({ status: 'loading' })
+                }}
+                trigger="click"
+                placement="bottomLeft"
+                title="修订信息"
+                content={
+                  <Descriptions
+                    size="small"
+                    column={1}
+                    items={[
+                      { key: 'project', label: '项目', children: projectName },
+                      { key: 'projectId', label: '项目 ID', children: revision.project_id },
+                      { key: 'id', label: '用例 ID', children: revision.testpoint_id },
+                      {
+                        key: 'authorName',
+                        label: '创建者用户名',
+                        children: (
+                          <>
+                            <span>{creatorDisplay}</span>
+                            {creatorNames.status === 'error' && !knownCreatorName && (
+                              <Button
+                                size="small"
+                                type="link"
+                                title={creatorNames.message}
+                                onClick={() => {
+                                  setCreatorNames({ status: 'loading' })
+                                  setCreatorReload((value) => value + 1)
+                                }}
+                              >
+                                重试
+                              </Button>
+                            )}
+                          </>
+                        ),
+                      },
+                      { key: 'author', label: '创建者标识', children: revision.created_by },
+                      {
+                        key: 'created',
+                        label: '创建时间',
+                        children: new Date(revision.created_at).toLocaleString('zh-CN'),
+                      },
+                    ]}
+                  />
+                }
+              >
+                <Button
+                  type="link"
                   size="small"
-                  column={1}
-                  items={[
-                    { key: 'project', label: '项目', children: projectName },
-                    { key: 'projectId', label: '项目 ID', children: revision.project_id },
-                    { key: 'id', label: '用例 ID', children: revision.testpoint_id },
-                    {
-                      key: 'authorName',
-                      label: '创建者用户名',
-                      children: (
-                        <>
-                          <span>{creatorDisplay}</span>
-                          {creatorNames.status === 'error' && !knownCreatorName && (
-                            <Button
-                              size="small"
-                              type="link"
-                              title={creatorNames.message}
-                              onClick={() => {
-                                setCreatorNames({ status: 'loading' })
-                                setCreatorReload((value) => value + 1)
-                              }}
-                            >
-                              重试
-                            </Button>
-                          )}
-                        </>
-                      ),
-                    },
-                    { key: 'author', label: '创建者标识', children: revision.created_by },
-                    {
-                      key: 'created',
-                      label: '创建时间',
-                      children: new Date(revision.created_at).toLocaleString('zh-CN'),
-                    },
-                  ]}
-                />
-              }
-            >
-              <Button type="link" size="small" icon={<InfoCircleOutlined aria-hidden="true" />}>
-                修订信息
-              </Button>
-            </Popover>
+                  aria-label="修订信息"
+                  title="修订信息"
+                  icon={<InfoCircleOutlined aria-hidden="true" />}
+                >
+                  <span className="backend-revision-info-label">修订信息</span>
+                </Button>
+              </Popover>
+            </div>
+            <div className="backend-revision-actions">
+              <Tooltip title="保存草稿">
+                <span className="backend-revision-action">
+                  <Button
+                    size="small"
+                    aria-label="保存草稿"
+                    icon={<SaveOutlined aria-hidden="true" />}
+                    disabled={busy || readOnly || !editorOpen || !text.trim()}
+                    loading={savingImplementation}
+                    onClick={() => void save()}
+                  >
+                    <span className="backend-action-label">保存</span>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip title="试跑">
+                <span className="backend-revision-action">
+                  <Button
+                    size="small"
+                    aria-label="试跑"
+                    icon={<PlayCircleOutlined aria-hidden="true" />}
+                    disabled={
+                      busy || dirty || !revision.implementation || revision.testpoint_deleted
+                    }
+                    loading={trialRunning}
+                    onClick={() => void runTrial()}
+                  >
+                    <span className="backend-action-label">试跑</span>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip title="加入任务">
+                <span className="backend-revision-action">
+                  <Button
+                    aria-label="加入任务"
+                    size="small"
+                    icon={<PlusOutlined aria-hidden="true" />}
+                    disabled={busy || revision.testpoint_deleted}
+                    onClick={onAddToTask}
+                  >
+                    <span className="backend-action-label">加入任务</span>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip title="冻结">
+                <span className="backend-revision-action">
+                  <Button
+                    aria-label="冻结"
+                    size="small"
+                    icon={<LockOutlined aria-hidden="true" />}
+                    disabled={busy || readOnly || dirty || !revision.implementation}
+                    onClick={() => setFreezeOpen(true)}
+                  >
+                    <span className="backend-action-label">冻结</span>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip title="新建修订">
+                <span className="backend-revision-action">
+                  <Button
+                    aria-label="新建修订"
+                    size="small"
+                    icon={<FileAddOutlined aria-hidden="true" />}
+                    disabled={busy || revision.testpoint_deleted}
+                    onClick={onCreateRevision}
+                  >
+                    <span className="backend-action-label">新修订</span>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip title="修订历史">
+                <span className="backend-revision-action">
+                  <Button
+                    aria-label="修订历史"
+                    size="small"
+                    icon={<HistoryOutlined aria-hidden="true" />}
+                    disabled={busy}
+                    onClick={() => {
+                      setHistory({ status: 'loading' })
+                      setHistoryOpen(true)
+                    }}
+                  >
+                    <span className="backend-action-label">历史</span>
+                  </Button>
+                </span>
+              </Tooltip>
+            </div>
           </div>
         </div>
         <Button
@@ -493,57 +590,6 @@ export default function BackendCaseDetails({
       </header>
       <div className="task-detail-scroll backend-library-detail-body">
         {revision.description && <p className="case-description">{revision.description}</p>}
-        <div className="backend-revision-actions">
-          <Button
-            aria-label="保存草稿"
-            icon={<SaveOutlined aria-hidden="true" />}
-            disabled={busy || readOnly || !editorOpen || !text.trim()}
-            loading={savingImplementation}
-            onClick={() => void save()}
-          >
-            保存草稿
-          </Button>
-          <Button
-            aria-label="试跑"
-            icon={<PlayCircleOutlined aria-hidden="true" />}
-            disabled={busy || dirty || !revision.implementation || revision.testpoint_deleted}
-            loading={trialRunning}
-            onClick={() => void runTrial()}
-          >
-            试跑
-          </Button>
-          <Button
-            icon={<PlusOutlined aria-hidden="true" />}
-            disabled={busy || revision.testpoint_deleted}
-            onClick={onAddToTask}
-          >
-            加入任务
-          </Button>
-          <Button
-            icon={<LockOutlined aria-hidden="true" />}
-            disabled={busy || readOnly || dirty || !revision.implementation}
-            onClick={() => setFreezeOpen(true)}
-          >
-            冻结
-          </Button>
-          <Button
-            icon={<PlusOutlined aria-hidden="true" />}
-            disabled={busy || revision.testpoint_deleted}
-            onClick={onCreateRevision}
-          >
-            新建修订
-          </Button>
-          <Button
-            icon={<HistoryOutlined aria-hidden="true" />}
-            disabled={busy}
-            onClick={() => {
-              setHistory({ status: 'loading' })
-              setHistoryOpen(true)
-            }}
-          >
-            修订历史
-          </Button>
-        </div>
         {actionError && (
           <Alert
             className="backend-library-form-notice"

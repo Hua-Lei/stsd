@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Button, Tooltip } from 'antd'
 import { PauseOutlined, CaretRightOutlined } from '@ant-design/icons'
 import AmbientBackground from './AmbientBackground'
@@ -10,6 +10,7 @@ export default function AppLayout({
   assistant,
   docked,
   page,
+  navigationWidth,
 }: {
   topbar: ReactNode
   sidebar?: ReactNode
@@ -17,11 +18,17 @@ export default function AppLayout({
   assistant?: ReactNode
   docked?: boolean
   page: PageId
+  navigationWidth?: number
 }) {
   const landing = ['welcome', 'start', 'auth'].includes(page),
     [paused, setPaused] = useState(false)
   return (
-    <div className={`platform page-${page}`}>
+    <div
+      className={`platform page-${page} ${sidebar ? 'has-navigation' : ''}`}
+      style={
+        sidebar ? ({ '--navigation-width': `${navigationWidth}px` } as CSSProperties) : undefined
+      }
+    >
       <AmbientBackground scene={page} cats={landing} paused={paused} />
       {topbar}
       <div className="platform-body">

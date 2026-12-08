@@ -35,15 +35,9 @@ import {
 import {
   createPoint,
   LIBRARY_KEY,
-  newRevision,
   now,
-  pretty,
-  savePoint,
 } from './features/library/workspace'
 import { insertNode } from './features/library/tree'
-import { readDraft } from './features/library/drafts'
-import { newConversation } from './features/platform/conversations'
-import { updateConversations } from './hooks/useConversations'
 import {
   addTaskItems,
   createTask,
@@ -59,7 +53,8 @@ import {
   toDemoRun,
 } from './features/task/sync'
 import type { TaskLoadState } from './features/task/types'
-import type { AssistantMode, Proposal } from './types/assistant'
+import type { AssistantMode } from './types/assistant'
+import type { SessionView } from './features/agent/types'
 import type { LibrarySetter, LocalTask } from './types/library'
 import type {
   Account,
@@ -728,46 +723,6 @@ export default function App() {
     setActiveId(id)
     setUpdateId(id)
   }
-  function write(proposal: Proposal) {
-    const p = live.current.projects.find((p) => p.id === live.current.activeProjectId),
-      current = p?.library.testPoints[proposal.pointId]
-    if (p && isBackendProject(p)) {
-      void message.info('示例建议尚未接入后端用例写入。')
-      return false
-    }
-    if (!p || !current) {
-      void message.error('目标用例已不存在')
-      return false
-    }
-    if (
-      current.revision !== proposal.revision ||
-      pretty(current.json) !== proposal.base ||
-      (current.status === 'frozen') !== proposal.frozen
-    ) {
-      void message.warning('用例已变化，请重新生成建议')
-      return false
-    }
-    const draft = readDraft(`${current.id}:${current.revision}`)
-    if (typeof draft === 'string' && draft !== pretty(current.json)) {
-      void message.warning('请先保存或放弃未保存的编辑')
-      return false
-    }
-    const after = pretty(proposal.json)
-    if (after === proposal.base) {
-      void message.info('内容相同，无需重复写入')
-      return false
-    }
-    const changed = savePoint(
-      current.status === 'frozen' ? newRevision(current) : current,
-      structuredClone(proposal.json),
-      '智能助手补充用例断言',
-    )
-    changed.unread = true
-    changed.update = { before: proposal.base, after, summary: '智能助手补充了用例断言', at: now() }
-    setLibrary((s) => ({ ...s, testPoints: { ...s.testPoints, [current.id]: changed } }))
-    setActiveId(current.id)
-    return true
-  }
   function removePendingRun(projectId: string, runId: string) {
     setState((current) => ({
       ...current,
@@ -1003,74 +958,14 @@ export default function App() {
           visibleProjects.some((p) => p.id === n.projectId)),
     ),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  function analyzeRun(projectId: string, run: DemoRun) {
-    if (run.status === 'running') {
-      void message.info('执行尚未结束，请等待执行结果。')
-      return
-    }
-    const next = {
-      ...newConversation(),
-      title: `分析 ${run.id}`,
-      messages: [
-        {
-          id: crypto.randomUUID(),
-          role: 'user' as const,
-          text: '请分析这次执行中的失败原因，并给出后续排查建议。',
-          references: [`run:${run.id}`],
-        },
-      ],
-    }
-    const saved = updateConversations(projectId, (chats) => ({
-      ...chats,
-      conversations: [next, ...chats.conversations],
-    }))
-    if (!saved) void message.warning('分析会话暂未保存到浏览器，刷新后可能丢失。')
-    timers.current.push(
-      setTimeout(() => {
-        const count = (status: RunItem['status']) =>
-          run.counts?.[status] ?? run.results.filter((r) => r.status === status).length
-        const reply = {
-          id: crypto.randomUUID(),
-          role: 'assistant' as const,
-          text: [
-            '本地分析示例：尚未连接模型服务，以下内容不代表模型诊断。',
-            `执行记录：${run.id}；任务：${run.taskName}。`,
-            `结果统计：通过 ${count('passed')}，失败 ${count('failed')}，异常 ${count('error')}，未运行 ${count('not_run')}。`,
-            run.analysis
-              ? `记录中已有的分析：${run.analysis}`
-              : '建议从失败或异常项的输出开始，核对请求地址、环境依赖和断言；具体原因需要结合执行日志确认。',
-          ].join('\n\n'),
-          references: [`run:${run.id}`],
-        }
-        let completed = false
-        const stored = updateConversations(projectId, (chats) => {
-          completed = chats.conversations.some((c) => c.id === next.id)
-          return {
-            ...chats,
-            conversations: chats.conversations.map((c) =>
-              c.id === next.id ? { ...c, updatedAt: now(), messages: [...c.messages, reply] } : c,
-            ),
-          }
-        })
-        if (!completed) return
-        if (!stored) void message.warning('分析回复暂未保存到浏览器，刷新后可能丢失。')
-        setState((s) => ({
-          ...s,
-          notifications: s.preferences.notifyAI
-            ? [
-                notification(
-                  '执行分析示例已完成',
-                  `${run.taskName} · 尚未连接模型服务，点击查看本地示例回复。`,
-                  'ai',
-                  projectId,
-                  next.id,
-                ),
-                ...s.notifications,
-              ]
-            : s.notifications,
-        }))
-      }, 650),
-    )
+  function notifyAgentReply(session: SessionView) {
+    setState((s) => {
+      if (!s.preferences.notifyAI || s.account?.id !== session.actor_id) return s
+      return { ...s, notifications: [notification(
+        session.status === 'awaiting_op' ? 'AI 会话有待审批操作' : 'AI 助手有新回复',
+        session.title, 'ai', session.project_id, session.session_id,
+      ), ...s.notifications] }
+    })
   }
   function readNotice(notice: Notice) {
     if (notice.projectId) selectProject(notice.projectId)
@@ -1078,13 +973,6 @@ export default function App() {
     if (notice.page === 'library' && notice.targetId) {
       setActiveId(notice.targetId)
       if (notice.id.startsWith('case:')) setUpdateId(notice.targetId)
-    }
-    if (notice.page === 'ai' && notice.projectId && notice.targetId) {
-      updateConversations(notice.projectId, (chats) =>
-        chats.conversations.some((c) => c.id === notice.targetId)
-          ? { ...chats, activeId: notice.targetId! }
-          : chats,
-      )
     }
     setTargetId(notice.targetId ?? '')
     navigate(notice.page)
@@ -1250,7 +1138,9 @@ export default function App() {
         onAddItems={addProjectTaskItems}
         onRemoveItems={removeProjectTaskItems}
         onLoadRun={(runId) => void loadRunDetail(runId)}
-        onAnalyze={(run) => analyzeRun(project.id, run)}
+        onAnalyze={() => {
+          void message.info('任务 AI 分析入口尚未接入，后续将使用真实会话接口。')
+        }}
         onCase={(id) => {
           setActiveId(id)
           navigate('library')
@@ -1260,9 +1150,12 @@ export default function App() {
   else if (project && page === 'ai')
     content = (
       <AIPage
-        key={project.id}
+        key={`${project.id}:${state.account?.id ?? ''}:${targetId}`}
         project={project}
         preferences={state.preferences}
+        actorId={state.account?.id ?? ''}
+        initialSessionId={targetId || undefined}
+        onReply={notifyAgentReply}
         onReference={(value) => {
           const id = value.slice(value.indexOf(':') + 1)
           if (value.startsWith('case:')) {
@@ -1279,6 +1172,7 @@ export default function App() {
     content = (
       <SettingsPage
         account={state.account}
+        project={project}
         preferences={state.preferences}
         onPreferences={(preferences) => setState((s) => ({ ...s, preferences }))}
         onLogin={() => go('auth')}
@@ -1307,26 +1201,15 @@ export default function App() {
         }
         assistant={
             <Assistant
-              key={project?.id ?? 'global'}
-              projectId={project?.id ?? 'global'}
+              key={`${project?.id ?? ''}:${state.account?.id ?? ''}`}
+              projectId={project?.id}
+              projectName={project?.name}
+              actorId={state.account?.id ?? ''}
+              prompts={state.preferences.promptTemplates}
+              onReply={notifyAgentReply}
               allowDock={assistantDockable}
-              onReply={(title, conversationId) => {
-                if (!project) return
-                setState((s) => ({
-                  ...s,
-                  notifications: s.preferences.notifyAI
-                    ? [notification('助手有新消息', title, 'ai', project.id, conversationId), ...s.notifications]
-                    : s.notifications,
-                }))
-              }}
-              point={project?.source === 'demo' ? point : undefined}
               mode={!assistantDockable && mode === 'docked' ? 'floating' : mode}
               onMode={setMode}
-              onWrite={write}
-              onUpdate={(id) => {
-                navigate('library')
-                showUpdate(id)
-              }}
             />
         }
       >

@@ -67,8 +67,6 @@ function defaultPreferences(): Preferences {
     notifyTasks: true,
     notifyAI: true,
     notifyUpdates: true,
-    modelName: '',
-    modelUrl: '',
     promptTemplates: structuredClone(promptSeed.presets),
   }
 }

@@ -1,20 +1,7 @@
-import { useState } from 'react'
-import {
-  Alert,
-  App,
-  Button,
-  Collapse,
-  Drawer,
-  Empty,
-  Input,
-  Modal,
-  Select,
-  Tag,
-  Tooltip,
-} from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, App, Button, Collapse, Empty, Input, Select, Spin, Tag, Tooltip } from 'antd'
 import {
   ArrowUpOutlined,
-  CheckOutlined,
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -22,124 +9,212 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   PlusOutlined,
+  ReloadOutlined,
   SearchOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { CatIcon } from '../components/Icons'
-import { useConversations } from '../hooks/useConversations'
-import { newConversation } from '../features/platform/conversations'
-import type { Conversation } from '../types/assistant'
+import AgentOperationDrawer from '../components/AgentOperationDrawer'
+import { operationNames, operationStatus } from '../features/agent/presentation'
+import { useAgentSessions } from '../features/agent/useAgentSessions'
+import type {
+  AgentMessage,
+  ContextReference,
+  SessionStatus,
+  SessionView,
+} from '../features/agent/types'
 import type { Preferences, ProjectWorkspace } from '../types/platform'
-import { now } from '../features/library/workspace'
+
+const statusNames: Record<SessionStatus, string> = {
+  idle: '已就绪',
+  running: '处理中',
+  awaiting_op: '待审批',
+}
+const referenceNames: Record<ContextReference['kind'], string> = {
+  project_version: '项目版本',
+  section: '目录',
+  testpoint: '用例',
+  testpoint_revision: '用例修订',
+  task_run: '执行记录',
+}
+function dateLabel(value: string | null) {
+  if (!value) return '时间未知'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? '时间未知'
+    : date.toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+}
+function dayKey(value: string | null) {
+  return value ? new Date(value).toLocaleDateString('sv-SE') : ''
+}
 export default function AIPage({
   project,
   preferences,
-  reference,
+  actorId,
   onReference,
+  initialSessionId,
+  onReply,
 }: {
   project: ProjectWorkspace
   preferences: Preferences
-  reference?: string
+  actorId: string
   onReference: (id: string) => void
+  initialSessionId?: string
+  onReply?: (session: SessionView) => void
 }) {
-  const [store, setStore, storageError] = useConversations(project.id),
-    [query, setQuery] = useState(''),
+  const api = useAgentSessions(project.id, actorId, initialSessionId, onReply)
+  const [query, setQuery] = useState(''),
     [filter, setFilter] = useState('all'),
-    [timeRange, setTimeRange] = useState(0),
-    [viewTime] = useState(() => Date.now()),
-    [collapsed, setCollapsed] = useState(false),
-    [input, setInput] = useState(
-      reference ? '请分析这次执行中的失败原因，并给出后续排查建议。' : '',
-    ),
-    [references, setReferences] = useState<string[]>(reference ? [reference] : []),
-    [operationId, setOperationId] = useState(''),
-    [rename, setRename] = useState<Conversation | null>(null),
-    [newName, setNewName] = useState(''),
-    { message, modal } = App.useApp()
-  const chat = store.conversations.find((c) => c.id === store.activeId) ?? store.conversations[0],
-    operationMessage = chat?.messages.find((m) => m.operation?.id === operationId),
-    operation = operationMessage?.operation
-  function create() {
-    const next = newConversation()
-    setStore((s) => ({ ...s, activeId: next.id, conversations: [next, ...s.conversations] }))
-    setInput('')
-    setReferences([])
+    [timeRange, setTimeRange] = useState(0)
+  const [collapsed, setCollapsed] = useState(false),
+    [input, setInput] = useState(''),
+    [operationId, setOperationId] = useState('')
+  const { message } = App.useApp()
+  const end = useRef<HTMLDivElement>(null)
+  const chat =
+    api.detail?.status === 'ready' && api.detail.value.session_id === api.activeId
+      ? api.detail.value
+      : undefined
+  const messages = chat?.messages ?? []
+  const operations = [...(chat?.operations ?? []), ...(api.pending?.operations ?? [])]
+  const operation = operations.find((item) => item.operation_id === operationId)
+  const blocked = api.busy || !actorId || (!!api.activeId && (!chat || chat.status === 'running'))
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'nearest' })
+  }, [messages.length, api.pending?.answer, api.pending?.thinking])
+  async function send() {
+    const prompt = input.trim()
+    if (!prompt || blocked) return
+    const accepted = await api.send(prompt)
+    if (accepted.accepted) setInput('')
   }
-  function decide(status: 'approved' | 'discarded') {
-    setStore((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === chat?.id
-          ? {
-              ...c,
-              status: 'idle',
-              updatedAt: now(),
-              messages: c.messages.map((m) =>
-                m.operation?.id === operationId
-                  ? { ...m, operation: { ...m.operation, status } }
-                  : m,
-              ),
-            }
-          : c,
-      ),
-    }))
-    void message.success(
-      status === 'approved' ? '已演示批准操作；示例记录不写入真实用例。' : '已丢弃这条演示操作',
-    )
+  function select(id: string) {
+    api.select(id)
+    setInput('')
     setOperationId('')
   }
-  const chats = store.conversations
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  const today = new Date(now).toLocaleDateString('sv-SE'),
+    yesterday = new Date(now - 86400000).toLocaleDateString('sv-SE')
+  const chats = (api.history.status === 'ready' ? api.history.value : [])
     .filter(
       (c) =>
-        c.title.includes(query) &&
+        c.title.toLowerCase().includes(query.toLowerCase()) &&
+        (filter === 'all' || c.status === filter) &&
         (!timeRange ||
-          viewTime - new Date(c.updatedAt.replace(' ', 'T')).getTime() < timeRange * 86400000) &&
-        (filter === 'all' ||
-          (filter === 'pending' ? c.status === 'awaiting_op' : c.status !== 'awaiting_op')),
+          now - new Date(c.updated_at ?? c.created_at ?? '').getTime() < timeRange * 86400000),
     )
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const today = new Date(viewTime).toLocaleDateString('sv-SE'),
-    yesterday = new Date(viewTime - 86400000).toLocaleDateString('sv-SE')
+    .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''))
   const groups = [
-    { label: '今天', items: chats.filter((c) => c.updatedAt.startsWith(today)) },
-    { label: '昨天', items: chats.filter((c) => c.updatedAt.startsWith(yesterday)) },
+    { label: '今天', items: chats.filter((c) => dayKey(c.updated_at) === today) },
+    { label: '昨天', items: chats.filter((c) => dayKey(c.updated_at) === yesterday) },
     {
       label: '更早',
-      items: chats.filter(
-        (c) => !c.updatedAt.startsWith(today) && !c.updatedAt.startsWith(yesterday),
-      ),
+      items: chats.filter((c) => ![today, yesterday].includes(dayKey(c.updated_at))),
     },
   ].filter((group) => group.items.length)
-  const refOptions = [
-    ...project.versions
-      .slice(0, 1)
-      .map((v) => ({ value: `version:${v.id}`, label: `项目版本 · ${v.id}` })),
-    ...Object.values(project.library.testPoints).map((p) => ({
-      value: `case:${p.id}`,
-      label: `用例 · ${p.name} · r${p.revision}`,
-    })),
-    ...project.runs.map((r) => ({ value: `run:${r.id}`, label: `执行记录 · ${r.id}` })),
-  ]
+  function renderMessage(entry: AgentMessage) {
+    return (
+      <article key={entry.message_id} className={`ai-message ai-message-${entry.role}`}>
+        <span className="message-author">
+          {entry.role === 'user' ? '你' : entry.role === 'tool' ? '工具结果' : 'STSD 助手'}
+        </span>
+        {entry.role === 'tool' ? (
+          <Collapse
+            className="workflow-card"
+            items={[
+              {
+                key: entry.message_id,
+                label: `工具调用结果 · ${entry.tool_call_id ?? ''}`,
+                children: <pre className="approval-code">{entry.content}</pre>,
+              },
+            ]}
+          />
+        ) : (
+          <div className="ai-message-text">{entry.content}</div>
+        )}
+        {!!entry.references?.length && (
+          <div className="message-references">
+            {entry.references.map((ref, i) => (
+              <Tag
+                key={i}
+                icon={<LinkOutlined aria-hidden="true" />}
+                onClick={
+                  ref.kind === 'task_run' ? () => onReference(`run:${ref.target_id}`) : undefined
+                }
+              >
+                {referenceNames[ref.kind]} · {ref.target_id}
+                {ref.revision_ver ? ` · r${ref.revision_ver}` : ''}
+              </Tag>
+            ))}
+          </div>
+        )}
+        {!!entry.tool_calls?.length && (
+          <Collapse
+            className="workflow-card"
+            items={[
+              {
+                key: entry.message_id,
+                label: `工具调用 · ${entry.tool_calls.length} 项`,
+                children: entry.tool_calls.map((call) => (
+                  <div key={call.call_id}>
+                    <strong>{call.name}</strong>
+                    <pre className="approval-code">{call.arguments}</pre>
+                  </div>
+                )),
+              },
+            ]}
+          />
+        )}
+        {entry.role === 'assistant' && entry.content && (
+          <Button
+            type="text"
+            size="small"
+            icon={<CopyOutlined aria-hidden="true" />}
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(entry.content)
+                .then(() => message.success('已复制回复'))
+                .catch(() => message.error('浏览器不允许复制，请手动选择文本'))
+            }}
+          >
+            复制
+          </Button>
+        )}
+      </article>
+    )
+  }
   const composer = (
     <div className="ai-composer">
-      <div className="reference-chips">
-        {references.map((id) => (
-          <Tag closable key={id} onClose={() => setReferences((v) => v.filter((r) => r !== id))}>
-            {refOptions.find((o) => o.value === id)?.label ?? id}
-          </Tag>
-        ))}
-      </div>
       <Input.TextArea
         aria-label="AI 会话输入"
         value={input}
         onChange={(e) => setInput(e.target.value)}
+        disabled={api.busy}
         autoSize={{ minRows: 3, maxRows: 7 }}
         placeholder="描述需求，或从提示词配置开始…"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            void send()
+          }
+        }}
       />
       <div className="ai-composer-tools">
         <Select<string>
           aria-label="AI 提示词配置"
           variant="borderless"
+          disabled={api.busy}
           placeholder={
             <>
               <ThunderboltOutlined aria-hidden="true" /> 提示词配置
@@ -148,35 +223,34 @@ export default function AIPage({
           value={undefined}
           onChange={(id) => {
             const preset = preferences.promptTemplates.find((p) => p.id === id)
-            if (preset) setInput(preset.text.replace('{name}', '当前项目'))
+            if (preset) setInput(preset.text.replace('{name}', project.name))
           }}
           options={preferences.promptTemplates.map((p) => ({ value: p.id, label: p.name }))}
         />
-        <Select<string>
-          aria-label="AI 引用内容"
-          variant="borderless"
-          placeholder={
-            <>
-              <LinkOutlined aria-hidden="true" /> 引用内容
-            </>
-          }
-          value={undefined}
-          showSearch
-          optionFilterProp="label"
-          options={refOptions}
-          onChange={(id) => setReferences((v) => [...new Set([...v, id])])}
-        />
-        <Tooltip title="尚未连接模型服务，当前仅展示会话与工作流样式">
-          <Button
-            type="primary"
-            shape="circle"
-            aria-label="发送 AI 消息"
+        <Tooltip title="新增业务引用将在后续接入">
+          <Select
+            aria-label="AI 引用内容"
+            variant="borderless"
             disabled
-            icon={<ArrowUpOutlined aria-hidden="true" />}
+            placeholder={
+              <>
+                <LinkOutlined aria-hidden="true" /> 引用内容
+              </>
+            }
+            options={[]}
           />
         </Tooltip>
+        <Button
+          type="primary"
+          shape="circle"
+          aria-label="发送 AI 消息"
+          icon={<ArrowUpOutlined aria-hidden="true" />}
+          loading={api.busy}
+          disabled={blocked || !input.trim()}
+          onClick={() => void send()}
+        />
       </div>
-      <p className="muted ai-offline-note">未连接模型服务 · 输入内容仅用于界面演示</p>
+      {!actorId && <p className="muted ai-offline-note">请先登录后使用 AI 会话。</p>}
     </div>
   )
   return (
@@ -196,10 +270,24 @@ export default function AIPage({
             onClick={() => setCollapsed(!collapsed)}
           />
           {!collapsed && <strong>AI 会话</strong>}
+          {!collapsed && (
+            <Button
+              type="text"
+              aria-label="刷新会话列表"
+              disabled={api.busy}
+              icon={<ReloadOutlined aria-hidden="true" />}
+              onClick={api.refreshHistory}
+            />
+          )}
         </header>
         {!collapsed && (
           <>
-            <Button block icon={<PlusOutlined aria-hidden="true" />} onClick={create}>
+            <Button
+              block
+              icon={<PlusOutlined aria-hidden="true" />}
+              disabled={api.busy}
+              onClick={() => select('')}
+            >
               新建对话
             </Button>
             <Input
@@ -216,7 +304,8 @@ export default function AIPage({
               onChange={setFilter}
               options={[
                 { value: 'all', label: '全部状态' },
-                { value: 'pending', label: '待审批' },
+                { value: 'awaiting_op', label: '待审批' },
+                { value: 'running', label: '处理中' },
                 { value: 'idle', label: '已就绪' },
               ]}
             />
@@ -231,33 +320,51 @@ export default function AIPage({
               ]}
             />
             <div className="history-entries">
-              {groups.map((group) => (
-                <div className="history-group" key={group.label}>
-                  <span className="eyebrow">{group.label}</span>
-                  {group.items.map((c) => (
-                    <button
-                      key={c.id}
-                      className={c.id === chat?.id ? 'active' : ''}
-                      onClick={() => {
-                        setStore((s) => ({ ...s, activeId: c.id }))
-                        setInput('')
-                        setReferences([])
-                      }}
-                    >
-                      <strong>{c.title}</strong>
-                      <span>
-                        {c.updatedAt.slice(5, 16)}
-                        <i
-                          className={`chat-status ${c.status === 'awaiting_op' ? 'pending' : ''}`}
-                        />
-                        {c.status === 'awaiting_op' ? '待审批' : '已就绪'}
-                      </span>
-                    </button>
+              {api.history.status === 'loading' ? (
+                <Spin aria-label="正在读取会话列表" />
+              ) : api.history.status === 'error' ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title="读取会话列表失败"
+                  description={api.history.message}
+                  action={
+                    <Button size="small" onClick={api.refreshHistory}>
+                      重试
+                    </Button>
+                  }
+                />
+              ) : (
+                <>
+                  {groups.map((group) => (
+                    <div className="history-group" key={group.label}>
+                      <span className="eyebrow">{group.label}</span>
+                      {group.items.map((c) => (
+                        <button
+                          key={c.session_id}
+                          disabled={api.busy}
+                          className={c.session_id === api.activeId ? 'active' : ''}
+                          onClick={() => select(c.session_id)}
+                        >
+                          <strong>{c.title}</strong>
+                          <span>
+                            {dateLabel(c.updated_at)}
+                            <i
+                              className={`chat-status ${c.status === 'awaiting_op' ? 'pending' : c.status === 'running' ? 'running' : ''}`}
+                            />
+                            {statusNames[c.status]}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   ))}
-                </div>
-              ))}
-              {!chats.length && (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的会话" />
+                  {!chats.length && (
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      description={api.history.value.length ? '没有匹配的会话' : '当前项目暂无会话'}
+                    />
+                  )}
+                </>
               )}
             </div>
           </>
@@ -266,242 +373,151 @@ export default function AIPage({
       <section className="ai-conversation">
         <header className="ai-chat-heading">
           <div>
-            <h2>{chat?.title ?? '新对话'}</h2>
+            <h2>{chat?.title ?? (api.activeId ? '会话详情' : '新对话')}</h2>
             <span className="muted">
-              {chat?.status === 'awaiting_op' ? '有待审批的演示操作' : '项目会话 · 保存在此浏览器'}
+              {api.busy ? '正在接收回复' : chat ? statusNames[chat.status] : '当前项目的 AI 会话'}
             </span>
           </div>
           <div className="ai-chat-actions">
-            <Tag color={storageError ? 'warning' : 'default'}>
-              {storageError ? '暂未保存' : '本机保存'}
-            </Tag>
-            <Tooltip title="重命名会话">
-              <Button
-                type="text"
-                size="small"
-                aria-label="重命名会话"
-                disabled={!chat}
-                icon={<EditOutlined aria-hidden="true" />}
-                onClick={() => {
-                  if (chat) {
-                    setRename(chat)
-                    setNewName(chat.title)
-                  }
-                }}
-              />
+            <Tag>后端会话</Tag>
+            <Tooltip title="后端暂未提供会话重命名接口">
+              <span>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="重命名会话"
+                  disabled
+                  icon={<EditOutlined aria-hidden="true" />}
+                />
+              </span>
             </Tooltip>
-            <Tooltip title="删除会话">
-              <Button
-                type="text"
-                size="small"
-                aria-label="删除会话"
-                disabled={!chat}
-                icon={<DeleteOutlined aria-hidden="true" />}
-                onClick={() => {
-                  if (chat)
-                    modal.confirm({
-                      title: '删除这个本地会话？',
-                      content: chat.title,
-                      okButtonProps: { danger: true },
-                      onOk: () =>
-                        setStore((current) => {
-                          const remaining = current.conversations.filter((c) => c.id !== chat.id)
-                          return {
-                            ...current,
-                            conversations: remaining,
-                            activeId:
-                              current.activeId === chat.id
-                                ? (remaining[0]?.id ?? '')
-                                : current.activeId,
-                          }
-                        }),
-                    })
-                }}
-              />
+            <Tooltip title="后端暂未提供会话删除接口">
+              <span>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="删除会话"
+                  disabled
+                  icon={<DeleteOutlined aria-hidden="true" />}
+                />
+              </span>
             </Tooltip>
+            <Button
+              type="text"
+              size="small"
+              aria-label="刷新当前会话"
+              disabled={!api.activeId || api.busy}
+              icon={<ReloadOutlined aria-hidden="true" />}
+              onClick={api.refreshDetail}
+            />
           </div>
         </header>
-        {storageError && (
-          <Alert type="warning" showIcon title="会话暂未保存到浏览器，刷新后可能丢失。" />
+        {api.error && (
+          <Alert
+            className="ai-session-notice"
+            type="error"
+            showIcon
+            title="本轮请求失败"
+            description={api.error}
+          />
         )}
-        {chat?.messages.length ? (
+        {api.detail?.status === 'loading' && (
+          <Spin className="ai-session-notice" aria-label="正在读取会话详情" />
+        )}
+        {api.detail?.status === 'error' && (
+          <Alert
+            className="ai-session-notice"
+            type="error"
+            showIcon
+            title="读取会话详情失败"
+            description={api.detail.message}
+            action={
+              <Button size="small" onClick={api.refreshDetail}>
+                重试
+              </Button>
+            }
+          />
+        )}
+        {chat?.status === 'awaiting_op' && !api.busy && (
+          <Alert
+            className="ai-session-notice"
+            type="warning"
+            showIcon
+            title="当前会话有待审批操作；继续提问会作废尚未处理的操作。"
+          />
+        )}
+        {messages.length || api.pending || operations.length ? (
           <>
             <div className="ai-message-list">
-              {chat.messages.map((entry) => (
-                <article key={entry.id} className={`ai-message ai-message-${entry.role}`}>
-                  <span className="message-author">
-                    {entry.role === 'user' ? '你' : 'STSD 助手'}
-                  </span>
-                  <div className="ai-message-text">{entry.text}</div>
-                  {entry.references && (
-                    <div className="message-references">
-                      {entry.references.map((ref) => (
-                        <Tag key={ref} icon={<LinkOutlined aria-hidden="true" />}>
-                          {ref}
-                        </Tag>
+              {messages.map(renderMessage)}
+              {api.pending && (
+                <>
+                  {api.pending.prompt && (
+                    <article className="ai-message ai-message-user">
+                      <span className="message-author">你</span>
+                      <div className="ai-message-text">{api.pending.prompt}</div>
+                    </article>
+                  )}
+                  {(api.pending.answer || api.pending.thinking || api.pending.tools.length > 0) && (
+                    <article className="ai-message ai-message-assistant">
+                      <span className="message-author">STSD 助手</span>
+                      <div className="ai-message-text">{api.pending.answer}</div>
+                      {api.pending.thinking && (
+                        <Collapse
+                          className="workflow-card"
+                          items={[
+                            {
+                              key: 'thinking',
+                              label: '处理过程',
+                              children: (
+                                <div className="ai-message-text">{api.pending.thinking}</div>
+                              ),
+                            },
+                          ]}
+                        />
+                      )}
+                      {api.pending.tools.map((call) => (
+                        <Tag key={call.tool_call_id}>调用工具：{call.name}</Tag>
                       ))}
-                    </div>
+                    </article>
                   )}
-                  {entry.steps && (
-                    <Collapse
-                      className="workflow-card"
-                      defaultActiveKey={['workflow']}
-                      items={[
-                        {
-                          key: 'workflow',
-                          label: `处理过程 · ${entry.steps.length} 个步骤`,
-                          children: (
-                            <div className="workflow-steps">
-                              {entry.steps.map((step, i) => (
-                                <div key={i}>
-                                  <span
-                                    className={`step-number ${step.status === 'done' ? 'done' : ''}`}
-                                  >
-                                    {step.status === 'done' ? (
-                                      <CheckOutlined aria-hidden="true" />
-                                    ) : (
-                                      i + 1
-                                    )}
-                                  </span>
-                                  <div>
-                                    <strong>{step.name}</strong>
-                                    <p>{step.detail}</p>
-                                  </div>
-                                </div>
-                              ))}
-                              {entry.operation && (
-                                <Button
-                                  type="link"
-                                  onClick={() => setOperationId(entry.operation!.id)}
-                                >
-                                  查看断言改动 ·{' '}
-                                  {entry.operation.status === 'pending'
-                                    ? '待审批'
-                                    : entry.operation.status === 'approved'
-                                      ? '已批准'
-                                      : '已丢弃'}
-                                </Button>
-                              )}
-                            </div>
-                          ),
-                        },
-                      ]}
-                    />
-                  )}{' '}
-                  {entry.proposal && (
-                    <Button
-                      icon={<LinkOutlined aria-hidden="true" />}
-                      onClick={() => onReference(`case:${entry.proposal!.pointId}`)}
-                    >
-                      查看关联用例
-                    </Button>
-                  )}
-                  {entry.role === 'assistant' && (
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<CopyOutlined aria-hidden="true" />}
-                      onClick={() => {
-                        void navigator.clipboard
-                          .writeText(entry.text)
-                          .then(() => message.success('已复制回复'))
-                          .catch(() => message.error('浏览器不允许复制，请手动选择文本'))
-                      }}
-                    >
-                      复制
-                    </Button>
-                  )}
-                </article>
+                </>
+              )}
+              {operations.map((op) => (
+                <Button
+                  key={op.operation_id}
+                  type="link"
+                  onClick={() => setOperationId(op.operation_id)}
+                >
+                  {operationNames[op.kind] ?? op.kind} · {operationStatus(op)}
+                </Button>
               ))}
+              {api.busy && <Spin size="small" aria-label="正在生成回复" />}
+              <div ref={end} />
             </div>
             {composer}
           </>
+        ) : api.detail?.status === 'loading' || api.detail?.status === 'error' ? (
+          <div className="ai-empty">{composer}</div>
         ) : (
           <div className="ai-empty">
             <CatIcon />
-            <h1>
-              {
-                ['今天想一起梳理什么？', '从哪个想法开始验证？', '一起把下一步变清晰。'][
-                  (chat?.id ?? '').split('').reduce((sum, c) => sum + c.charCodeAt(0), 0) % 3
-                ]
-              }
-            </h1>
-            <p className="muted">从项目文档、用例或一次执行开始。</p>
+            <h1>今天想一起梳理什么？</h1>
+            <p className="muted">输入第一条消息后创建会话。</p>
             {composer}
           </div>
         )}
       </section>
-      <Drawer
-        title="补充返回结构断言 · 演示审批"
-        size={500}
-        open={!!operationId}
+      <AgentOperationDrawer
+        operation={operation}
         onClose={() => setOperationId('')}
-        footer={
-          <div className="approval-actions">
-            <Button
-              type="primary"
-              disabled={operation?.status !== 'pending'}
-              onClick={() => decide('approved')}
-            >
-              批准
-            </Button>
-            <Button
-              danger
-              disabled={operation?.status !== 'pending'}
-              onClick={() => decide('discarded')}
-            >
-              丢弃
-            </Button>
-          </div>
-        }
-      >
-        <Alert
-          type="info"
-          showIcon
-          title="这是预置会话中的演示操作"
-          description="可以查看改动并体验审批状态；本操作不调用模型，也不会修改项目用例。"
-        />
-        <h3>写入前</h3>
-        <pre className="approval-code">{formatJson(operation?.before)}</pre>
-        <h3>写入后</h3>
-        <pre className="approval-code">{formatJson(operation?.after)}</pre>
-        <Tag>
-          {operation?.status === 'pending'
-            ? '等待审批'
-            : operation?.status === 'approved'
-              ? '已批准'
-              : '已丢弃'}
-        </Tag>
-      </Drawer>
-      <Modal
-        title="重命名会话"
-        open={!!rename}
-        onCancel={() => setRename(null)}
-        okButtonProps={{ disabled: !newName.trim() }}
-        onOk={() => {
-          setStore((current) => ({
-            ...current,
-            conversations: current.conversations.map((c) =>
-              c.id === rename?.id ? { ...c, title: newName.trim() } : c,
-            ),
-          }))
-          setRename(null)
+        busy={api.busy}
+        canDecide={!!operation && api.canDecide(operation.operation_id)}
+        requestError={api.error}
+        onDecide={(id, decision) => {
+          void api.decide(id, decision)
         }}
-      >
-        <Input
-          aria-label="会话名称"
-          maxLength={40}
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-        />
-      </Modal>
+      />
     </div>
   )
-}
-function formatJson(text?: string) {
-  try {
-    return JSON.stringify(JSON.parse(text ?? ''), null, 2)
-  } catch {
-    return text ?? ''
-  }
 }

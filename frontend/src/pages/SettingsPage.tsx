@@ -1,15 +1,18 @@
 import { useState } from 'react'
 import { Alert, App, Button, Form, Input, Select, Switch, Tabs } from 'antd'
 import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons'
-import type { Account, Preferences } from '../types/platform'
+import type { Account, Preferences, ProjectWorkspace } from '../types/platform'
+type ModelDraft = { name: string; url: string; apiKey: string }
 export default function SettingsPage({
   account,
+  project,
   preferences,
   onPreferences,
   onLogin,
   onLogout,
 }: {
   account: Account | null
+  project?: Pick<ProjectWorkspace, 'id' | 'name'>
   preferences: Preferences
   onPreferences: (prefs: Preferences) => void
   onLogin: () => void
@@ -18,8 +21,20 @@ export default function SettingsPage({
   const [prompt, setPrompt] = useState(preferences.promptTemplates[0]?.id ?? ''),
     [name, setName] = useState<string>(),
     [text, setText] = useState<string>(),
+    [modelDrafts, setModelDrafts] = useState<Record<string, ModelDraft>>({}),
     { message } = App.useApp(),
     current = preferences.promptTemplates.find((p) => p.id === prompt)
+  const model = project ? modelDrafts[project.id] : undefined
+  function changeModel(field: keyof ModelDraft, value: string) {
+    if (!project) return
+    setModelDrafts((drafts) => ({
+      ...drafts,
+      [project.id]: {
+        ...(drafts[project.id] ?? { name: '', url: '', apiKey: '' }),
+        [field]: value,
+      },
+    }))
+  }
   return (
     <div className="settings-page">
       <div className="page-title-row">
@@ -40,11 +55,7 @@ export default function SettingsPage({
                 <div className="settings-section">
                   <h2>账户信息</h2>
                   {account ? (
-                    <Form
-                      name="account-settings"
-                      key={account.id}
-                      layout="vertical"
-                    >
+                    <Form name="account-settings" key={account.id} layout="vertical">
                       <Form.Item label="用户 ID" extra="他人添加你为项目成员时需要填写此 ID">
                         <Input className="readonly-id" value={account.id} readOnly />
                       </Form.Item>
@@ -66,9 +77,7 @@ export default function SettingsPage({
                       </Button>
                     </>
                   )}
-                  {account && (
-                    <p className="muted">账户资料由后端账号提供。</p>
-                  )}
+                  {account && <p className="muted">账户资料由后端账号提供。</p>}
                 </div>
               ),
             },
@@ -187,24 +196,51 @@ export default function SettingsPage({
                   >
                     保存提示词
                   </Button>
-                  <h2 className="model-heading">模型配置</h2>
-                  <Alert type="info" title="仅保存连接配置草稿，当前会话页没有连接模型服务。" />
+                  <h2 className="model-heading">项目模型配置</h2>
+                  <Alert
+                    type="info"
+                    showIcon
+                    title="模型配置接口尚未接入"
+                    description={
+                      project
+                        ? `当前项目：${project.name}。每个项目需要单独配置；此处填写内容暂不提交，也不会用于会话请求。`
+                        : '请先选择项目。'
+                    }
+                  />
                   <label>
                     模型名称
                     <Input
-                      value={preferences.modelName}
-                      onChange={(e) => onPreferences({ ...preferences, modelName: e.target.value })}
-                      placeholder="例如模型服务中的模型标识"
+                      aria-label="模型名称"
+                      value={model?.name ?? ''}
+                      disabled={!project}
+                      onChange={(e) => changeModel('name', e.target.value)}
+                      placeholder="填写服务方提供的模型标识"
                     />
                   </label>
                   <label>
                     服务地址
                     <Input
-                      value={preferences.modelUrl}
-                      onChange={(e) => onPreferences({ ...preferences, modelUrl: e.target.value })}
-                      placeholder="https://example.com/v1"
+                      aria-label="模型服务地址"
+                      value={model?.url ?? ''}
+                      disabled={!project}
+                      onChange={(e) => changeModel('url', e.target.value)}
+                      placeholder="模型 API 的 Base URL"
                     />
                   </label>
+                  <label>
+                    API 密钥
+                    <Input.Password
+                      aria-label="模型 API 密钥"
+                      value={model?.apiKey ?? ''}
+                      disabled={!project}
+                      autoComplete="new-password"
+                      onChange={(e) => changeModel('apiKey', e.target.value)}
+                      placeholder="请输入 API 密钥"
+                    />
+                  </label>
+                  <Button icon={<SaveOutlined aria-hidden="true" />} disabled>
+                    保存模型配置（尚未接入）
+                  </Button>
                 </div>
               ),
             },

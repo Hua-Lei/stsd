@@ -1294,6 +1294,16 @@
   font-size: 10px;
   margin: 12px 0 0;
 }
+.ai-session-notice {
+  margin: 12px 24px;
+  flex: none;
+}
+.chat-status.running {
+  background: #5689c6;
+}
+.model-heading {
+  margin-top: 35px !important;
+}
 .ai-empty {
   display: flex;
   flex: 1;
@@ -1380,9 +1390,6 @@
 }
 .settings-section > label > .ant-input {
   margin-top: 9px;
-}
-.model-heading {
-  margin-top: 35px !important;
 }
 .notification-heading {
   display: flex;

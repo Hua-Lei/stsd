@@ -82,8 +82,6 @@ export interface Preferences {
   notifyTasks: boolean
   notifyAI: boolean
   notifyUpdates: boolean
-  modelName: string
-  modelUrl: string
   promptTemplates: { id: string; name: string; text: string }[]
 }
 export interface PlatformState {

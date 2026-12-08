@@ -1,52 +1,48 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent } from 'react'
-import { App, Button, Input, Select, Tooltip } from 'antd'
+import { Alert, App, Button, Collapse, Input, Select, Spin, Tag, Tooltip } from 'antd'
 import {
-  ArrowUpOutlined,
-  CheckOutlined,
-  EditOutlined,
+  CopyOutlined,
   MinusOutlined,
   PlusOutlined,
   PushpinOutlined,
-  RobotOutlined,
+  ReloadOutlined,
   SendOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import presets from '../mock/assistant.json'
-import { updateConversations } from '../hooks/useConversations'
-import { now, pretty } from '../features/library/workspace'
-import type { TestPoint } from '../types/library'
-import type { AssistantMode, ChatMessage, Conversation, Proposal } from '../types/assistant'
+import { useAgentConversation } from '../features/agent/useAgentConversation'
+import { operationNames, operationStatus } from '../features/agent/presentation'
+import type { SessionView } from '../features/agent/types'
+import type { AssistantMode } from '../types/assistant'
+import type { Preferences } from '../types/platform'
+import AgentOperationDrawer from './AgentOperationDrawer'
 import { CatIcon } from './Icons'
-import { newConversation } from '../features/platform/conversations'
 
 interface Props {
-  projectId: string
+  projectId?: string
+  projectName?: string
+  actorId: string
+  prompts: Preferences['promptTemplates']
   allowDock?: boolean
-  onReply?: (title: string, conversationId: string) => void
-  point?: TestPoint
   mode: AssistantMode
   onMode: (mode: AssistantMode) => void
-  onWrite: (proposal: Proposal) => boolean
-  onUpdate: (id: string) => void
+  onReply?: (session: SessionView) => void
 }
 export default function Assistant({
   projectId,
+  projectName,
+  actorId,
+  prompts,
   allowDock = true,
-  point,
   mode,
   onMode,
-  onWrite,
-  onUpdate,
   onReply,
 }: Props) {
-  const { message, modal } = App.useApp()
-  const [conversation, setConversation] = useState<Conversation>(),
-    [storageError, setStorageError] = useState(false)
-  const currentSession = useRef<Conversation | undefined>(undefined)
+  const api = useAgentConversation(projectId ?? '', actorId, onReply)
+  const { message } = App.useApp()
   const [input, setInput] = useState(''),
     [preset, setPreset] = useState('free'),
-    [busy, setBusy] = useState<string[]>([])
+    [operationId, setOperationId] = useState('')
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null),
     [launcherPosition, setLauncherPosition] = useState<{ left: number; top: number } | null>(null),
     [launcherDragging, setLauncherDragging] = useState(false)
@@ -62,13 +58,15 @@ export default function Assistant({
     } | null>(null),
     suppressLauncherClick = useRef(false),
     end = useRef<HTMLDivElement>(null),
-    drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null),
-    timers = useRef<ReturnType<typeof setTimeout>[]>([])
-  const isBusy = !!conversation && busy.includes(conversation.id)
-  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+    drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
+  const chat = api.detail?.status === 'ready' ? api.detail.value : undefined
+  const operations = [...(chat?.operations ?? []), ...(api.pending?.operations ?? [])]
+  const operation = operations.find((op) => op.operation_id === operationId)
+  const blocked =
+    api.busy || !actorId || !projectId || (!!api.activeId && (!chat || chat.status === 'running'))
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [conversation?.messages.length, isBusy, mode])
+  }, [chat?.messages.length, api.pending?.answer, mode, api.busy])
   useEffect(() => {
     const clamp = () => {
       setPosition((current) =>
@@ -93,127 +91,18 @@ export default function Assistant({
     return () => window.removeEventListener('resize', clamp)
   }, [])
   function create() {
-    currentSession.current = undefined
-    setConversation(undefined)
+    if (api.busy) return
+    api.select('')
     setInput('')
     setPreset('free')
+    setOperationId('')
     if (mode === 'minimized') onMode('floating')
   }
-  // 浮窗只持有本次对话；写入归档供 AI 页查看，不恢复历史会话。
-  function saveSession(next: Conversation) {
-    currentSession.current = next
-    setConversation(next)
-    const saved = updateConversations(projectId, (current) => ({
-      ...current,
-      activeId: current.activeId || next.id,
-      conversations: current.conversations.some((c) => c.id === next.id)
-        ? current.conversations.map((c) => (c.id === next.id ? { ...next, title: c.title } : c))
-        : [next, ...current.conversations],
-    }))
-    setStorageError(!saved)
-  }
-  function append(id: string, entry: ChatMessage) {
-    if (currentSession.current?.id === id) {
-      const next = {
-        ...currentSession.current,
-        updatedAt: now(),
-        messages: [...currentSession.current.messages, entry],
-      }
-      currentSession.current = next
-      setConversation(next)
-    }
-    let appended = false
-    const saved = updateConversations(projectId, (current) => {
-      appended = current.conversations.some((c) => c.id === id)
-      return {
-        ...current,
-        conversations: current.conversations.map((c) =>
-          c.id === id ? { ...c, updatedAt: now(), messages: [...c.messages, entry] } : c,
-        ),
-      }
-    })
-    setStorageError(!saved)
-    if (appended && entry.role === 'assistant') onReply?.(entry.text.slice(0, 60), id)
-  }
-  function send() {
-    const text = input.trim()
-    if (!text || isBusy) return
-    const session = currentSession.current ?? newConversation()
-    const id = session.id,
-      snapshot = point ? structuredClone(point) : undefined,
-      selectedPreset = preset
-    saveSession({
-      ...session,
-      title:
-        session.messages.length === 0 ? text.replace(/请|「|」/g, '').slice(0, 18) : session.title,
-      updatedAt: now(),
-      messages: [...session.messages, { id: crypto.randomUUID(), role: 'user', text }],
-    })
-    setInput('')
-    setBusy((ids) => [...ids, id])
-    timers.current.push(
-      setTimeout(() => {
-        if (!snapshot)
-          append(id, {
-            id: crypto.randomUUID(),
-            role: 'assistant',
-            text: '请先在左侧选择一个用例，我会根据当前用例生成本地示例建议。',
-          })
-        else if (selectedPreset === 'review')
-          append(id, {
-            id: crypto.randomUUID(),
-            role: 'assistant',
-            text: `「${snapshot.name}」目前包含请求与响应断言。建议关注分页边界、空结果及错误响应。本条为本地预设审阅回复，不会修改用例。`,
-          })
-        else {
-          const json = structuredClone(snapshot.json),
-            assertions = Array.isArray(json.assertions) ? json.assertions : []
-          const assertion =
-            selectedPreset === 'error'
-              ? { field: 'error.message', type: 'string' }
-              : { field: 'data.total', type: 'number' }
-          json.assertions = assertions.some((item) => pretty(item) === pretty(assertion))
-            ? assertions
-            : [...assertions, assertion]
-          append(id, {
-            id: crypto.randomUUID(),
-            role: 'assistant',
-            text: `已为「${snapshot.name}」准备${selectedPreset === 'error' ? '错误响应' : '返回结构'}断言。你可以选择写入，并在用例上查看前后差异。`,
-            proposal: {
-              pointId: snapshot.id,
-              revision: snapshot.revision,
-              base: pretty(snapshot.json),
-              json,
-              name: snapshot.name,
-              frozen: snapshot.status === 'frozen',
-            },
-          })
-        }
-        setBusy((ids) => ids.filter((item) => item !== id))
-      }, 650),
-    )
-  }
-  function apply(entry: ChatMessage) {
-    if (!entry.proposal || !conversation) return
-    const write = () => {
-      if (onWrite(entry.proposal!)) {
-        saveSession({
-          ...conversation,
-          messages: conversation.messages.map((m) =>
-            m.id === entry.id ? { ...m, applied: true } : m,
-          ),
-        })
-        void message.success('已写入用例，更新提示点已出现')
-      }
-    }
-    if (entry.proposal.frozen)
-      modal.confirm({
-        title: '新建修订并写入？',
-        content: '此用例已冻结，将创建新的草稿修订，原冻结版本保持只读。',
-        okText: '新建修订并写入',
-        onOk: write,
-      })
-    else write()
+  async function send() {
+    const prompt = input.trim()
+    if (!prompt || blocked) return
+    const outcome = await api.send(prompt)
+    if (outcome.accepted) setInput('')
   }
   function pointerDown(event: PointerEvent<HTMLElement>) {
     if (mode !== 'floating' || (event.target as HTMLElement).closest('button, input, .ant-select'))
@@ -264,8 +153,8 @@ export default function Assistant({
   function launcherPointerMove(event: PointerEvent<HTMLButtonElement>) {
     const current = launcherDrag.current
     if (!current || current.pointerId !== event.pointerId) return
-    const dx = event.clientX - current.x
-    const dy = event.clientY - current.y
+    const dx = event.clientX - current.x,
+      dy = event.clientY - current.y
     if (!current.moved && Math.hypot(dx, dy) < 4) return
     current.moved = true
     setLauncherDragging(true)
@@ -310,7 +199,7 @@ export default function Assistant({
               <strong>用例助手</strong>
               <span>
                 <i className="online-dot" />
-                随时一起完善用例
+                当前项目的即时对话
               </span>
             </div>
             <div className="assistant-window-actions">
@@ -340,78 +229,159 @@ export default function Assistant({
             </div>
           </header>
           <div className="assistant-sessionbar">
-            <span className="session-title">{conversation?.title ?? '新对话'}</span>
+            <span className="session-title">{chat?.title ?? '新对话'}</span>
+            <Button
+              type="text"
+              size="small"
+              aria-label="刷新当前对话"
+              disabled={!api.activeId || api.busy}
+              icon={<ReloadOutlined aria-hidden="true" />}
+              onClick={api.refreshDetail}
+            />
             <Button
               type="text"
               size="small"
               aria-label="新建对话"
+              disabled={api.busy}
               icon={<PlusOutlined aria-hidden="true" />}
               onClick={create}
             />
           </div>
           <div className="assistant-context">
-            <FileContext name={point?.name} />
-            <span>{storageError ? '暂未保存' : '对话归档至 AI 页'}</span>
+            <span className="assistant-bound-case">
+              <span className="context-dot" />
+              {projectName ?? '尚未选择项目'}
+            </span>
+            <span>历史记录在 AI 页查看</span>
           </div>
           <div className="chat-messages">
-            {!conversation?.messages.length && (
+            {api.error && (
+              <Alert type="error" showIcon title="本轮请求失败" description={api.error} />
+            )}
+            {api.detail?.status === 'loading' && <Spin aria-label="正在回读当前对话" />}
+            {api.detail?.status === 'error' && (
+              <Alert
+                type="error"
+                showIcon
+                title="当前对话回读失败"
+                description={api.detail.message}
+                action={
+                  <Button size="small" onClick={api.refreshDetail}>
+                    重试
+                  </Button>
+                }
+              />
+            )}
+            {chat?.status === 'awaiting_op' && !api.busy && (
+              <Alert type="warning" showIcon title="当前有待审批操作，继续提问会作废未处理操作。" />
+            )}
+            {!chat?.messages.length && !api.pending && !api.activeId && (
               <div className="assistant-welcome">
                 <CatIcon />
                 <h3>从一个想法开始</h3>
-                <p>
-                  一起检查请求、补充断言，
-                  <br />
-                  让每个用例更完整。
-                </p>
-                <button
-                  onClick={() => {
-                    setPreset('complete')
-                    setInput(presets.presets[0].text.replace('{name}', point?.name ?? '当前用例'))
-                  }}
-                >
-                  <ThunderboltOutlined aria-hidden="true" />
-                  补充当前用例的断言 <ArrowUpOutlined aria-hidden="true" />
-                </button>
+                <p>输入需求，或选择已配置的提示词。</p>
               </div>
             )}
-            {conversation?.messages.map((entry) => (
-              <div key={entry.id} className={`chat-message chat-${entry.role}`}>
-                <span className="message-author">{entry.role === 'user' ? '你' : '用例助手'}</span>
-                <p>{entry.text}</p>
-                {entry.proposal && (
-                  <div className="proposal-card">
-                    <CodeProposal />
-                    <span>
-                      {entry.proposal.name} · r{entry.proposal.revision}
-                    </span>
-                    {entry.applied ? (
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<CheckOutlined aria-hidden="true" />}
-                        onClick={() => onUpdate(entry.proposal!.pointId)}
-                      >
-                        查看写入更新
-                      </Button>
-                    ) : (
-                      <Button
-                        size="small"
-                        icon={<EditOutlined aria-hidden="true" />}
-                        onClick={() => apply(entry)}
-                      >
-                        {entry.proposal.frozen ? '新建修订并写入' : '写入当前用例'}
-                      </Button>
-                    )}
-                  </div>
+            {chat?.messages.map((entry) => (
+              <div key={entry.message_id} className={`chat-message chat-${entry.role}`}>
+                <span className="message-author">
+                  {entry.role === 'user' ? '你' : entry.role === 'tool' ? '工具结果' : 'STSD 助手'}
+                </span>
+                {entry.role === 'tool' ? (
+                  <Collapse
+                    size="small"
+                    items={[
+                      {
+                        key: entry.message_id,
+                        label: `工具结果 · ${entry.tool_call_id ?? ''}`,
+                        children: <pre className="approval-code">{entry.content}</pre>,
+                      },
+                    ]}
+                  />
+                ) : (
+                  <p>{entry.content}</p>
+                )}
+                {!!entry.tool_calls?.length && (
+                  <Collapse
+                    size="small"
+                    items={[
+                      {
+                        key: entry.message_id,
+                        label: `工具调用 · ${entry.tool_calls.length} 项`,
+                        children: entry.tool_calls.map((call) => (
+                          <div key={call.call_id}>
+                            <strong>{call.name}</strong>
+                            <pre className="approval-code">{call.arguments}</pre>
+                          </div>
+                        )),
+                      },
+                    ]}
+                  />
+                )}
+                {entry.role === 'assistant' && entry.content && (
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<CopyOutlined aria-hidden="true" />}
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(entry.content)
+                        .then(() => message.success('已复制回复'))
+                        .catch(() => message.error('复制失败，请手动选择文本'))
+                    }}
+                  >
+                    复制
+                  </Button>
                 )}
               </div>
             ))}
-            {isBusy && (
+            {api.pending && (
+              <>
+                {api.pending.prompt && (
+                  <div className="chat-message chat-user">
+                    <span className="message-author">你</span>
+                    <p>{api.pending.prompt}</p>
+                  </div>
+                )}
+                {api.pending.answer && (
+                  <div className="chat-message chat-assistant">
+                    <span className="message-author">STSD 助手</span>
+                    <p>{api.pending.answer}</p>
+                  </div>
+                )}
+                {api.pending.thinking && (
+                  <Collapse
+                    size="small"
+                    items={[
+                      {
+                        key: 'thinking',
+                        label: '处理过程',
+                        children: <div className="ai-message-text">{api.pending.thinking}</div>,
+                      },
+                    ]}
+                  />
+                )}
+                {api.pending.tools.map((call) => (
+                  <Tag key={call.tool_call_id}>调用工具：{call.name}</Tag>
+                ))}
+              </>
+            )}
+            {operations.map((op) => (
+              <Button
+                key={op.operation_id}
+                size="small"
+                type="link"
+                onClick={() => setOperationId(op.operation_id)}
+              >
+                {operationNames[op.kind] ?? op.kind} · {operationStatus(op)}
+              </Button>
+            ))}
+            {api.busy && (
               <div className="assistant-thinking">
                 <i />
                 <i />
                 <i />
-                <span>正在准备示例建议</span>
+                <span>正在处理请求</span>
               </div>
             )}
             <div ref={end} />
@@ -425,14 +395,15 @@ export default function Assistant({
                 size="small"
                 aria-label="提示词配置"
                 value={preset}
+                disabled={api.busy}
                 options={[
                   { value: 'free', label: '自由输入' },
-                  ...presets.presets.map((p) => ({ value: p.id, label: p.name })),
+                  ...prompts.map((p) => ({ value: p.id, label: p.name })),
                 ]}
                 onChange={(id) => {
                   setPreset(id)
-                  const found = presets.presets.find((p) => p.id === id)
-                  if (found) setInput(found.text.replace('{name}', point?.name ?? '当前用例'))
+                  const found = prompts.find((p) => p.id === id)
+                  if (found) setInput(found.text.replace('{name}', projectName ?? '当前项目'))
                 }}
               />
             </div>
@@ -441,12 +412,13 @@ export default function Assistant({
                 aria-label="输入助手消息"
                 autoSize={{ minRows: 2, maxRows: 5 }}
                 value={input}
+                disabled={api.busy}
                 placeholder="输入需求，或选择提示词配置…"
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault()
-                    send()
+                    void send()
                   }
                 }}
               />
@@ -456,18 +428,21 @@ export default function Assistant({
                   type="primary"
                   size="small"
                   aria-label="发送助手消息"
-                  loading={isBusy}
-                  disabled={!input.trim()}
+                  loading={api.busy}
+                  disabled={blocked || !input.trim()}
                   icon={<SendOutlined aria-hidden="true" />}
-                  onClick={send}
+                  onClick={() => void send()}
                 >
                   发送
                 </Button>
               </div>
             </div>
             <p className="assistant-disclaimer">
-              <RobotOutlined aria-hidden="true" />
-              本地演示回复，不调用模型服务
+              {!actorId
+                ? '请先登录后使用 AI 会话。'
+                : !projectId
+                  ? '请先选择项目。'
+                  : '发送后保存到后端，历史记录在 AI 页查看。'}
             </p>
           </div>
         </section>
@@ -512,22 +487,26 @@ export default function Assistant({
           </button>
         </Tooltip>
         <Tooltip title="新建对话">
-          <button className="cat-plus" aria-label="小猫新建对话" onClick={create}>
+          <button
+            className="cat-plus"
+            aria-label="小猫新建对话"
+            disabled={api.busy}
+            onClick={create}
+          >
             <PlusOutlined aria-hidden="true" />
           </button>
         </Tooltip>
       </div>
+      <AgentOperationDrawer
+        operation={operation}
+        onClose={() => setOperationId('')}
+        busy={api.busy}
+        canDecide={!!operation && api.canDecide(operation.operation_id)}
+        requestError={api.error}
+        onDecide={(id, decision) => {
+          void api.decide(id, decision)
+        }}
+      />
     </>
   )
-}
-function FileContext({ name }: { name?: string }) {
-  return (
-    <span className="assistant-bound-case">
-      <span className="context-dot" />
-      {name ?? '尚未选择用例'}
-    </span>
-  )
-}
-function CodeProposal() {
-  return <span className="code-proposal-icon">{'{}'}</span>
 }

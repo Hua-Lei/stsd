@@ -20,15 +20,25 @@ import {
   type LLMProtocol,
 } from '../features/platform/llm'
 import type { Account, Preferences } from '../types/platform'
-type LLMForm = { protocol: LLMProtocol; model: string; baseUrl: string; maxTokens: number | null }
+type LLMForm = {
+  protocol: LLMProtocol
+  model: string
+  baseUrl: string
+  maxTokens: number | null
+  timeout: number | null
+}
 export default function SettingsPage({
   account,
+  projectId,
+  actorId,
   preferences,
   onPreferences,
   onLogin,
   onLogout,
 }: {
   account: Account | null
+  projectId: string
+  actorId: string
   preferences: Preferences
   onPreferences: (prefs: Preferences) => void
   onLogin: () => void
@@ -45,6 +55,7 @@ export default function SettingsPage({
       model: '',
       baseUrl: '',
       maxTokens: 4096,
+      timeout: 180,
     }),
     [apiKey, setApiKey] = useState(''),
     [clearKey, setClearKey] = useState(false),
@@ -61,21 +72,31 @@ export default function SettingsPage({
       model: value.model,
       baseUrl: value.base_url ?? '',
       maxTokens: value.max_tokens,
+      timeout: value.timeout,
     })
     setApiKey('')
     setClearKey(false)
   }, [])
-  const fieldsDisabled = llmStatus !== 'ready' || llmSaving
+  const canConfigure = Boolean(projectId && actorId)
+  const fieldsDisabled = !canConfigure || llmStatus !== 'ready' || llmSaving
   const validTokens =
     llmForm.protocol !== 'anthropic' ||
     (llmForm.maxTokens !== null && Number.isInteger(llmForm.maxTokens) && llmForm.maxTokens > 0)
+  const validTimeout =
+    llmForm.timeout !== null && Number.isFinite(llmForm.timeout) && llmForm.timeout > 0
+  const validForm = validTokens && validTimeout
 
   useEffect(() => {
+    if (!canConfigure) {
+      // oxlint-disable-next-line react/set-state-in-effect
+      setLlm(null)
+      return
+    }
     const controller = new AbortController()
     // oxlint-disable-next-line react/set-state-in-effect
     setLlmStatus('loading')
     setLlmError(null)
-    getLLMConfig({ signal: controller.signal })
+    getLLMConfig(projectId, actorId, { signal: controller.signal })
       .then((value) => {
         if (controller.signal.aborted) return
         applyConfig(value)
@@ -87,11 +108,11 @@ export default function SettingsPage({
         setLlmError(error instanceof Error ? error.message : '读取模型配置失败')
       })
     return () => controller.abort()
-  }, [llmReload, applyConfig])
+  }, [canConfigure, projectId, actorId, llmReload, applyConfig])
   useEffect(() => () => saving.current?.abort(), [])
 
   const saveLLMConfig = async () => {
-    if (saveLock.current || fieldsDisabled || !validTokens) return
+    if (saveLock.current || fieldsDisabled || !validForm) return
     saveLock.current = true
     const controller = new AbortController()
     saving.current = controller
@@ -99,18 +120,21 @@ export default function SettingsPage({
     setLlmError(null)
     try {
       const value = await updateLLMConfig(
+        projectId,
         {
           protocol: llmForm.protocol,
           model: llmForm.model.trim(),
           base_url: llmForm.baseUrl.trim() || null,
           ...(clearKey ? { api_key: '' } : apiKey.trim() ? { api_key: apiKey.trim() } : {}),
           ...(llmForm.protocol === 'anthropic' ? { max_tokens: llmForm.maxTokens! } : {}),
+          timeout: llmForm.timeout!,
         },
+        actorId,
         { signal: controller.signal },
       )
       if (controller.signal.aborted) return
       applyConfig(value)
-      void message.success('平台共用模型配置已保存')
+      void message.success('当前项目的模型配置已保存')
     } catch (error) {
       if (!controller.signal.aborted)
         setLlmError(error instanceof Error ? error.message : '保存模型配置失败')
@@ -281,14 +305,24 @@ export default function SettingsPage({
                   >
                     保存提示词
                   </Button>
-                  <h2 className="model-heading">平台共用模型配置</h2>
+                  <h2 className="model-heading">当前项目的模型配置</h2>
+                  {!canConfigure && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title="先选择后端项目并登录"
+                      description="模型配置按项目和登录账号分别保存，示例项目与游客身份不适用。"
+                    />
+                  )}
                   <Alert
                     type="info"
                     showIcon
-                    title="所有用户和项目共用此配置"
-                    description="保存到服务端后，后续模型调用使用新配置。密钥不会返回原文；保存配置不代表已验证模型连接。"
+                    title="只对当前项目与当前登录账号生效"
+                    description="保存到服务端后，该成员在该项目的后续模型调用使用新配置。密钥不会返回原文；保存配置不代表已验证模型连接。"
                   />
-                  {llmStatus === 'loading' && <Spin aria-label="正在读取模型配置" />}
+                  {canConfigure && llmStatus === 'loading' && (
+                    <Spin aria-label="正在读取模型配置" />
+                  )}
                   {llmError && (
                     <Alert
                       type="error"
@@ -385,11 +419,23 @@ export default function SettingsPage({
                       />
                     </label>
                   )}
+                  <label>
+                    请求超时（秒）
+                    <InputNumber
+                      aria-label="请求超时秒数"
+                      min={1}
+                      precision={0}
+                      disabled={fieldsDisabled}
+                      status={validTimeout ? undefined : 'error'}
+                      value={llmForm.timeout}
+                      onChange={(value) => setLlmForm((form) => ({ ...form, timeout: value }))}
+                    />
+                  </label>
                   <Button
                     type="primary"
                     icon={<SaveOutlined aria-hidden="true" />}
                     loading={llmSaving}
-                    disabled={fieldsDisabled || !validTokens}
+                    disabled={fieldsDisabled || !validForm}
                     onClick={() => void saveLLMConfig()}
                   >
                     保存模型配置

@@ -134,6 +134,11 @@ class AnthropicCompatibleClient:
         except LLMProviderError:
             raise
         except Exception as exc:
+            if _timed_out(exc):
+                raise LLMProviderError(
+                    f'LLM request timed out after {self._timeout:g}s; '
+                    'increase the request timeout'
+                ) from exc
             raise LLMProviderError(f'LLM stream failed: {exc}') from exc
         yield LLMCompleted(
             text=''.join(text_parts),
@@ -320,3 +325,7 @@ def _tool_calls(
 def _snippet(text: str) -> str:
     compact = (text or '').strip().replace('\n', ' ')
     return compact[:_ERROR_SNIPPET] if compact else '(empty response)'
+
+
+def _timed_out(exc: Exception) -> bool:
+    return isinstance(exc, TimeoutError) or 'Timeout' in type(exc).__name__

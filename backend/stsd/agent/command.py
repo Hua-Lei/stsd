@@ -56,18 +56,29 @@ class DiscardOperation:
 # 配置
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
+class GetLLMConfig:
+    '''读取某个项目成员自己的模型连接配置。'''
+
+    project_id: str
+    actor_id: str
+
+
+@dataclass(frozen=True)
 class UpdateLLMConfig:
-    '''更新模型连接配置。
+    '''更新某个项目成员自己的模型连接配置。
 
     ``api_key`` 为 ``None`` 时保留服务端已保存的密钥，空字符串表示清除；
-    ``max_tokens`` 为 ``None`` 时保留当前值。
+    ``max_tokens`` / ``timeout`` 为 ``None`` 时保留当前值。
     '''
 
+    project_id: str
+    actor_id: str
     protocol: str = 'openai'
     model: str = ''
     base_url: str | None = None
     api_key: str | None = None
     max_tokens: int | None = None
+    timeout: float | None = None
 
 
 # ---------------------------------------------------------------------------

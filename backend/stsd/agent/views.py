@@ -82,6 +82,7 @@ class SessionSummary:
 class LLMConfigView:
     '''模型连接配置的读模型；密钥只给出是否设置与末四位。'''
 
+    project_id: str
     protocol: str
     model: str
     base_url: str | None
@@ -144,9 +145,12 @@ def session_summary(session: SessionState) -> SessionSummary:
     )
 
 
-def llm_config_view(config: LLMConnectionConfig) -> LLMConfigView:
+def llm_config_view(
+    config: LLMConnectionConfig, *, project_id: str = ''
+) -> LLMConfigView:
     api_key = config.api_key or ''
     return LLMConfigView(
+        project_id=project_id,
         protocol=config.protocol,
         model=config.model,
         base_url=config.base_url,

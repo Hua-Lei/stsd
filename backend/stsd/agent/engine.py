@@ -110,7 +110,11 @@ class AgentLoopEngine:
             messages = context_module.build_llm_messages(state, prepared)
             for _step in range(deps.settings.max_steps):
                 completed = yield from _stream_model_step(
-                    deps, messages, llm_tools
+                    deps,
+                    messages,
+                    llm_tools,
+                    project_id=state.project_id,
+                    actor_id=state.actor_id,
                 )
                 model_turn = ModelTurn(
                     text=completed.text,
@@ -389,13 +393,21 @@ def _stream_model_step(
     deps: AgentDeps,
     messages: list[LLMMessage],
     tools_spec: tuple[LLMToolSpec, ...],
+    *,
+    project_id: str,
+    actor_id: str,
 ) -> Generator[AgentEvent, None, LLMCompleted]:
     '''消费一轮模型流，把增量转成流事件，返回本轮完成信息。'''
 
     completed: LLMCompleted | None = None
     text_parts: list[str] = []
     for event in deps.llm.stream(
-        LLMRequest(messages=tuple(messages), tools=tools_spec)
+        LLMRequest(
+            messages=tuple(messages),
+            tools=tools_spec,
+            project_id=project_id,
+            actor_id=actor_id,
+        )
     ):
         if isinstance(event, LLMThinkingDelta):
             yield ThinkingDelta(delta=event.delta)

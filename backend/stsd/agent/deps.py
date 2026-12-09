@@ -24,7 +24,7 @@ from stsd.agent.ports import (
 class AgentSettings:
     '''一轮模型循环与上下文装配的阈值。'''
 
-    max_steps: int = 6
+    max_steps: int = 10
     inline_reference_limit: int = 5
     docs_char_limit: int = 20_000
     tool_output_char_limit: int = 4_000

@@ -58,7 +58,7 @@ class LLMSettings(BaseSettings):
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str = ''
-    llm_timeout: float = 60.0
+    llm_timeout: float = 180.0
     llm_max_tokens: int = 4096
     llm_config_path: str = '.stsd/llm.json'
 

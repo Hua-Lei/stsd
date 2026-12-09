@@ -17,6 +17,7 @@ from stsd.agent.command import (
     ApproveOperation,
     Chat,
     DiscardOperation,
+    GetLLMConfig,
     GetSession,
     ListSessions,
     StartSession,
@@ -47,7 +48,7 @@ class AgentApp:
     discard_operation_stream: Callable[[DiscardOperation], SessionTurn]
     get_session: Callable[[GetSession], SessionView]
     list_sessions: Callable[[ListSessions], list[SessionSummary]]
-    get_llm_config: Callable[[], LLMConfigView]
+    get_llm_config: Callable[[GetLLMConfig], LLMConfigView]
     update_llm_config: Callable[[UpdateLLMConfig], LLMConfigView]
 
 
@@ -62,12 +63,17 @@ def build_agent_app(
     service = AgentService(deps, store)
     config_store = llm_config or LLMConfigStore()
 
-    def get_llm_config() -> LLMConfigView:
-        return llm_config_view(config_store.read())
+    def get_llm_config(command: GetLLMConfig) -> LLMConfigView:
+        return llm_config_view(
+            config_store.read(command.project_id, command.actor_id),
+            project_id=command.project_id,
+        )
 
     def update_llm_config(command: UpdateLLMConfig) -> LLMConfigView:
-        current = config_store.read()
+        current = config_store.read(command.project_id, command.actor_id)
         updated = config_store.update(
+            command.project_id,
+            command.actor_id,
             LLMConnectionConfig(
                 protocol=command.protocol,
                 model=command.model,
@@ -77,15 +83,19 @@ def build_agent_app(
                     if command.api_key is None
                     else command.api_key
                 ),
-                timeout=current.timeout,
+                timeout=(
+                    current.timeout
+                    if command.timeout is None
+                    else command.timeout
+                ),
                 max_tokens=(
                     current.max_tokens
                     if command.max_tokens is None
                     else command.max_tokens
                 ),
-            )
+            ),
         )
-        return llm_config_view(updated)
+        return llm_config_view(updated, project_id=command.project_id)
 
     return AgentApp(
         start_session=service.start_session,

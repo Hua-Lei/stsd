@@ -61,10 +61,12 @@ class LLMToolSpec:
 
 @dataclass(frozen=True)
 class LLMRequest:
-    '''一次模型请求：完整消息上下文与可用工具。'''
+    '''一次模型请求：完整消息上下文、可用工具与所属会话作用域。'''
 
     messages: tuple[LLMMessage, ...]
     tools: tuple[LLMToolSpec, ...]
+    project_id: str = ''
+    actor_id: str = ''
 
 
 @dataclass(frozen=True)

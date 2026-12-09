@@ -1144,7 +1144,7 @@
   display: block;
   margin: 0 0 5px 3px;
 }
-.chat-message p {
+.chat-message > p {
   font-size: 11px;
   line-height: 1.9;
   margin: 0;
@@ -1574,7 +1574,7 @@
 .editor-statusbar {
   padding-right: 75px;
 }
-.chat-message p {
+.chat-message > p {
   font-size: 12px;
   color: var(--text-body);
 }

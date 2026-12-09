@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { listSessions } from './api'
 import { errorText, useAgentConversation, type Load } from './useAgentConversation'
+import { markAgentRead } from './unread'
 import { useAgentUpdates } from './updates'
-import type { SessionSummary, SessionView } from './types'
+import type { ContextReference, SessionSummary, SessionView } from './types'
 
 /** 仅 AI 会话页加载历史；即时浮窗直接使用单会话 hook。 */
 export function useAgentSessions(
@@ -20,9 +21,10 @@ export function useAgentSessions(
   useEffect(() => {
     if (initialId) {
       selected.current = true
+      markAgentRead(projectId, actorId, initialId)
       selectConversation(initialId)
     }
-  }, [initialId, selectConversation])
+  }, [initialId, projectId, actorId, selectConversation])
   useEffect(() => {
     const controller = new AbortController()
     // oxlint-disable-next-line react/set-state-in-effect
@@ -49,11 +51,12 @@ export function useAgentSessions(
     history,
     select(id: string) {
       selected.current = true
+      markAgentRead(projectId, actorId, id)
       conversation.select(id)
     },
-    send(prompt: string) {
+    send(prompt: string, references: ContextReference[] = []) {
       selected.current = true
-      return conversation.send(prompt)
+      return conversation.send(prompt, references)
     },
     refreshHistory() {
       setReload((n) => n + 1)

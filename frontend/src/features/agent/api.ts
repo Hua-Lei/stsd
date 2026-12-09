@@ -1,5 +1,5 @@
 import { ApiError, request } from '../../api/http'
-import type { AgentEvent, SessionSummary, SessionView } from './types'
+import type { AgentEvent, ContextReference, SessionSummary, SessionView } from './types'
 
 function requireActor(actorId: string) {
   if (!actorId.trim()) throw new ApiError('请先登录后使用 AI 会话。', { code: 'ACTOR_REQUIRED' })
@@ -47,11 +47,16 @@ interface StreamRequest {
   signal: AbortSignal
   onEvent: (event: AgentEvent) => void
 }
-export function sendMessage(args: StreamRequest & { prompt: string }) {
+export function sendMessage(
+  args: StreamRequest & { prompt: string; references?: ContextReference[] },
+) {
   const path = args.sessionId
     ? `/agent/sessions/${encodeURIComponent(args.sessionId)}/chat`
     : `/projects/${encodeURIComponent(args.projectId)}/agent/sessions`
-  return streamTurn(path, args, { prompt: args.prompt, references: [] })
+  return streamTurn(path, args, {
+    prompt: args.prompt,
+    references: args.references ?? [],
+  })
 }
 export type OperationDecision = 'approve' | 'discard'
 export function decideOperation(

@@ -3,6 +3,7 @@ import type { CSSProperties, PointerEvent } from 'react'
 import { Alert, App, Button, Collapse, Input, Select, Spin, Tag, Tooltip } from 'antd'
 import {
   CopyOutlined,
+  LinkOutlined,
   MinusOutlined,
   PlusOutlined,
   PushpinOutlined,
@@ -12,11 +13,23 @@ import {
 } from '@ant-design/icons'
 import { useAgentConversation } from '../features/agent/useAgentConversation'
 import { operationNames, operationStatus } from '../features/agent/presentation'
-import type { SessionView } from '../features/agent/types'
+import ReferencePicker from '../features/agent/ReferencePicker'
+import ReferenceTag from '../features/agent/ReferenceTag'
+import {
+  contextReferenceKey,
+  pickedReferenceKey,
+  pickedReferenceTitle,
+  toContextReference,
+  type PickedReference,
+} from '../features/agent/references'
+import type { AgentMessage, SessionView } from '../features/agent/types'
+import { markAgentRead, useAgentFocus, useDocumentVisible } from '../features/agent/unread'
+import WorkflowStep from '../features/agent/WorkflowStep'
 import type { AssistantMode } from '../types/assistant'
 import type { Preferences } from '../types/platform'
 import AgentOperationDrawer from './AgentOperationDrawer'
 import { CatIcon } from './Icons'
+import MarkdownText from './MarkdownText'
 
 interface Props {
   projectId?: string
@@ -42,7 +55,16 @@ export default function Assistant({
   const { message } = App.useApp()
   const [input, setInput] = useState(''),
     [preset, setPreset] = useState('free'),
-    [operationId, setOperationId] = useState('')
+    [references, setReferences] = useState<PickedReference[]>([]),
+    [operationId, setOperationId] = useState(''),
+    [sentAt, setSentAt] = useState(0)
+  const pendingUser = useRef<HTMLDivElement>(null)
+  const visible = useDocumentVisible()
+  useAgentFocus(projectId ?? '', actorId, api.activeId, visible && mode !== 'minimized')
+  useEffect(() => {
+    if (mode !== 'minimized' && projectId && actorId && api.activeId)
+      markAgentRead(projectId, actorId, api.activeId)
+  }, [mode, projectId, actorId, api.activeId])
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null),
     [launcherPosition, setLauncherPosition] = useState<{ left: number; top: number } | null>(null),
     [launcherDragging, setLauncherDragging] = useState(false)
@@ -57,16 +79,21 @@ export default function Assistant({
       moved: boolean
     } | null>(null),
     suppressLauncherClick = useRef(false),
-    end = useRef<HTMLDivElement>(null),
     drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
   const chat = api.detail?.status === 'ready' ? api.detail.value : undefined
+  const messages = chat?.messages ?? []
+  const toolResults = new Map<string, string>()
+  for (const entry of messages)
+    if (entry.role === 'tool' && entry.tool_call_id)
+      toolResults.set(entry.tool_call_id, entry.content)
   const operations = [...(chat?.operations ?? []), ...(api.pending?.operations ?? [])]
   const operation = operations.find((op) => op.operation_id === operationId)
   const blocked =
     api.busy || !actorId || !projectId || (!!api.activeId && (!chat || chat.status === 'running'))
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [chat?.messages.length, api.pending?.answer, mode, api.busy])
+    if (!sentAt || !api.pending?.prompt) return
+    pendingUser.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }, [sentAt, api.pending?.prompt])
   useEffect(() => {
     const clamp = () => {
       setPosition((current) =>
@@ -95,14 +122,81 @@ export default function Assistant({
     api.select('')
     setInput('')
     setPreset('free')
+    setReferences([])
     setOperationId('')
     if (mode === 'minimized') onMode('floating')
   }
   async function send() {
-    const prompt = input.trim()
+    const originalInput = input
+    const prompt = originalInput.trim()
     if (!prompt || blocked) return
-    const outcome = await api.send(prompt)
-    if (outcome.accepted) setInput('')
+    const sentReferences = references
+    setInput('')
+    setReferences([])
+    setSentAt((value) => value + 1)
+    const outcome = await api.send(prompt, sentReferences.map(toContextReference))
+    if (!outcome.accepted) {
+      setInput(originalInput)
+      setReferences(sentReferences)
+    }
+  }
+  function renderEntry(entry: AgentMessage) {
+    if (entry.role === 'tool') return null
+    const toolCalls = entry.tool_calls ?? []
+    if (entry.role === 'assistant' && !entry.content && !toolCalls.length) return null
+    const workflowOnly = entry.role === 'assistant' && !entry.content && toolCalls.length > 0
+    return (
+      <div
+        key={entry.message_id}
+        className={`chat-message chat-${entry.role}${workflowOnly ? ' chat-workflow' : ''}`}
+      >
+        {entry.role === 'assistant' ? (
+          entry.content ? (
+            <MarkdownText className="assistant-markdown" text={entry.content} />
+          ) : null
+        ) : (
+          <p>{entry.content}</p>
+        )}
+        {!!entry.references?.length && (
+          <div className="message-references">
+            {entry.references.map((reference, index) => (
+              <ReferenceTag
+                key={`${contextReferenceKey(reference)}-${index}`}
+                projectId={projectId ?? ''}
+                reference={reference}
+              />
+            ))}
+          </div>
+        )}
+        {!!toolCalls.length && (
+          <div className="ai-workflow-steps">
+            {toolCalls.map((call) => (
+              <WorkflowStep
+                key={call.call_id}
+                name={call.name}
+                arguments={call.arguments}
+                result={toolResults.get(call.call_id)}
+              />
+            ))}
+          </div>
+        )}
+        {entry.role === 'assistant' && entry.content && (
+          <Button
+            type="text"
+            size="small"
+            icon={<CopyOutlined aria-hidden="true" />}
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(entry.content)
+                .then(() => message.success('已复制回复'))
+                .catch(() => message.error('复制失败，请手动选择文本'))
+            }}
+          >
+            复制
+          </Button>
+        )}
+      </div>
+    )
   }
   function pointerDown(event: PointerEvent<HTMLElement>) {
     if (mode !== 'floating' || (event.target as HTMLElement).closest('button, input, .ant-select'))
@@ -236,7 +330,7 @@ export default function Assistant({
               aria-label="刷新当前对话"
               disabled={!api.activeId || api.busy}
               icon={<ReloadOutlined aria-hidden="true" />}
-              onClick={api.refreshDetail}
+              onClick={() => api.refreshDetail()}
             />
             <Button
               type="text"
@@ -266,7 +360,7 @@ export default function Assistant({
                 title="当前对话回读失败"
                 description={api.detail.message}
                 action={
-                  <Button size="small" onClick={api.refreshDetail}>
+                  <Button size="small" onClick={() => api.refreshDetail()}>
                     重试
                   </Button>
                 }
@@ -282,71 +376,28 @@ export default function Assistant({
                 <p>输入需求，或选择已配置的提示词。</p>
               </div>
             )}
-            {chat?.messages.map((entry) => (
-              <div key={entry.message_id} className={`chat-message chat-${entry.role}`}>
-                <span className="message-author">
-                  {entry.role === 'user' ? '你' : entry.role === 'tool' ? '工具结果' : 'STSD 助手'}
-                </span>
-                {entry.role === 'tool' ? (
-                  <Collapse
-                    size="small"
-                    items={[
-                      {
-                        key: entry.message_id,
-                        label: `工具结果 · ${entry.tool_call_id ?? ''}`,
-                        children: <pre className="approval-code">{entry.content}</pre>,
-                      },
-                    ]}
-                  />
-                ) : (
-                  <p>{entry.content}</p>
-                )}
-                {!!entry.tool_calls?.length && (
-                  <Collapse
-                    size="small"
-                    items={[
-                      {
-                        key: entry.message_id,
-                        label: `工具调用 · ${entry.tool_calls.length} 项`,
-                        children: entry.tool_calls.map((call) => (
-                          <div key={call.call_id}>
-                            <strong>{call.name}</strong>
-                            <pre className="approval-code">{call.arguments}</pre>
-                          </div>
-                        )),
-                      },
-                    ]}
-                  />
-                )}
-                {entry.role === 'assistant' && entry.content && (
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<CopyOutlined aria-hidden="true" />}
-                    onClick={() => {
-                      void navigator.clipboard
-                        .writeText(entry.content)
-                        .then(() => message.success('已复制回复'))
-                        .catch(() => message.error('复制失败，请手动选择文本'))
-                    }}
-                  >
-                    复制
-                  </Button>
-                )}
-              </div>
-            ))}
+            {messages.map(renderEntry)}
             {api.pending && (
               <>
                 {api.pending.prompt && (
-                  <div className="chat-message chat-user">
-                    <span className="message-author">你</span>
+                  <div ref={pendingUser} className="chat-message chat-user">
                     <p>{api.pending.prompt}</p>
+                    {!!api.pending.references.length && (
+                      <div className="message-references">
+                        {api.pending.references.map((reference, index) => (
+                          <ReferenceTag
+                            key={`${contextReferenceKey(reference)}-${index}`}
+                            projectId={projectId ?? ''}
+                            reference={reference}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
                 {api.pending.answer && (
                   <div className="chat-message chat-assistant">
-                    <span className="message-author">STSD 助手</span>
-                    <p>{api.pending.answer}</p>
+                    <MarkdownText className="assistant-markdown" text={api.pending.answer} />
                   </div>
                 )}
                 {api.pending.thinking && (
@@ -361,9 +412,17 @@ export default function Assistant({
                     ]}
                   />
                 )}
-                {api.pending.tools.map((call) => (
-                  <Tag key={call.tool_call_id}>调用工具：{call.name}</Tag>
-                ))}
+                {!!api.pending.tools.length && (
+                  <div className="ai-workflow-steps">
+                    {api.pending.tools.map((call) => (
+                      <WorkflowStep
+                        key={call.tool_call_id}
+                        name={call.name}
+                        arguments={JSON.stringify(call.arguments)}
+                      />
+                    ))}
+                  </div>
+                )}
               </>
             )}
             {operations.map((op) => (
@@ -384,57 +443,89 @@ export default function Assistant({
                 <span>正在处理请求</span>
               </div>
             )}
-            <div ref={end} />
           </div>
           <div className="assistant-composer">
-            <div className="prompt-select">
-              <ThunderboltOutlined aria-hidden="true" />
-              <span>提示词</span>
-              <Select
-                variant="borderless"
-                size="small"
-                aria-label="提示词配置"
-                value={preset}
-                disabled={api.busy}
-                options={[
-                  { value: 'free', label: '自由输入' },
-                  ...prompts.map((p) => ({ value: p.id, label: p.name })),
-                ]}
-                onChange={(id) => {
-                  setPreset(id)
-                  const found = prompts.find((p) => p.id === id)
-                  if (found) setInput(found.text.replace('{name}', projectName ?? '当前项目'))
-                }}
-              />
-            </div>
-            <div className="message-input">
-              <Input.TextArea
-                aria-label="输入助手消息"
-                autoSize={{ minRows: 2, maxRows: 5 }}
-                value={input}
-                disabled={api.busy}
-                placeholder="输入需求，或选择提示词配置…"
-                onChange={(event) => setInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    void send()
-                  }
-                }}
-              />
-              <div>
-                <span>Enter 发送 · Shift + Enter 换行</span>
-                <Button
-                  type="primary"
+            <div className="assistant-composer-card">
+              <div className="prompt-select">
+                <ThunderboltOutlined aria-hidden="true" />
+                <span>提示词</span>
+                <Select
+                  variant="borderless"
                   size="small"
-                  aria-label="发送助手消息"
-                  loading={api.busy}
-                  disabled={blocked || !input.trim()}
-                  icon={<SendOutlined aria-hidden="true" />}
-                  onClick={() => void send()}
-                >
-                  发送
-                </Button>
+                  aria-label="提示词配置"
+                  value={preset}
+                  disabled={api.busy}
+                  options={[
+                    { value: 'free', label: '自由输入' },
+                    ...prompts.map((p) => ({ value: p.id, label: p.name })),
+                  ]}
+                  onChange={(id) => {
+                    setPreset(id)
+                    const found = prompts.find((p) => p.id === id)
+                    if (found) setInput(found.text.replace('{name}', projectName ?? '当前项目'))
+                  }}
+                />
+                <ReferencePicker
+                  compact
+                  projectId={projectId ?? ''}
+                  value={references}
+                  onChange={setReferences}
+                  disabled={blocked}
+                />
+              </div>
+              {references.length > 0 && (
+                <div className="reference-chips">
+                  {references.map((reference) => (
+                    <Tag
+                      key={pickedReferenceKey(reference)}
+                      icon={<LinkOutlined aria-hidden="true" />}
+                      closable={!api.busy}
+                      onClose={() =>
+                        setReferences((current) =>
+                          current.filter(
+                            (item) => pickedReferenceKey(item) !== pickedReferenceKey(reference),
+                          ),
+                        )
+                      }
+                    >
+                      {pickedReferenceTitle(reference)}
+                    </Tag>
+                  ))}
+                </div>
+              )}
+              <div className="message-input">
+                <Input.TextArea
+                  aria-label="输入助手消息"
+                  autoSize={{ minRows: 2, maxRows: 5 }}
+                  value={input}
+                  readOnly={api.busy}
+                  placeholder={api.busy ? '正在生成回复…' : '输入需求，或选择提示词配置…'}
+                  onChange={(event) => setInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === 'Enter' &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault()
+                      void send()
+                    }
+                  }}
+                />
+                <div>
+                  <span>Enter 发送 · Shift + Enter 换行</span>
+                  <Button
+                    type="primary"
+                    size="small"
+                    aria-label="发送助手消息"
+                    loading={api.busy}
+                    disabled={!api.busy && (blocked || !input.trim())}
+                    icon={<SendOutlined aria-hidden="true" />}
+                    onClick={() => void send()}
+                  >
+                    发送
+                  </Button>
+                </div>
               </div>
             </div>
             <p className="assistant-disclaimer">

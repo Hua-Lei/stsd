@@ -1,0 +1,20 @@
+FROM python:3.14-slim
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /app
+# 先拷贝依赖清单，利用 Docker 缓存加速后续构建
+COPY pyproject.toml uv.lock README.md ./
+COPY backend ./backend
+
+# 保留 pytest 以便 STSD_RUNTIME=local 可直接运行测试
+RUN uv sync --frozen
+
+ENV STSD_API_HOST=0.0.0.0 \
+    STSD_API_PORT=8000 \
+    STSD_DB_URL=sqlite:////data/stsd.db \
+    STSD_FILE_ROOT=/data/files \
+    STSD_WORK_ROOT=/data/exec \
+    STSD_LLM_CONFIG_PATH=/data/llm.json
+
+EXPOSE 8000
+CMD ["uv", "run", "--no-sync", "python", "-m", "stsd.api"]

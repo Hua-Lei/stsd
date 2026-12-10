@@ -1,0 +1,35 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    environment:
+      STSD_API_HOST: "0.0.0.0"
+      STSD_API_PORT: "8000"
+      STSD_DB_URL: "sqlite:////data/stsd.db"
+      STSD_FILE_ROOT: "/data/files"
+      STSD_WORK_ROOT: "/data/exec"
+      STSD_LLM_CONFIG_PATH: "/data/llm.json"
+      # 如需改用 Docker 沙箱执行测试，取消下面两行注释并挂载 docker.sock
+      # STSD_RUNTIME: "docker"
+      # STSD_DOCKER_IMAGE: "python:3.14-slim"
+    volumes:
+      - ./data:/data
+      # - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      api:
+        condition: service_healthy

@@ -21,6 +21,12 @@ export interface ProjectVersion {
   requirements: DocumentAsset[]
   openapi: JsonObject
 }
+/** 项目概览当前查看的版本；两个文档面板可单独回看历史版本。 */
+export interface ProjectVersionSelection {
+  current: string
+  requirements: string
+  api: string
+}
 export interface Member {
   id: string
   name: string

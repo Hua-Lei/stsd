@@ -10,6 +10,8 @@ from stsd.access import (
     AuthenticateUser,
     CreateProject,
     CreateUser,
+    DeleteProject,
+    DeleteProjectResult,
     Document,
     DocumentKind,
     GetProject,
@@ -112,6 +114,17 @@ def update_project(
 @router.get('/projects/{project_id}')
 def get_project(project_id: str, context: ContextDep) -> ProjectView:
     return context.access.get_project(GetProject(project_id=project_id))
+
+
+@router.delete('/projects/{project_id}')
+def delete_project(
+    project_id: str, context: ContextDep, actor: ActorDep
+) -> DeleteProjectResult:
+    result = context.access.delete_project(
+        DeleteProject(actor_id=actor, project_id=project_id)
+    )
+    context.purge_project_data(project_id)
+    return result
 
 
 @router.get('/projects/{project_id}/members')

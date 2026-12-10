@@ -25,6 +25,7 @@ from stsd.access.command import (
     AuthenticateUser,
     CreateProject,
     CreateUser,
+    DeleteProject,
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
@@ -59,6 +60,7 @@ from stsd.access.domain.model import (
 )
 from stsd.access.service_layer.unit_of_work import AbstractUnitOfWork
 from stsd.access.service_layer.views import (
+    DeleteProjectResult,
     DocumentView,
     ProjectMemberView,
     ProjectVersionView,
@@ -165,6 +167,22 @@ def update_project(uow: AbstractUnitOfWork,
         uow.access.save(project)
         uow.commit()
         return _project_view(project)
+
+
+def delete_project(uow: AbstractUnitOfWork,
+                   command: DeleteProject) -> DeleteProjectResult:
+    '''DeleteProject：删除项目及其版本和成员关系。
+
+    其他模块按 ``project_id`` 保存的数据由装配层负责清理。
+    '''
+    _require_actor(command.actor_id)
+    with uow:
+        _require_project(uow, command.project_id)
+        uow.access.delete_project(command.project_id)
+        uow.commit()
+        return DeleteProjectResult(
+            project_id=command.project_id, deleted=True
+        )
 
 
 def add_project_version(uow: AbstractUnitOfWork,

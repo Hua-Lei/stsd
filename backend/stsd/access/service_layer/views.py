@@ -44,6 +44,12 @@ class RemoveProjectMemberResult:
 
 
 @dataclass(frozen=True)
+class DeleteProjectResult:
+    project_id: str
+    deleted: bool
+
+
+@dataclass(frozen=True)
 class DocumentView:
     kind: DocumentKind
     text: str

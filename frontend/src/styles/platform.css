@@ -682,6 +682,21 @@
 .document-manage .ant-upload-wrapper {
   margin-bottom: 10px;
 }
+.project-danger {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #f0c9d0;
+}
+.project-danger h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  color: #b2364b;
+}
+.project-danger > .muted {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
 .api-filters {
   display: flex;
   gap: 8px;

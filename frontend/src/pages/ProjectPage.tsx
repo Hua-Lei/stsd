@@ -117,6 +117,7 @@ interface Props {
   project: ProjectWorkspace
   onChange: (project: ProjectWorkspace) => void
   onCreateProject: () => void
+  onDeleteProject: () => Promise<void>
   actorId: string
   versionSelection?: ProjectVersionSelection
   onVersionSelection: (selection: ProjectVersionSelection) => void
@@ -138,6 +139,7 @@ export default function ProjectPage({
   project,
   onChange,
   onCreateProject,
+  onDeleteProject,
   actorId,
   versionSelection,
   onVersionSelection,
@@ -155,6 +157,7 @@ export default function ProjectPage({
     [edit, setEdit] = useState(false),
     [newVersion, setNewVersion] = useState(false),
     [docBusy, setDocBusy] = useState(false),
+    [deleteBusy, setDeleteBusy] = useState(false),
     [selectedDocs, setSelectedDocs] = useState<string[]>([]),
     [docMode, setDocMode] = useState<'documents' | 'outline'>('outline'),
     [documentId, setDocumentId] = useState(''),
@@ -173,7 +176,7 @@ export default function ProjectPage({
     ),
     [membersError, setMembersError] = useState(''),
     [membersReload, setMembersReload] = useState(0),
-    { message } = App.useApp(),
+    { message, modal } = App.useApp(),
     latestProject = useRef(project),
     changeRef = useRef(onChange)
   useEffect(() => {
@@ -364,6 +367,25 @@ export default function ProjectPage({
       latest?.counts?.passed ?? latest?.results.filter((r) => r.status === 'passed').length ?? 0,
     total = latest?.counts?.total ?? latest?.results.length ?? 0,
     percent = total ? Math.round((passed / total) * 100) : 0
+  function confirmDeleteProject() {
+    modal.confirm({
+      title: `删除项目「${project.name}」？`,
+      content: '项目及其版本、文档、用例、任务和会话记录将一并删除，且不可恢复。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setDeleteBusy(true)
+        try {
+          await onDeleteProject()
+          setEdit(false)
+        } catch (error) {
+          void message.error(error instanceof Error ? error.message : '项目删除失败')
+        } finally {
+          setDeleteBusy(false)
+        }
+      },
+    })
+  }
   function openAddMember() {
     memberForm.resetFields()
     setMemberDialog('add')
@@ -804,7 +826,7 @@ export default function ProjectPage({
         title="修改项目"
         open={edit}
         okText="保存"
-        confirmLoading={docBusy}
+        confirmLoading={docBusy || deleteBusy}
         onCancel={() => setEdit(false)}
         onOk={() => form.submit()}
       >
@@ -991,6 +1013,19 @@ export default function ProjectPage({
               </Form.Item>
             </div>
           )}
+          <div className="project-danger">
+            <h4>删除项目</h4>
+            <p className="muted">删除后，该项目及其版本、文档、用例、任务和会话记录将不可恢复。</p>
+            <Button
+              danger
+              icon={<DeleteOutlined aria-hidden="true" />}
+              loading={deleteBusy}
+              disabled={docBusy}
+              onClick={confirmDeleteProject}
+            >
+              删除项目
+            </Button>
+          </div>
         </Form>
       </Modal>
       <Modal

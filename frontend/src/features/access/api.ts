@@ -28,6 +28,11 @@ export interface ProjectView {
   created_at: string
 }
 
+export interface DeleteProjectResult {
+  project_id: string
+  deleted: boolean
+}
+
 export interface DocumentView {
   kind: 'requirements' | 'openapi'
   text: string
@@ -93,6 +98,18 @@ export function createProject(
     method: 'POST',
     actorId,
     body: { name, web_config: webConfig },
+  })
+}
+
+export function deleteProject(
+  projectId: string,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<DeleteProjectResult> {
+  return request<DeleteProjectResult>(projectPath(projectId), {
+    ...options,
+    method: 'DELETE',
+    actorId,
   })
 }
 

@@ -7,6 +7,7 @@
 *   `CreateUser(actor_id, user_info)`，`user_info` 包含非空的 `name`、非空的 `password` 和可选的 `email`；密码只保存哈希，不进入读模型
 *   `CreateProject(actor_id, project_name, web_config)`，`web_config` 必须是可 JSON 序列化的对象；`actor_id` 是已有用户时自动成为项目成员
 *   `UpdateProject(actor_id, project_id, project_name=None, web_config=None)`，至少提供一个要修改的字段
+*   `DeleteProject(actor_id, project_id)`，删除项目及其全部版本和成员关系；其他模块按 `project_id` 保存的数据由装配层一并清理
 *   `AddProjectVersion(actor_id, project_id, proj_ver, docs)`，`docs` 是文档列表，每份文档包含类型 `kind`（`requirements` 表示需求文档，`openapi` 表示接口文档）和非空原文 `text`；可以为空列表
 *   `ReplaceProjectVersionDocs(actor_id, project_id, proj_ver, docs)`，用给定列表整体替换版本下的文档，用于按用户勾选删除或一次提交多份文档；`docs` 可以为空列表
 *   `SetProjectVersionDocument(actor_id, project_id, proj_ver, kind, text)`，替换版本中该类型的文档；该类型不存在时新增，同一类型只保留一份，`text` 必须非空

@@ -3,6 +3,7 @@ import type { Account, ProjectVersion, ProjectWorkspace } from '../../types/plat
 import {
   addProjectVersion,
   createProject,
+  deleteProject,
   getProjectVersion,
   listProjectVersions,
   listUserProjects,
@@ -155,6 +156,10 @@ export async function createBackendProject(
   // 版本必须在创建时提供文档，所以这里不再自动创建空版本；
   // 首个版本由用户在项目页通过“新建版本”显式创建。
   return projectFromBackend(view, [], account)
+}
+
+export async function deleteBackendProject(projectId: string, actorId: string): Promise<void> {
+  await deleteProject(projectId, actorId)
 }
 
 export async function updateBackendProject(

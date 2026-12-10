@@ -24,6 +24,7 @@ from stsd.access.command import (
     AuthenticateUser,
     CreateProject,
     CreateUser,
+    DeleteProject,
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
@@ -41,6 +42,7 @@ from stsd.access.service_layer.service import (
     authenticate_user,
     create_project,
     create_user,
+    delete_project,
     get_project,
     get_project_members,
     get_project_version,
@@ -57,6 +59,7 @@ from stsd.access.service_layer.unit_of_work import (
     SqlAlchemyUnitOfWork,
 )
 from stsd.access.service_layer.views import (
+    DeleteProjectResult,
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
@@ -77,6 +80,7 @@ class AccessApp:
     authenticate_user: Callable[[AuthenticateUser], UserView]
     create_project: Callable[[CreateProject], ProjectView]
     update_project: Callable[[UpdateProject], ProjectView]
+    delete_project: Callable[[DeleteProject], DeleteProjectResult]
     add_project_version: Callable[[AddProjectVersion], ProjectVersionView]
     replace_project_version_docs: Callable[
         [ReplaceProjectVersionDocs], ProjectVersionView
@@ -123,6 +127,7 @@ def build_access_app(
         authenticate_user=bind(authenticate_user),
         create_project=bind(create_project),
         update_project=bind(update_project),
+        delete_project=bind(delete_project),
         add_project_version=bind(add_project_version),
         replace_project_version_docs=bind(
             replace_project_version_docs

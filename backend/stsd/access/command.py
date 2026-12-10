@@ -70,6 +70,12 @@ class RemoveProjectVersionDocument:
 
 
 @dataclass(frozen=True)
+class DeleteProject:
+    actor_id: str
+    project_id: str
+
+
+@dataclass(frozen=True)
 class UpdateProject:
     actor_id: str
     project_id: str

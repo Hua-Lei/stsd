@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from stsd.access.adapters.orm import project_members, project_versions, projects, users
@@ -30,6 +30,10 @@ class AccessRepository(Protocol):
 
     def delete_member(self, project_id: str, user_id: str) -> bool:
         '''删除成员关系；不存在时返回 False。'''
+        ...
+
+    def delete_project(self, project_id: str) -> bool:
+        '''删除项目及其版本、成员关系；项目不存在时返回 False。'''
         ...
 
     def list_user_projects(self, user_id: str) -> list[Project]: ...
@@ -76,6 +80,24 @@ class SqlAlchemyAccessRepository:
         if member is None:
             return False
         self._session.delete(member)
+        self._session.flush()
+        return True
+
+    def delete_project(self, project_id: str) -> bool:
+        project = self._session.get(Project, project_id)
+        if project is None:
+            return False
+        self._session.execute(
+            delete(project_versions).where(
+                project_versions.c.project_id == project_id
+            )
+        )
+        self._session.execute(
+            delete(project_members).where(
+                project_members.c.project_id == project_id
+            )
+        )
+        self._session.delete(project)
         self._session.flush()
         return True
 

@@ -21,6 +21,7 @@ from stsd.library import (
     GetImplementationFiles,
     GetSectionTree,
     GetTestPointDetail,
+    GetTestPointLatestRevision,
     ReviseTestPoint,
     RevisionDetail,
     SectionTreeNode,
@@ -126,8 +127,8 @@ def revise_testpoint(
 def get_latest_testpoint_revision(
     testpoint_id: str, context: ContextDep
 ) -> TestPointDetail:
-    return context.library.get_testpoint_detail(
-        GetTestPointDetail(testpoint_id=testpoint_id)
+    return context.library.get_testpoint_latest_revision(
+        GetTestPointLatestRevision(testpoint_id=testpoint_id)
     )
 
 

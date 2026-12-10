@@ -10,7 +10,10 @@ from stsd.access import (
     AuthenticateUser,
     CreateProject,
     CreateUser,
+    DeleteProject,
+    DeleteProjectResult,
     Document,
+    DocumentKind,
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
@@ -20,7 +23,10 @@ from stsd.access import (
     ProjectVersionView,
     ProjectView,
     RemoveProjectMemberResult,
+    RemoveProjectVersionDocument,
     RemoveUserFromProject,
+    ReplaceProjectVersionDocs,
+    SetProjectVersionDocument,
     UpdateProject,
     UserInfo,
     UserView,
@@ -33,6 +39,8 @@ from stsd.api.schemas import (
     CreateProjectRequest,
     CreateUserRequest,
     LoginRequest,
+    ReplaceProjectVersionDocsRequest,
+    SetProjectVersionDocumentRequest,
     UpdateProjectRequest,
 )
 
@@ -106,6 +114,17 @@ def update_project(
 @router.get('/projects/{project_id}')
 def get_project(project_id: str, context: ContextDep) -> ProjectView:
     return context.access.get_project(GetProject(project_id=project_id))
+
+
+@router.delete('/projects/{project_id}')
+def delete_project(
+    project_id: str, context: ContextDep, actor: ActorDep
+) -> DeleteProjectResult:
+    result = context.access.delete_project(
+        DeleteProject(actor_id=actor, project_id=project_id)
+    )
+    context.purge_project_data(project_id)
+    return result
 
 
 @router.get('/projects/{project_id}/members')
@@ -192,4 +211,69 @@ def get_project_version(
 ) -> ProjectVersionView:
     return context.access.get_project_version(
         GetProjectVersion(project_id=project_id, proj_ver=proj_ver)
+    )
+
+
+@router.put(
+    '/projects/{project_id}/versions/{proj_ver}/documents',
+)
+def replace_project_version_docs(
+    project_id: str,
+    proj_ver: str,
+    payload: ReplaceProjectVersionDocsRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectVersionView:
+    return context.access.replace_project_version_docs(
+        ReplaceProjectVersionDocs(
+            actor_id=actor,
+            project_id=project_id,
+            proj_ver=proj_ver,
+            docs=[
+                Document(kind=document.kind, text=document.text)
+                for document in payload.docs
+            ],
+        )
+    )
+
+
+@router.put(
+    '/projects/{project_id}/versions/{proj_ver}/documents/{kind}',
+)
+def set_project_version_document(
+    project_id: str,
+    proj_ver: str,
+    kind: DocumentKind,
+    payload: SetProjectVersionDocumentRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectVersionView:
+    return context.access.set_project_version_document(
+        SetProjectVersionDocument(
+            actor_id=actor,
+            project_id=project_id,
+            proj_ver=proj_ver,
+            kind=kind,
+            text=payload.text,
+        )
+    )
+
+
+@router.delete(
+    '/projects/{project_id}/versions/{proj_ver}/documents/{kind}',
+)
+def remove_project_version_document(
+    project_id: str,
+    proj_ver: str,
+    kind: DocumentKind,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectVersionView:
+    return context.access.remove_project_version_document(
+        RemoveProjectVersionDocument(
+            actor_id=actor,
+            project_id=project_id,
+            proj_ver=proj_ver,
+            kind=kind,
+        )
     )

@@ -19,6 +19,7 @@ import { useLocalStorage } from './hooks/useLocalStorage'
 import { useNavigation } from './hooks/useNavigation'
 import {
   createBackendProject,
+  deleteBackendProject,
   loadBackendProjects,
 } from './features/access/projects'
 import {
@@ -31,11 +32,7 @@ import {
   notification,
   PLATFORM_KEY,
 } from './features/platform/store'
-import {
-  createPoint,
-  LIBRARY_KEY,
-  now,
-} from './features/library/workspace'
+import { createPoint, LIBRARY_KEY, now } from './features/library/workspace'
 import { insertNode } from './features/library/tree'
 import {
   addTaskItems,
@@ -70,24 +67,15 @@ import { isBackendProject } from './types/platform'
 
 const workPages: PageId[] = ['project', 'library', 'tasks', 'ai', 'settings']
 
-function projectVisibleTo(
-  account: Account | null,
-  project: ProjectWorkspace,
-): boolean {
-  return account
-    ? isBackendProject(project)
-    : project.source === 'demo'
+function projectVisibleTo(account: Account | null, project: ProjectWorkspace): boolean {
+  return account ? isBackendProject(project) : project.source === 'demo'
 }
 function serializePlatform(value: PlatformState) {
-  const projects = value.projects.filter(
-    (project) => project.source === 'demo',
-  )
+  const projects = value.projects.filter((project) => project.source === 'demo')
   return {
     ...value,
     projects,
-    activeProjectId: projects.some(
-      (project) => project.id === value.activeProjectId,
-    )
+    activeProjectId: projects.some((project) => project.id === value.activeProjectId)
       ? value.activeProjectId
       : (projects[0]?.id ?? ''),
   }
@@ -110,9 +98,9 @@ export default function App() {
     [mode, setMode] = useState<AssistantMode>('minimized'),
     [updateId, setUpdateId] = useState<string | null>(null),
     [targetId, setTargetId] = useState(''),
-    [versionSelections, setVersionSelections] = useState<
-      Record<string, ProjectVersionSelection>
-    >({})
+    [versionSelections, setVersionSelections] = useState<Record<string, ProjectVersionSelection>>(
+      {},
+    )
   const live = useRef(state),
     expandedNavigationWidth = useRef(
       state.preferences.navWidth >= 120 ? state.preferences.navWidth : 184,
@@ -130,18 +118,12 @@ export default function App() {
   }, [state])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
 
-  const visibleProjects = state.projects.filter((p) =>
-      projectVisibleTo(state.account, p),
-    ),
+  const visibleProjects = state.projects.filter((p) => projectVisibleTo(state.account, p)),
     project = state.projects.find(
-      (p) =>
-        p.id === state.activeProjectId &&
-        projectVisibleTo(state.account, p),
+      (p) => p.id === state.activeProjectId && projectVisibleTo(state.account, p),
     ),
-    backendLibrary =
-      route === 'library' && !!project && isBackendProject(project),
+    backendLibrary = route === 'library' && !!project && isBackendProject(project),
     page = workPages.includes(route) && !project ? 'start' : route,
-    
     workspace = workPages.includes(page),
     assistantDockable = workspace && page !== 'ai' && !backendLibrary,
     navigationWidth = state.preferences.navWidth < 120 ? 72 : state.preferences.navWidth,
@@ -238,9 +220,7 @@ export default function App() {
           }))
         } catch (error) {
           if (cancelled) return
-          setRunsError(
-            error instanceof Error ? error.message : '执行记录加载失败',
-          )
+          setRunsError(error instanceof Error ? error.message : '执行记录加载失败')
         }
       } catch (error) {
         if (cancelled) return
@@ -262,17 +242,12 @@ export default function App() {
       // oxlint-disable-next-line react/set-state-in-effect
       setProjectsLoad({ status: 'ready' })
       setState((current) => {
-        if (!current.projects.some((item) => isBackendProject(item)))
-          return current
-        const demo = current.projects.filter(
-          (item) => item.source === 'demo',
-        )
+        if (!current.projects.some((item) => isBackendProject(item))) return current
+        const demo = current.projects.filter((item) => item.source === 'demo')
         return {
           ...current,
           projects: demo,
-          activeProjectId: demo.some(
-            (item) => item.id === current.activeProjectId,
-          )
+          activeProjectId: demo.some((item) => item.id === current.activeProjectId)
             ? current.activeProjectId
             : (demo[0]?.id ?? ''),
         }
@@ -285,15 +260,11 @@ export default function App() {
     setProjectsLoad({ status: 'loading' })
     if (switched)
       setState((current) => {
-        const demo = current.projects.filter(
-          (item) => item.source === 'demo',
-        )
+        const demo = current.projects.filter((item) => item.source === 'demo')
         return {
           ...current,
           projects: demo,
-          activeProjectId: demo.some(
-            (item) => item.id === current.activeProjectId,
-          )
+          activeProjectId: demo.some((item) => item.id === current.activeProjectId)
             ? current.activeProjectId
             : '',
         }
@@ -302,15 +273,11 @@ export default function App() {
       .then((loaded) => {
         if (cancelled) return
         setState((current) => {
-          const demo = current.projects.filter(
-            (item) => item.source === 'demo',
-          )
+          const demo = current.projects.filter((item) => item.source === 'demo')
           return {
             ...current,
             projects: [...demo, ...loaded],
-            activeProjectId: loaded.some(
-              (item) => item.id === current.activeProjectId,
-            )
+            activeProjectId: loaded.some((item) => item.id === current.activeProjectId)
               ? current.activeProjectId
               : (loaded[0]?.id ?? ''),
           }
@@ -320,23 +287,18 @@ export default function App() {
       .catch((error: unknown) => {
         if (cancelled) return
         setState((current) => {
-          const demo = current.projects.filter(
-            (item) => item.source === 'demo',
-          )
+          const demo = current.projects.filter((item) => item.source === 'demo')
           return {
             ...current,
             projects: demo,
-            activeProjectId: demo.some(
-              (item) => item.id === current.activeProjectId,
-            )
+            activeProjectId: demo.some((item) => item.id === current.activeProjectId)
               ? current.activeProjectId
               : (demo[0]?.id ?? ''),
           }
         })
         setProjectsLoad({
           status: 'error',
-          message:
-            error instanceof Error ? error.message : '项目加载失败',
+          message: error instanceof Error ? error.message : '项目加载失败',
         })
       })
     return () => {
@@ -346,14 +308,39 @@ export default function App() {
   function changeProject(next: ProjectWorkspace) {
     setState((s) => ({ ...s, projects: s.projects.map((p) => (p.id === next.id ? next : p)) }))
   }
+  async function deleteProject(target: ProjectWorkspace) {
+    if (isBackendProject(target)) {
+      await deleteBackendProject(target.id, state.account?.id || 'web-console')
+    }
+    const remaining = state.projects.filter((item) => item.id !== target.id)
+    setState((s) => {
+      const projects = s.projects.filter((item) => item.id !== target.id)
+      return {
+        ...s,
+        projects,
+        notifications: s.notifications.filter((notice) => notice.projectId !== target.id),
+        activeProjectId:
+          s.activeProjectId === target.id ? (projects[0]?.id ?? '') : s.activeProjectId,
+      }
+    })
+    setVersionSelections((current) => {
+      const next = { ...current }
+      delete next[target.id]
+      return next
+    })
+    setActiveId('')
+    setQuery('')
+    setTargetId('')
+    setMode('minimized')
+    go(remaining.length ? 'project' : 'start')
+    success('项目已删除', target.name, remaining.length ? 'project' : 'start')
+  }
   async function renameProjectTask(taskId: string, title: string) {
     if (!project) return
     if (!isBackendProject(project)) {
       setLibrary((current) => ({
         ...current,
-        tasks: current.tasks.map((task) =>
-          task.id === taskId ? { ...task, name: title } : task,
-        ),
+        tasks: current.tasks.map((task) => (task.id === taskId ? { ...task, name: title } : task)),
       }))
       return
     }
@@ -431,15 +418,11 @@ export default function App() {
                 ...task,
                 revision: result.rev,
                 pointIds: [
-                  ...new Set([
-                    ...task.pointIds,
-                    ...result.added.map((item) => item.testpoint_id),
-                  ]),
+                  ...new Set([...task.pointIds, ...result.added.map((item) => item.testpoint_id)]),
                 ],
                 snapshots: [
                   ...(task.snapshots ?? []).filter(
-                    (item) =>
-                      !result.added.some((added) => added.testpoint_id === item.id),
+                    (item) => !result.added.some((added) => added.testpoint_id === item.id),
                   ),
                   ...result.added.map((item) => ({
                     id: item.testpoint_id,
@@ -453,9 +436,7 @@ export default function App() {
         ),
       }))
       if (result.rejected.length) {
-        void message.warning(
-          `有 ${result.rejected.length} 个用例未加入：需要先冻结修订`,
-        )
+        void message.warning(`有 ${result.rejected.length} 个用例未加入：需要先冻结修订`)
       }
     } catch (error) {
       void message.error(error instanceof Error ? error.message : '加入任务失败')
@@ -607,9 +588,7 @@ export default function App() {
           go('project')
           success('项目已创建', name, 'project', next.id)
         } catch (error) {
-          void message.error(
-            error instanceof Error ? error.message : '项目创建失败',
-          )
+          void message.error(error instanceof Error ? error.message : '项目创建失败')
         }
       })()
       return
@@ -680,12 +659,7 @@ export default function App() {
       okText: '确定',
       title: '登录成功',
       content: '点击确定进入工作空间。',
-      onOk: () =>
-        go(
-          live.current.projects.some((p) => isBackendProject(p))
-            ? 'project'
-            : 'start',
-        ),
+      onOk: () => go(live.current.projects.some((p) => isBackendProject(p)) ? 'project' : 'start'),
     })
   }
   function showUpdate(id: string) {
@@ -717,9 +691,7 @@ export default function App() {
           item.id === project.id
             ? {
                 ...item,
-                runs: item.runs.map((entry) =>
-                  entry.id === runId ? run : entry,
-                ),
+                runs: item.runs.map((entry) => (entry.id === runId ? run : entry)),
               }
             : item,
         ),
@@ -729,9 +701,7 @@ export default function App() {
     }
   }
   async function runServerTask(project: ProjectWorkspace, task: LocalTask) {
-    const knownRunIds = project.runs
-      .filter((run) => run.taskId === task.id)
-      .map((run) => run.id)
+    const knownRunIds = project.runs.filter((run) => run.taskId === task.id).map((run) => run.id)
     const placeholderId = `pending-${Date.now()}`
     const placeholder: DemoRun = {
       id: placeholderId,
@@ -747,9 +717,7 @@ export default function App() {
     setState((current) => ({
       ...current,
       projects: current.projects.map((item) =>
-        item.id === project.id
-          ? { ...item, runs: [placeholder, ...item.runs] }
-          : item,
+        item.id === project.id ? { ...item, runs: [placeholder, ...item.runs] } : item,
       ),
     }))
     const hideLoading = message.loading('任务已提交，等待执行结果…', 0)
@@ -785,9 +753,7 @@ export default function App() {
       }
       if (result.status.status === 'failed') {
         removePendingRun(project.id, placeholderId)
-        void message.error(
-          `执行失败：${result.status.last_error ?? '未知错误'}`,
-        )
+        void message.error(`执行失败：${result.status.last_error ?? '未知错误'}`)
         return
       }
       if (!result.run) {
@@ -802,10 +768,7 @@ export default function App() {
           item.id === project.id
             ? {
                 ...item,
-                runs: [
-                  run,
-                  ...item.runs.filter((entry) => entry.id !== placeholderId),
-                ],
+                runs: [run, ...item.runs.filter((entry) => entry.id !== placeholderId)],
               }
             : item,
         ),
@@ -925,19 +888,25 @@ export default function App() {
   const notices = [
     ...caseNotices,
     ...state.notifications.filter(
-      (n) =>
-        !n.read &&
-        (!n.projectId ||
-          visibleProjects.some((p) => p.id === n.projectId)),
+      (n) => !n.read && (!n.projectId || visibleProjects.some((p) => p.id === n.projectId)),
     ),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   function notifyAgentReply(session: SessionView) {
     setState((s) => {
       if (!s.preferences.notifyAI || s.account?.id !== session.actor_id) return s
-      return { ...s, notifications: [notification(
-        session.status === 'awaiting_op' ? 'AI 会话有待审批操作' : 'AI 助手有新回复',
-        session.title, 'ai', session.project_id, session.session_id,
-      ), ...s.notifications] }
+      return {
+        ...s,
+        notifications: [
+          notification(
+            session.status === 'awaiting_op' ? 'AI 会话有待审批操作' : 'AI 助手有新回复',
+            session.title,
+            'ai',
+            session.project_id,
+            session.session_id,
+          ),
+          ...s.notifications,
+        ],
+      }
     })
   }
   function readNotice(notice: Notice) {
@@ -1017,10 +986,7 @@ export default function App() {
                 description={projectsLoad.message}
               />
               <div className="landing-actions">
-                <Button
-                  type="primary"
-                  onClick={() => setProjectsReload((value) => value + 1)}
-                >
+                <Button type="primary" onClick={() => setProjectsReload((value) => value + 1)}>
                   重试
                 </Button>
                 <Button
@@ -1068,6 +1034,7 @@ export default function App() {
         project={project}
         onChange={changeProject}
         onCreateProject={() => openCreate('project')}
+        onDeleteProject={() => deleteProject(project)}
         actorId={state.account?.id || 'web-console'}
         versionSelection={versionSelections[project.id]}
         onVersionSelection={(selection) =>
@@ -1181,17 +1148,17 @@ export default function App() {
           ) : undefined
         }
         assistant={
-            <Assistant
-              key={`${project?.id ?? ''}:${state.account?.id ?? ''}`}
-              projectId={project?.id}
-              projectName={project?.name}
-              actorId={state.account?.id ?? ''}
-              prompts={state.preferences.promptTemplates}
-              onReply={notifyAgentReply}
-              allowDock={assistantDockable}
-              mode={!assistantDockable && mode === 'docked' ? 'floating' : mode}
-              onMode={setMode}
-            />
+          <Assistant
+            key={`${project?.id ?? ''}:${state.account?.id ?? ''}`}
+            projectId={project?.id}
+            projectName={project?.name}
+            actorId={state.account?.id ?? ''}
+            prompts={state.preferences.promptTemplates}
+            onReply={notifyAgentReply}
+            allowDock={assistantDockable}
+            mode={!assistantDockable && mode === 'docked' ? 'floating' : mode}
+            onMode={setMode}
+          />
         }
       >
         {content}

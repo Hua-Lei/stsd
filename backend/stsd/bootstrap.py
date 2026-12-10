@@ -15,11 +15,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, delete, insert, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.access import AccessApp, build_access_app
@@ -45,6 +46,7 @@ from stsd.config import (
     StorageSettings,
 )
 from stsd.executor import ExecutionStore, Executor, RevisionRunner
+from stsd.executor import store as executor_store
 from stsd.executor.adapters.platform import default_platforms
 from stsd.executor.adapters.sandbox import LocalSandboxFactory
 from stsd.executor.platforms import PlatformRegistry
@@ -95,6 +97,7 @@ class AppContext:
     task: TaskApp
     executor: Executor
     agent: AgentApp
+    purge_project_data: Callable[[str], None]
 
     def shutdown(self) -> None:
         self.executor.stop()
@@ -212,6 +215,9 @@ def bootstrap(
         task=task,
         executor=executor,
         agent=agent,
+        purge_project_data=lambda project_id: _purge_project_data(
+            engine, project_id
+        ),
     )
 
 
@@ -237,6 +243,86 @@ def _engine_from_session_factory(
             'bootstrap needs a session factory bound to an Engine'
         )
     return bind
+
+
+def _purge_project_data(engine: Engine, project_id: str) -> None:
+    '''删除其他模块按 ``project_id`` 保存的数据。
+
+    Access 的项目行、版本和成员关系由 ``DeleteProject`` 自己删除；这里只
+    清理用例库、任务、执行结果、Agent 会话和执行队列，避免项目删除后留下
+    无法访问的孤儿数据。实现在一个事务内完成。
+    '''
+    with engine.begin() as connection:
+        task_ids = list(
+            connection.scalars(
+                select(planning_orm.tasks.c.task_id).where(
+                    planning_orm.tasks.c.project_id == project_id
+                )
+            )
+        )
+        if task_ids:
+            run_ids = select(results_orm.runs.c.run_id).where(
+                results_orm.runs.c.task_id.in_(task_ids)
+            )
+            connection.execute(
+                delete(results_orm.run_results).where(
+                    results_orm.run_results.c.run_id.in_(run_ids)
+                )
+            )
+            connection.execute(
+                delete(results_orm.runs).where(
+                    results_orm.runs.c.task_id.in_(task_ids)
+                )
+            )
+            connection.execute(
+                delete(planning_orm.task_items).where(
+                    planning_orm.task_items.c.task_id.in_(task_ids)
+                )
+            )
+            connection.execute(
+                delete(planning_orm.tasks).where(
+                    planning_orm.tasks.c.task_id.in_(task_ids)
+                )
+            )
+
+        session_ids = select(agent_store.agent_sessions.c.session_id).where(
+            agent_store.agent_sessions.c.project_id == project_id
+        )
+        connection.execute(
+            delete(agent_store.agent_operations).where(
+                agent_store.agent_operations.c.session_id.in_(session_ids)
+            )
+        )
+        connection.execute(
+            delete(agent_store.agent_messages).where(
+                agent_store.agent_messages.c.session_id.in_(session_ids)
+            )
+        )
+        connection.execute(
+            delete(agent_store.agent_sessions).where(
+                agent_store.agent_sessions.c.project_id == project_id
+            )
+        )
+
+        node_ids = select(library_orm.lib_nodes.c.node_id).where(
+            library_orm.lib_nodes.c.project_id == project_id
+        )
+        connection.execute(
+            delete(library_orm.testpoint_revisions).where(
+                library_orm.testpoint_revisions.c.testpoint_id.in_(node_ids)
+            )
+        )
+        connection.execute(
+            delete(library_orm.lib_nodes).where(
+                library_orm.lib_nodes.c.project_id == project_id
+            )
+        )
+
+        connection.execute(
+            delete(executor_store.exec_queue).where(
+                executor_store.exec_queue.c.project_id == project_id
+            )
+        )
 
 
 def _create_schema(engine: Engine) -> None:

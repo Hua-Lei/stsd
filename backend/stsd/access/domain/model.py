@@ -80,7 +80,7 @@ class Project:
 
 @dataclass
 class ProjectVersion:
-    '''项目的一个版本；添加后不可修改，其文档在添加时一次性提供。'''
+    '''项目的一个版本；版本号添加后不可修改，其文档可以替换或删除。'''
 
     project_id: str
     proj_ver: str

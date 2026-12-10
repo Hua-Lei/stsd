@@ -18,6 +18,7 @@ import {
 } from 'antd'
 import {
   ApiOutlined,
+  DeleteOutlined,
   DownOutlined,
   EditOutlined,
   FileTextOutlined,
@@ -51,20 +52,25 @@ import { getFullLibraryTree } from '../features/library/api'
 import type { FullLibraryTreeNode } from '../features/library/types'
 import { listTasks } from '../features/task/api'
 import { loadProjectRuns } from '../features/task/sync'
+import type { DocumentView } from '../features/access/api'
 import {
   addBackendProjectVersion,
+  replaceBackendVersionDocuments,
   updateBackendProject,
 } from '../features/access/projects'
+function emptyOpenapi(projectName: string, version: string): JsonObject {
+  return {
+    openapi: '3.0.3',
+    info: { title: projectName, version: version.replace(/^v/, '') },
+    paths: {},
+  }
+}
 function emptyVersion(projectName: string): ProjectVersion {
   return {
     id: '',
     createdAt: '',
     requirements: [],
-    openapi: {
-      openapi: '3.0.3',
-      info: { title: projectName, version: '' },
-      paths: {},
-    },
+    openapi: emptyOpenapi(projectName, ''),
   }
 }
 function apiEntries(document: JsonObject) {
@@ -77,18 +83,47 @@ function apiEntries(document: JsonObject) {
       .map(([method, operation]) => ({ path, method: method.toUpperCase(), operation })),
   )
 }
+function versionDocuments(version: ProjectVersion): DocumentView[] {
+  const docs: DocumentView[] = version.requirements.map((doc) => ({
+    kind: 'requirements',
+    text: doc.text,
+  }))
+  if (apiEntries(version.openapi).length > 0) {
+    docs.push({ kind: 'openapi', text: JSON.stringify(version.openapi) })
+  }
+  return docs
+}
+function parseOpenapiText(text: string): JsonObject {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('接口文档不是有效的 JSON')
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    !('paths' in parsed) ||
+    typeof parsed.paths !== 'object' ||
+    !parsed.paths ||
+    Array.isArray(parsed.paths)
+  ) {
+    throw new Error('需要包含 paths 对象的 OpenAPI 文档')
+  }
+  return parsed as JsonObject
+}
 interface Props {
   project: ProjectWorkspace
   onChange: (project: ProjectWorkspace) => void
   onCreateProject: () => void
+  onDeleteProject: () => Promise<void>
   actorId: string
   versionSelection?: ProjectVersionSelection
   onVersionSelection: (selection: ProjectVersionSelection) => void
 }
 type CountState =
-  | { status: 'loading' }
-  | { status: 'ready'; value: number }
-  | { status: 'error'; message: string }
+  { status: 'loading' } | { status: 'ready'; value: number } | { status: 'error'; message: string }
 type LatestRunState =
   | { status: 'loading' }
   | { status: 'ready'; value?: DemoRun }
@@ -104,6 +139,7 @@ export default function ProjectPage({
   project,
   onChange,
   onCreateProject,
+  onDeleteProject,
   actorId,
   versionSelection,
   onVersionSelection,
@@ -120,6 +156,10 @@ export default function ProjectPage({
     [method, setMethod] = useState('全部方法'),
     [edit, setEdit] = useState(false),
     [newVersion, setNewVersion] = useState(false),
+    [docBusy, setDocBusy] = useState(false),
+    [deleteBusy, setDeleteBusy] = useState(false),
+    [selectedDocs, setSelectedDocs] = useState<string[]>([]),
+    [docMode, setDocMode] = useState<'documents' | 'outline'>('outline'),
     [documentId, setDocumentId] = useState(''),
     [memberDialog, setMemberDialog] = useState<'add' | 'remove' | null>(null),
     [removeMemberId, setRemoveMemberId] = useState(''),
@@ -131,12 +171,12 @@ export default function ProjectPage({
       openapi?: string
     }>(),
     [memberForm] = Form.useForm<{ id: string }>(),
-    [membersLoad, setMembersLoad] = useState<
-      'loading' | 'ready' | 'error'
-    >(backend ? 'loading' : 'ready'),
+    [membersLoad, setMembersLoad] = useState<'loading' | 'ready' | 'error'>(
+      backend ? 'loading' : 'ready',
+    ),
     [membersError, setMembersError] = useState(''),
     [membersReload, setMembersReload] = useState(0),
-    { message } = App.useApp(),
+    { message, modal } = App.useApp(),
     latestProject = useRef(project),
     changeRef = useRef(onChange)
   useEffect(() => {
@@ -216,9 +256,7 @@ export default function ProjectPage({
       .catch((error: unknown) => {
         if (cancelled) return
         setMembersLoad('error')
-        setMembersError(
-          error instanceof Error ? error.message : '成员读取失败',
-        )
+        setMembersError(error instanceof Error ? error.message : '成员读取失败')
       })
     return () => {
       cancelled = true
@@ -242,7 +280,18 @@ export default function ProjectPage({
     versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
     req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0] ?? placeholder,
     api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0] ?? placeholder,
-    document = req.requirements.find((d) => d.id === documentId) ?? req.requirements[0]
+    document = req.requirements.find((doc) => doc.id === documentId) ?? req.requirements[0],
+    modalVersion = project.versions.find((v) => v.id === currentVersion),
+    modalDocuments = modalVersion ? versionDocuments(modalVersion) : []
+  const documentOptions = modalVersion
+    ? modalDocuments.map((doc, index) => ({
+        value: String(index),
+        label:
+          doc.kind === 'requirements'
+            ? `需求文档 · ${modalVersion.requirements[index]?.name ?? `文档 ${index + 1}`}`
+            : `接口文档 · ${String((modalVersion.openapi.info as JsonObject)?.title ?? 'OpenAPI')}`,
+      }))
+    : []
   function selectCurrentVersion(id: string) {
     onVersionSelection({ current: id, requirements: id, api: id })
   }
@@ -253,12 +302,56 @@ export default function ProjectPage({
       api: apiVersion,
     })
   }
+  function openDocument(id: string) {
+    setDocumentId(id)
+    setDocMode('outline')
+  }
   function selectApiVersion(id: string) {
     onVersionSelection({
       current: currentVersion,
       requirements: reqVersion,
       api: id,
     })
+  }
+  function replaceVersion(id: string, next: ProjectVersion) {
+    onChange({
+      ...project,
+      versions: project.versions.map((entry) => (entry.id === id ? next : entry)),
+    })
+  }
+  async function deleteSelectedDocuments() {
+    if (!modalVersion || !selectedDocs.length) return
+    const remaining = modalDocuments.filter((_, index) => !selectedDocs.includes(String(index)))
+    setDocBusy(true)
+    try {
+      if (backend) {
+        onChange(await replaceBackendVersionDocuments(project, modalVersion.id, remaining, actorId))
+      } else {
+        const removed = new Set(selectedDocs)
+        let requirementsIndex = 0
+        const requirements = modalVersion.requirements.filter(() => {
+          const keep = !removed.has(String(requirementsIndex))
+          requirementsIndex += 1
+          return keep
+        })
+        const openapiIndex = modalVersion.requirements.length
+        const removeOpenapi =
+          removed.has(String(openapiIndex)) && apiEntries(modalVersion.openapi).length > 0
+        replaceVersion(modalVersion.id, {
+          ...modalVersion,
+          requirements,
+          openapi: removeOpenapi
+            ? emptyOpenapi(project.name, modalVersion.id)
+            : modalVersion.openapi,
+        })
+      }
+      setSelectedDocs([])
+      void message.success('已删除选中的文档')
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : '删除文档失败')
+    } finally {
+      setDocBusy(false)
+    }
   }
   const entries = apiEntries(api.openapi).filter(
     (e) =>
@@ -271,11 +364,28 @@ export default function ProjectPage({
         : undefined
       : project.runs[0],
     passed =
-      latest?.counts?.passed ??
-      latest?.results.filter((r) => r.status === 'passed').length ??
-      0,
+      latest?.counts?.passed ?? latest?.results.filter((r) => r.status === 'passed').length ?? 0,
     total = latest?.counts?.total ?? latest?.results.length ?? 0,
     percent = total ? Math.round((passed / total) * 100) : 0
+  function confirmDeleteProject() {
+    modal.confirm({
+      title: `删除项目「${project.name}」？`,
+      content: '项目及其版本、文档、用例、任务和会话记录将一并删除，且不可恢复。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setDeleteBusy(true)
+        try {
+          await onDeleteProject()
+          setEdit(false)
+        } catch (error) {
+          void message.error(error instanceof Error ? error.message : '项目删除失败')
+        } finally {
+          setDeleteBusy(false)
+        }
+      },
+    })
+  }
   function openAddMember() {
     memberForm.resetFields()
     setMemberDialog('add')
@@ -308,15 +418,10 @@ export default function ProjectPage({
       return
     }
     try {
-      const member = memberFromView(
-        await addProjectMember(project.id, id, actorId),
-      )
+      const member = memberFromView(await addProjectMember(project.id, id, actorId))
       onChange({
         ...project,
-        members: [
-          ...project.members.filter((entry) => entry.id !== member.id),
-          member,
-        ],
+        members: [...project.members.filter((entry) => entry.id !== member.id), member],
       })
       setMemberDialog(null)
       void message.success('成员已添加')
@@ -330,15 +435,11 @@ export default function ProjectPage({
   }
   async function removeMember() {
     if (!removeMemberId) return
-    const member = project.members.find(
-      (entry) => entry.id === removeMemberId,
-    )
+    const member = project.members.find((entry) => entry.id === removeMemberId)
     const settle = (text: string) => {
       onChange({
         ...project,
-        members: project.members.filter(
-          (entry) => entry.id !== removeMemberId,
-        ),
+        members: project.members.filter((entry) => entry.id !== removeMemberId),
       })
       setMemberDialog(null)
       setRemoveMemberId('')
@@ -349,11 +450,7 @@ export default function ProjectPage({
       return
     }
     try {
-      const result = await removeProjectMember(
-        project.id,
-        member?.id ?? removeMemberId,
-        actorId,
-      )
+      const result = await removeProjectMember(project.id, member?.id ?? removeMemberId, actorId)
       settle(result.removed ? '成员已移除' : '成员已不在项目中')
     } catch (error) {
       void message.error(error instanceof Error ? error.message : '移除成员失败')
@@ -369,9 +466,7 @@ export default function ProjectPage({
             <span className="muted service-address">被测服务：{project.baseUrl}</span>
             <span className="muted project-id">
               项目 ID：
-              <Typography.Text copyable={{ text: project.id }}>
-                {project.id}
-              </Typography.Text>
+              <Typography.Text copyable={{ text: project.id }}>{project.id}</Typography.Text>
             </span>
           </div>
           <div className="overview-actions">
@@ -389,7 +484,9 @@ export default function ProjectPage({
             <Button
               icon={<EditOutlined aria-hidden="true" />}
               onClick={() => {
+                form.resetFields()
                 form.setFieldsValue({ name: project.name, baseUrl: project.baseUrl })
+                setSelectedDocs([])
                 setEdit(true)
               }}
             >
@@ -407,10 +504,7 @@ export default function ProjectPage({
             >
               移除成员
             </Button>
-            <Button
-              icon={<PlusOutlined aria-hidden="true" />}
-              onClick={openNewVersion}
-            >
+            <Button icon={<PlusOutlined aria-hidden="true" />} onClick={openNewVersion}>
               新建版本
             </Button>
             <Select
@@ -428,161 +522,158 @@ export default function ProjectPage({
           <div className="overview-collapse-inner">
             <div className="overview-cards">
               <div className="overview-tile">
-              <h3>
-                <TeamOutlined aria-hidden="true" />
-                项目成员 <span>{project.members.length} 人</span>
-              </h3>
-              <div className="member-list">
-                {backend && membersLoad === 'loading' ? (
-                  <Spin size="small" />
-                ) : backend && membersLoad === 'error' ? (
+                <h3>
+                  <TeamOutlined aria-hidden="true" />
+                  项目成员 <span>{project.members.length} 人</span>
+                </h3>
+                <div className="member-list">
+                  {backend && membersLoad === 'loading' ? (
+                    <Spin size="small" />
+                  ) : backend && membersLoad === 'error' ? (
+                    <Alert
+                      type="error"
+                      showIcon
+                      title="成员读取失败"
+                      description={membersError}
+                      action={
+                        <Button size="small" onClick={() => setMembersReload((value) => value + 1)}>
+                          重试
+                        </Button>
+                      }
+                    />
+                  ) : project.members.length ? (
+                    project.members.map((m) => (
+                      <div key={m.id}>
+                        <Avatar size={27}>{m.name.slice(0, 1)}</Avatar>
+                        <strong>{m.name}</strong>
+                        <span>{m.email || '未提供邮箱'}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <span className="muted">暂无成员</span>
+                  )}
+                </div>
+              </div>
+              <div className="overview-tile">
+                <h3>
+                  <FileTextOutlined aria-hidden="true" />
+                  项目资产统计
+                </h3>
+                <div className="asset-stats">
+                  <span>
+                    需求文档
+                    <strong>
+                      {req.requirements.length}
+                      <small>份</small>
+                    </strong>
+                  </span>
+                  <span>
+                    接口资产
+                    <strong>
+                      {apiEntries(api.openapi).length}
+                      <small>项</small>
+                    </strong>
+                  </span>
+                  <span className="project-testpoint-stat">
+                    测试点
+                    <strong
+                      aria-live="polite"
+                      aria-busy={backend && testPointCount.status === 'loading'}
+                    >
+                      {backend
+                        ? testPointCount.status === 'ready'
+                          ? testPointCount.value
+                          : '—'
+                        : Object.keys(project.library.testPoints).length}
+                      <small>个</small>
+                    </strong>
+                    {backend && testPointCount.status === 'error' && (
+                      <Button
+                        type="link"
+                        size="small"
+                        className="project-count-retry"
+                        title={testPointCount.message}
+                        onClick={() => setCountReload((value) => value + 1)}
+                      >
+                        读取失败，重试
+                      </Button>
+                    )}
+                  </span>
+                  <span className="project-task-stat">
+                    任务
+                    <strong
+                      aria-live="polite"
+                      aria-busy={backend && taskCount.status === 'loading'}
+                    >
+                      {backend
+                        ? taskCount.status === 'ready'
+                          ? taskCount.value
+                          : '—'
+                        : project.library.tasks.length}
+                      <small>个</small>
+                    </strong>
+                    {backend && taskCount.status === 'error' && (
+                      <Button
+                        type="link"
+                        size="small"
+                        className="project-count-retry"
+                        aria-label="重试任务统计"
+                        title={taskCount.message}
+                        onClick={() => setTaskStatsReload((value) => value + 1)}
+                      >
+                        读取失败，重试
+                      </Button>
+                    )}
+                  </span>
+                </div>
+                <p className="muted">已保留 {project.versions.length} 个项目版本</p>
+              </div>
+              <div className="overview-tile project-run-stat">
+                <h3>
+                  最新测试结果
+                  <span>
+                    {backend && latestRun.status !== 'ready'
+                      ? latestRun.status === 'loading'
+                        ? '正在读取…'
+                        : '读取失败'
+                      : (latest?.id.toUpperCase() ?? '暂无执行')}
+                  </span>
+                </h3>
+                {backend && latestRun.status === 'loading' ? (
+                  <Spin size="small" aria-label="正在读取最新测试结果" />
+                ) : backend && latestRun.status === 'error' ? (
                   <Alert
                     type="error"
                     showIcon
-                    title="成员读取失败"
-                    description={membersError}
+                    title="最新测试结果读取失败"
+                    description={latestRun.message}
                     action={
                       <Button
                         size="small"
-                        onClick={() => setMembersReload((value) => value + 1)}
+                        aria-label="重试最新测试结果"
+                        onClick={() => setTaskStatsReload((value) => value + 1)}
                       >
                         重试
                       </Button>
                     }
                   />
-                ) : project.members.length ? (
-                  project.members.map((m) => (
-                    <div key={m.id}>
-                      <Avatar size={27}>{m.name.slice(0, 1)}</Avatar>
-                      <strong>{m.name}</strong>
-                      <span>{m.email || '未提供邮箱'}</span>
-                    </div>
-                  ))
                 ) : (
-                  <span className="muted">暂无成员</span>
+                  <div className="test-summary">
+                    <RatioRing percent={percent} />
+                    <div>
+                      <p>
+                        <i className="legend-dot failed" />
+                        其他 <strong>{total - passed}</strong>
+                      </p>
+                      <p>
+                        <i className="legend-dot passed" />
+                        通过 <strong>{passed}</strong>
+                      </p>
+                      <span className="muted">共 {total} 条用例</span>
+                    </div>
+                  </div>
                 )}
               </div>
-            </div>
-            <div className="overview-tile">
-              <h3>
-                <FileTextOutlined aria-hidden="true" />
-                项目资产统计
-              </h3>
-              <div className="asset-stats">
-                <span>
-                  需求文档
-                  <strong>
-                    {req.requirements.length}
-                    <small>份</small>
-                  </strong>
-                </span>
-                <span>
-                  接口资产
-                  <strong>
-                    {apiEntries(api.openapi).length}
-                    <small>项</small>
-                  </strong>
-                </span>
-                <span className="project-testpoint-stat">
-                  测试点
-                  <strong
-                    aria-live="polite"
-                    aria-busy={backend && testPointCount.status === 'loading'}
-                  >
-                    {backend
-                      ? testPointCount.status === 'ready'
-                        ? testPointCount.value
-                        : '—'
-                      : Object.keys(project.library.testPoints).length}
-                    <small>个</small>
-                  </strong>
-                  {backend && testPointCount.status === 'error' && (
-                    <Button
-                      type="link"
-                      size="small"
-                      className="project-count-retry"
-                      title={testPointCount.message}
-                      onClick={() => setCountReload((value) => value + 1)}
-                    >
-                      读取失败，重试
-                    </Button>
-                  )}
-                </span>
-                <span className="project-task-stat">
-                  任务
-                  <strong
-                    aria-live="polite"
-                    aria-busy={backend && taskCount.status === 'loading'}
-                  >
-                    {backend
-                      ? taskCount.status === 'ready'
-                        ? taskCount.value
-                        : '—'
-                      : project.library.tasks.length}
-                    <small>个</small>
-                  </strong>
-                  {backend && taskCount.status === 'error' && (
-                    <Button
-                      type="link"
-                      size="small"
-                      className="project-count-retry"
-                      aria-label="重试任务统计"
-                      title={taskCount.message}
-                      onClick={() => setTaskStatsReload((value) => value + 1)}
-                    >
-                      读取失败，重试
-                    </Button>
-                  )}
-                </span>
-              </div>
-              <p className="muted">已保留 {project.versions.length} 个项目版本</p>
-            </div>
-            <div className="overview-tile project-run-stat">
-              <h3>
-                最新测试结果
-                <span>
-                  {backend && latestRun.status !== 'ready'
-                    ? latestRun.status === 'loading'
-                      ? '正在读取…'
-                      : '读取失败'
-                    : latest?.id.toUpperCase() ?? '暂无执行'}
-                </span>
-              </h3>
-              {backend && latestRun.status === 'loading' ? (
-                <Spin size="small" aria-label="正在读取最新测试结果" />
-              ) : backend && latestRun.status === 'error' ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  title="最新测试结果读取失败"
-                  description={latestRun.message}
-                  action={
-                    <Button
-                      size="small"
-                      aria-label="重试最新测试结果"
-                      onClick={() => setTaskStatsReload((value) => value + 1)}
-                    >
-                      重试
-                    </Button>
-                  }
-                />
-              ) : (
-                <div className="test-summary">
-                  <RatioRing percent={percent} />
-                  <div>
-                    <p>
-                      <i className="legend-dot failed" />
-                      其他 <strong>{total - passed}</strong>
-                    </p>
-                    <p>
-                      <i className="legend-dot passed" />
-                      通过 <strong>{passed}</strong>
-                    </p>
-                    <span className="muted">共 {total} 条用例</span>
-                  </div>
-                </div>
-              )}
-            </div>
             </div>
           </div>
         </div>
@@ -593,32 +684,43 @@ export default function ProjectPage({
             <header className="asset-heading">
               <h2>
                 <FileTextOutlined aria-hidden="true" />
-                需求文档资产
+                文档资产
               </h2>
               <div>
+                <Segmented
+                  size="small"
+                  value={docMode}
+                  onChange={(value) => setDocMode(value as 'documents' | 'outline')}
+                  options={[
+                    { label: '文档', value: 'documents' },
+                    { label: '目录', value: 'outline' },
+                  ]}
+                />
                 <Select
-                  aria-label="需求文档版本"
+                  aria-label="文档版本"
                   value={reqVersion}
                   options={versions}
                   onChange={selectRequirementsVersion}
                 />
               </div>
             </header>
-            {req.requirements.length > 1 && (
-              <Select
-                aria-label="选择需求文档"
-                value={document?.id}
-                options={req.requirements.map((d) => ({ value: d.id, label: d.name }))}
-                onChange={setDocumentId}
-              />
-            )}
-            <DocumentReader text={document?.text ?? ''} />
+            <DocumentReader
+              key={document?.id ?? reqVersion}
+              text={document?.text ?? ''}
+              documents={
+                docMode === 'documents'
+                  ? req.requirements.map((doc) => ({ id: doc.id, name: doc.name }))
+                  : undefined
+              }
+              activeDocumentId={document?.id}
+              onSelectDocument={openDocument}
+            />
           </section>
           <section className="glass-card asset-panel">
             <header className="asset-heading">
               <h2>
                 <ApiOutlined aria-hidden="true" />
-                接口文档资产
+                接口资产
               </h2>
               <div>
                 <Select
@@ -721,8 +823,10 @@ export default function ProjectPage({
         </section>
       )}
       <Modal
-        title="编辑项目"
+        title="修改项目"
         open={edit}
+        okText="保存"
+        confirmLoading={docBusy || deleteBusy}
         onCancel={() => setEdit(false)}
         onOk={() => form.submit()}
       >
@@ -730,37 +834,93 @@ export default function ProjectPage({
           name="edit-project"
           form={form}
           layout="vertical"
-          onFinish={async ({ name, baseUrl }: { name: string; baseUrl: string }) => {
+          onFinish={async ({
+            name,
+            baseUrl,
+            requirements,
+            requirementsName,
+            openapi,
+          }: {
+            name: string
+            baseUrl: string
+            requirements?: string
+            requirementsName?: string
+            openapi?: string
+          }) => {
             const nextName = name.trim()
-            if (backend) {
-              try {
-                const saved = await updateBackendProject(
-                  project,
-                  nextName,
-                  baseUrl,
-                  actorId,
-                )
-                onChange(saved)
-                setEdit(false)
-                void message.success('项目基本信息已保存')
-              } catch (error) {
-                void message.error(
-                  error instanceof Error ? error.message : '项目保存失败',
-                )
+            const requirementText = requirements?.trim()
+            const openapiText = openapi?.trim()
+            let nextDocs: DocumentView[] | null = null
+            let parsedOpenapi: JsonObject | null = null
+            if (modalVersion && (requirementText || openapiText)) {
+              nextDocs = versionDocuments(modalVersion)
+              if (requirementText) {
+                nextDocs.push({ kind: 'requirements', text: requirementText })
               }
-              return
+              if (openapiText) {
+                try {
+                  parsedOpenapi = parseOpenapiText(openapiText)
+                } catch (error) {
+                  void message.error(error instanceof Error ? error.message : '接口文档无效')
+                  return
+                }
+                nextDocs = nextDocs.filter((doc) => doc.kind !== 'openapi')
+                nextDocs.push({ kind: 'openapi', text: openapiText })
+              }
             }
-            onChange({
-              ...project,
-              name: nextName,
-              baseUrl,
-              library: {
-                ...project.library,
-                project: { ...project.library.project, name: nextName },
-              },
-            })
-            setEdit(false)
-            void message.success('项目基本信息已保存')
+            setDocBusy(true)
+            try {
+              if (backend) {
+                let saved = await updateBackendProject(project, nextName, baseUrl, actorId)
+                if (nextDocs && modalVersion) {
+                  saved = await replaceBackendVersionDocuments(
+                    saved,
+                    modalVersion.id,
+                    nextDocs,
+                    actorId,
+                  )
+                }
+                onChange(saved)
+              } else {
+                onChange({
+                  ...project,
+                  name: nextName,
+                  baseUrl,
+                  versions:
+                    modalVersion && (requirementText || parsedOpenapi)
+                      ? project.versions.map((version) =>
+                          version.id !== modalVersion.id
+                            ? version
+                            : {
+                                ...version,
+                                requirements: requirementText
+                                  ? [
+                                      ...version.requirements,
+                                      {
+                                        id: crypto.randomUUID(),
+                                        name: requirementsName?.trim() || `需求文档 ${version.id}`,
+                                        text: requirementText,
+                                      },
+                                    ]
+                                  : version.requirements,
+                                openapi: parsedOpenapi ?? version.openapi,
+                              },
+                        )
+                      : project.versions,
+                  library: {
+                    ...project.library,
+                    project: { ...project.library.project, name: nextName },
+                  },
+                })
+              }
+              setEdit(false)
+              setSelectedDocs([])
+              void message.success('项目已保存')
+            } catch (error) {
+              void message.error(error instanceof Error ? error.message : '项目保存失败')
+            } finally {
+              setDocBusy(false)
+            }
           }}
         >
           <Form.Item
@@ -780,6 +940,92 @@ export default function ProjectPage({
           >
             <Input />
           </Form.Item>
+          {modalVersion && (
+            <div className="document-manage">
+              <h4>文档管理（当前版本 {modalVersion.id}）</h4>
+              <p className="muted">
+                勾选要删除的文档后点击“确认删除”；下方上传需求文档会追加到当前版本，上传接口文档会替换现有接口文档。
+              </p>
+              <div className="document-manage-row">
+                <Select
+                  mode="multiple"
+                  aria-label="选择要删除的文档"
+                  placeholder="选择要删除的文档（可多选）"
+                  value={selectedDocs}
+                  onChange={setSelectedDocs}
+                  options={documentOptions}
+                  allowClear
+                  maxTagCount="responsive"
+                  disabled={!documentOptions.length || docBusy}
+                />
+                <Button
+                  danger
+                  icon={<DeleteOutlined aria-hidden="true" />}
+                  disabled={!selectedDocs.length || docBusy}
+                  onClick={deleteSelectedDocuments}
+                >
+                  确认删除
+                </Button>
+              </div>
+              <Upload
+                accept=".md,.txt"
+                showUploadList={false}
+                beforeUpload={async (file) => {
+                  form.setFieldsValue({
+                    requirements: await file.text(),
+                    requirementsName: file.name,
+                  })
+                  return false
+                }}
+              >
+                <Button
+                  size="small"
+                  icon={<UploadOutlined aria-hidden="true" />}
+                  disabled={docBusy}
+                >
+                  上传需求文档
+                </Button>
+              </Upload>
+              <Form.Item name="requirements" label="需求文档（可选）">
+                <Input.TextArea
+                  rows={4}
+                  placeholder="粘贴 Markdown 或文本，保存后追加为当前版本的一份需求文档"
+                />
+              </Form.Item>
+              <Upload
+                accept=".json"
+                showUploadList={false}
+                beforeUpload={async (file) => {
+                  form.setFieldValue('openapi', await file.text())
+                  return false
+                }}
+              >
+                <Button
+                  size="small"
+                  icon={<UploadOutlined aria-hidden="true" />}
+                  disabled={docBusy}
+                >
+                  上传 OpenAPI JSON
+                </Button>
+              </Upload>
+              <Form.Item name="openapi" label="接口文档 OpenAPI JSON（可选）">
+                <Input.TextArea rows={4} placeholder='留空表示不修改；填写时需包含 "paths" 对象' />
+              </Form.Item>
+            </div>
+          )}
+          <div className="project-danger">
+            <h4>删除项目</h4>
+            <p className="muted">删除后，该项目及其版本、文档、用例、任务和会话记录将不可恢复。</p>
+            <Button
+              danger
+              icon={<DeleteOutlined aria-hidden="true" />}
+              loading={deleteBusy}
+              disabled={docBusy}
+              onClick={confirmDeleteProject}
+            >
+              删除项目
+            </Button>
+          </div>
         </Form>
       </Modal>
       <Modal
@@ -789,7 +1035,7 @@ export default function ProjectPage({
         onOk={() => versionForm.submit()}
       >
         <p className="muted">
-          新版本继承当前查看版本的文档，旧版本保持独立；可以在下方补充需求文档或替换 OpenAPI 文档。
+          新版本继承当前查看版本的接口文档；需求文档按版本独立保存，不会复制旧版本的需求文档。
         </p>
         <Form
           name="create-project-version"
@@ -811,8 +1057,7 @@ export default function ProjectPage({
               void message.error('版本名称已存在')
               return
             }
-            const source =
-              project.versions.find((v) => v.id === currentVersion) ?? placeholder
+            const source = project.versions.find((v) => v.id === currentVersion) ?? placeholder
             let nextOpenapi = structuredClone(source.openapi)
             if (openapi?.trim()) {
               try {
@@ -830,32 +1075,27 @@ export default function ProjectPage({
                 nextOpenapi = parsed as JsonObject
               } catch (error) {
                 void message.error(
-                  error instanceof Error
-                    ? error.message
-                    : '接口文档不是有效的 JSON',
+                  error instanceof Error ? error.message : '接口文档不是有效的 JSON',
                 )
                 return
               }
             }
+            // 需求文档按版本独立保存：新版本只包含本次提供的需求文档，
+            // 不复制旧版本的内容。
             const nextRequirements = requirements?.trim()
               ? [
-                  ...structuredClone(source.requirements),
                   {
                     id: crypto.randomUUID(),
-                    name:
-                      requirementsName?.trim() ||
-                      `需求文档 ${nextName}`,
+                    name: requirementsName?.trim() || `需求文档 ${nextName}`,
                     text: requirements.trim(),
                   },
                 ]
-              : structuredClone(source.requirements)
+              : []
             const paths = nextOpenapi.paths
             const hasApiAsset =
               !!paths && typeof paths === 'object' && Object.keys(paths).length > 0
             if (!nextRequirements.length && !hasApiAsset) {
-              void message.error(
-                '版本至少需要一份需求文档或包含接口的 OpenAPI 文档',
-              )
+              void message.error('版本至少需要一份需求文档或包含接口的 OpenAPI 文档')
               return
             }
             const next = {
@@ -867,16 +1107,9 @@ export default function ProjectPage({
             }
             if (backend) {
               try {
-                await addBackendProjectVersion(
-                  project,
-                  nextName,
-                  next,
-                  actorId,
-                )
+                await addBackendProjectVersion(project, nextName, next, actorId)
               } catch (error) {
-                void message.error(
-                  error instanceof Error ? error.message : '版本创建失败',
-                )
+                void message.error(error instanceof Error ? error.message : '版本创建失败')
                 return
               }
             }
@@ -928,7 +1161,7 @@ export default function ProjectPage({
           <Form.Item name="requirements" label="需求文档（可选）">
             <Input.TextArea
               rows={4}
-              placeholder="粘贴 Markdown 或文本，作为新版本的需求文档追加"
+              placeholder="粘贴 Markdown 或文本，作为当前版本独立的需求文档"
             />
           </Form.Item>
           <Upload
@@ -944,10 +1177,7 @@ export default function ProjectPage({
             </Button>
           </Upload>
           <Form.Item name="openapi" label="接口文档 OpenAPI JSON（可选）">
-            <Input.TextArea
-              rows={4}
-              placeholder='留空则继承当前版本；填写时需包含 "paths" 对象'
-            />
+            <Input.TextArea rows={4} placeholder='留空则继承当前版本；填写时需包含 "paths" 对象' />
           </Form.Item>
         </Form>
       </Modal>
@@ -958,12 +1188,7 @@ export default function ProjectPage({
         onOk={() => memberForm.submit()}
       >
         <p className="muted">输入已有成员的 ID，确认后加入当前项目。</p>
-        <Form
-          name="add-project-member"
-          form={memberForm}
-          layout="vertical"
-          onFinish={addMember}
-        >
+        <Form name="add-project-member" form={memberForm} layout="vertical" onFinish={addMember}>
           <Form.Item
             name="id"
             label="成员 ID"
@@ -989,17 +1214,13 @@ export default function ProjectPage({
                 <button
                   key={member.id}
                   type="button"
-                  className={`member-pick ${
-                    removeMemberId === member.id ? 'is-selected' : ''
-                  }`}
+                  className={`member-pick ${removeMemberId === member.id ? 'is-selected' : ''}`}
                   onClick={() => setRemoveMemberId(member.id)}
                 >
                   <span className="member-avatar">{member.name.slice(0, 1)}</span>
                   <span className="member-text">
                     <span className="member-name">{member.name}</span>
-                    <span className="member-email">
-                      {member.email || '未提供邮箱'}
-                    </span>
+                    <span className="member-email">{member.email || '未提供邮箱'}</span>
                   </span>
                   <span className="member-id">{member.id}</span>
                 </button>

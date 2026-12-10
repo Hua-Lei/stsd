@@ -25,12 +25,16 @@ from stsd.access.command import (
     AuthenticateUser,
     CreateProject,
     CreateUser,
+    DeleteProject,
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
     GetUserProjects,
     ListProjectVersions,
+    RemoveProjectVersionDocument,
     RemoveUserFromProject,
+    ReplaceProjectVersionDocs,
+    SetProjectVersionDocument,
     UpdateProject,
 )
 from stsd.access.domain.errors import (
@@ -44,6 +48,7 @@ from stsd.access.domain.errors import (
 )
 from stsd.access.domain.passwords import hash_password, verify_password
 from stsd.access.domain.model import (
+    DOCUMENT_KINDS,
     Document,
     Project,
     ProjectMember,
@@ -55,6 +60,7 @@ from stsd.access.domain.model import (
 )
 from stsd.access.service_layer.unit_of_work import AbstractUnitOfWork
 from stsd.access.service_layer.views import (
+    DeleteProjectResult,
     DocumentView,
     ProjectMemberView,
     ProjectVersionView,
@@ -163,11 +169,29 @@ def update_project(uow: AbstractUnitOfWork,
         return _project_view(project)
 
 
+def delete_project(uow: AbstractUnitOfWork,
+                   command: DeleteProject) -> DeleteProjectResult:
+    '''DeleteProject：删除项目及其版本和成员关系。
+
+    其他模块按 ``project_id`` 保存的数据由装配层负责清理。
+    '''
+    _require_actor(command.actor_id)
+    with uow:
+        _require_project(uow, command.project_id)
+        uow.access.delete_project(command.project_id)
+        uow.commit()
+        return DeleteProjectResult(
+            project_id=command.project_id, deleted=True
+        )
+
+
 def add_project_version(uow: AbstractUnitOfWork,
                         command: AddProjectVersion) -> ProjectVersionView:
     '''AddProjectVersion：添加项目版本及其全部文档。
 
-    项目版本添加后不可修改，也不可删除；文档在添加时一次性提供。
+    版本号添加后不可修改，版本本身不可删除；文档之后可以通过
+    ``SetProjectVersionDocument`` / ``RemoveProjectVersionDocument``
+    替换或删除。
     '''
     _require_actor(command.actor_id)
     proj_ver = _require_text(command.proj_ver, 'proj_ver')
@@ -193,6 +217,87 @@ def add_project_version(uow: AbstractUnitOfWork,
         except IntegrityError as exc:
             # 并发添加同一版本时，唯一约束会兜底。
             raise DuplicateProjectVersion(command.project_id, proj_ver) from exc
+        return _version_view(version)
+
+
+def replace_project_version_docs(
+    uow: AbstractUnitOfWork,
+    command: ReplaceProjectVersionDocs,
+) -> ProjectVersionView:
+    '''ReplaceProjectVersionDocs：整体替换版本下的文档列表。
+
+    用于按用户勾选删除文档，或一次提交多份文档；版本号本身仍不可修改。
+    '''
+    _require_actor(command.actor_id)
+    proj_ver = _require_text(command.proj_ver, 'proj_ver')
+    normalized_docs = _normalize_docs(command.docs)
+
+    with uow:
+        _require_project(uow, command.project_id)
+        version = uow.access.get_project_version(
+            command.project_id, proj_ver
+        )
+        if version is None:
+            raise ProjectVersionNotFound(command.project_id, proj_ver)
+        version.docs = normalized_docs
+        uow.access.save(version)
+        uow.commit()
+        return _version_view(version)
+
+
+def set_project_version_document(
+    uow: AbstractUnitOfWork,
+    command: SetProjectVersionDocument,
+) -> ProjectVersionView:
+    '''SetProjectVersionDocument：替换版本中指定类型的文档。
+
+    版本号本身仍不可修改；同一类型只保留一份文档，用于修正误传的文档。
+    '''
+    _require_actor(command.actor_id)
+    proj_ver = _require_text(command.proj_ver, 'proj_ver')
+    _require_document_kind(command.kind)
+    document = Document(kind=command.kind, text=command.text)
+
+    with uow:
+        _require_project(uow, command.project_id)
+        version = uow.access.get_project_version(
+            command.project_id, proj_ver
+        )
+        if version is None:
+            raise ProjectVersionNotFound(command.project_id, proj_ver)
+        version.docs = (
+            document,
+            *(doc for doc in version.docs if doc.kind != command.kind),
+        )
+        uow.access.save(version)
+        uow.commit()
+        return _version_view(version)
+
+
+def remove_project_version_document(
+    uow: AbstractUnitOfWork,
+    command: RemoveProjectVersionDocument,
+) -> ProjectVersionView:
+    '''RemoveProjectVersionDocument：删除版本中指定类型的全部文档。
+
+    类型不存在时按幂等处理，返回删除后的版本读模型。
+    '''
+    _require_actor(command.actor_id)
+    proj_ver = _require_text(command.proj_ver, 'proj_ver')
+    _require_document_kind(command.kind)
+
+    with uow:
+        _require_project(uow, command.project_id)
+        version = uow.access.get_project_version(
+            command.project_id, proj_ver
+        )
+        if version is None:
+            raise ProjectVersionNotFound(command.project_id, proj_ver)
+        version.docs = tuple(
+            doc for doc in version.docs if doc.kind != command.kind
+        )
+        uow.access.save(version)
+        uow.commit()
         return _version_view(version)
 
 
@@ -353,6 +458,13 @@ def _normalize_web_config(web_config: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(normalized, dict):
         raise InvalidArgument('web_config must serialize to a JSON object')
     return normalized
+
+
+def _require_document_kind(kind: str) -> None:
+    if kind not in DOCUMENT_KINDS:
+        raise InvalidArgument(
+            f'document kind must be one of {DOCUMENT_KINDS}'
+        )
 
 
 def _normalize_docs(docs: Sequence[Document]) -> tuple[Document, ...]:

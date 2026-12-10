@@ -28,6 +28,11 @@ export interface ProjectView {
   created_at: string
 }
 
+export interface DeleteProjectResult {
+  project_id: string
+  deleted: boolean
+}
+
 export interface DocumentView {
   kind: 'requirements' | 'openapi'
   text: string
@@ -76,10 +81,10 @@ export function listUserProjects(
   userId: string,
   options: RequestOptions = {},
 ): Promise<ProjectView[]> {
-  return request<ProjectView[]>(
-    `/users/${encodeURIComponent(userId)}/projects`,
-    { ...options, method: 'GET' },
-  )
+  return request<ProjectView[]>(`/users/${encodeURIComponent(userId)}/projects`, {
+    ...options,
+    method: 'GET',
+  })
 }
 
 export function createProject(
@@ -93,6 +98,18 @@ export function createProject(
     method: 'POST',
     actorId,
     body: { name, web_config: webConfig },
+  })
+}
+
+export function deleteProject(
+  projectId: string,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<DeleteProjectResult> {
+  return request<DeleteProjectResult>(projectPath(projectId), {
+    ...options,
+    method: 'DELETE',
+    actorId,
   })
 }
 
@@ -129,10 +146,10 @@ export function getProjectVersion(
   version: string,
   options: RequestOptions = {},
 ): Promise<ProjectVersionView> {
-  return request<ProjectVersionView>(
-    `${versionsPath(projectId)}/${encodeURIComponent(version)}`,
-    { ...options, method: 'GET' },
-  )
+  return request<ProjectVersionView>(`${versionsPath(projectId)}/${encodeURIComponent(version)}`, {
+    ...options,
+    method: 'GET',
+  })
 }
 
 export function addProjectVersion(
@@ -147,6 +164,57 @@ export function addProjectVersion(
     method: 'POST',
     actorId,
     body: { proj_ver: version, docs },
+  })
+}
+
+function versionDocumentsPath(
+  projectId: string,
+  version: string,
+  kind: DocumentView['kind'],
+): string {
+  return `${versionsPath(projectId)}/${encodeURIComponent(version)}/documents/${kind}`
+}
+
+export function replaceProjectVersionDocuments(
+  projectId: string,
+  version: string,
+  docs: DocumentView[],
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(
+    `${versionsPath(projectId)}/${encodeURIComponent(version)}/documents`,
+    { ...options, method: 'PUT', actorId, body: { docs } },
+  )
+}
+
+export function setProjectVersionDocument(
+  projectId: string,
+  version: string,
+  kind: DocumentView['kind'],
+  text: string,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(versionDocumentsPath(projectId, version, kind), {
+    ...options,
+    method: 'PUT',
+    actorId,
+    body: { text },
+  })
+}
+
+export function removeProjectVersionDocument(
+  projectId: string,
+  version: string,
+  kind: DocumentView['kind'],
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(versionDocumentsPath(projectId, version, kind), {
+    ...options,
+    method: 'DELETE',
+    actorId,
   })
 }
 

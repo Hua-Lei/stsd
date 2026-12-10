@@ -31,7 +31,12 @@ import {
 } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
 import RatioRing from '../components/RatioRing'
-import type { DemoRun, ProjectVersion, ProjectWorkspace } from '../types/platform'
+import type {
+  DemoRun,
+  ProjectVersion,
+  ProjectVersionSelection,
+  ProjectWorkspace,
+} from '../types/platform'
 import { isBackendProject } from '../types/platform'
 import type { JsonObject } from '../types/library'
 import { now, pretty } from '../features/library/workspace'
@@ -77,6 +82,8 @@ interface Props {
   onChange: (project: ProjectWorkspace) => void
   onCreateProject: () => void
   actorId: string
+  versionSelection?: ProjectVersionSelection
+  onVersionSelection: (selection: ProjectVersionSelection) => void
 }
 type CountState =
   | { status: 'loading' }
@@ -98,6 +105,8 @@ export default function ProjectPage({
   onChange,
   onCreateProject,
   actorId,
+  versionSelection,
+  onVersionSelection,
 }: Props) {
   const backend = isBackendProject(project)
   const [testPointCount, setTestPointCount] = useState<CountState>({ status: 'loading' })
@@ -106,9 +115,6 @@ export default function ProjectPage({
   const [latestRun, setLatestRun] = useState<LatestRunState>({ status: 'loading' })
   const [taskStatsReload, setTaskStatsReload] = useState(0)
   const [collapsed, setCollapsed] = useState(false),
-    [version, setVersion] = useState(project.versions[0]?.id ?? ''),
-    [reqVersion, setReqVersion] = useState(version),
-    [apiVersion, setApiVersion] = useState(version),
     [view, setView] = useState('接口列表'),
     [query, setQuery] = useState(''),
     [method, setMethod] = useState('全部方法'),
@@ -218,18 +224,42 @@ export default function ProjectPage({
       cancelled = true
     }
   }, [project.id, backend, membersReload])
-  useEffect(() => {
-    const ids = project.versions.map((entry) => entry.id)
-    // oxlint-disable-next-line react/set-state-in-effect
-    if (!ids.includes(version)) setVersion(ids[0] ?? '')
-    if (!ids.includes(reqVersion)) setReqVersion(ids[0] ?? '')
-    if (!ids.includes(apiVersion)) setApiVersion(ids[0] ?? '')
-  }, [project.versions, version, reqVersion, apiVersion])
   const placeholder = emptyVersion(project.name),
+    versionIds = project.versions.map((entry) => entry.id),
+    fallbackVersion = versionIds[0] ?? '',
+    currentVersion =
+      versionSelection && versionIds.includes(versionSelection.current)
+        ? versionSelection.current
+        : fallbackVersion,
+    reqVersion =
+      versionSelection && versionIds.includes(versionSelection.requirements)
+        ? versionSelection.requirements
+        : currentVersion,
+    apiVersion =
+      versionSelection && versionIds.includes(versionSelection.api)
+        ? versionSelection.api
+        : currentVersion,
     versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
     req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0] ?? placeholder,
     api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0] ?? placeholder,
     document = req.requirements.find((d) => d.id === documentId) ?? req.requirements[0]
+  function selectCurrentVersion(id: string) {
+    onVersionSelection({ current: id, requirements: id, api: id })
+  }
+  function selectRequirementsVersion(id: string) {
+    onVersionSelection({
+      current: currentVersion,
+      requirements: id,
+      api: apiVersion,
+    })
+  }
+  function selectApiVersion(id: string) {
+    onVersionSelection({
+      current: currentVersion,
+      requirements: reqVersion,
+      api: id,
+    })
+  }
   const entries = apiEntries(api.openapi).filter(
     (e) =>
       (method === '全部方法' || method === e.method) &&
@@ -385,13 +415,9 @@ export default function ProjectPage({
             </Button>
             <Select
               aria-label="项目版本"
-              value={version}
+              value={currentVersion}
               options={versions}
-              onChange={(id) => {
-                setVersion(id)
-                setReqVersion(id)
-                setApiVersion(id)
-              }}
+              onChange={selectCurrentVersion}
             />
           </div>
         </div>
@@ -574,7 +600,7 @@ export default function ProjectPage({
                   aria-label="需求文档版本"
                   value={reqVersion}
                   options={versions}
-                  onChange={setReqVersion}
+                  onChange={selectRequirementsVersion}
                 />
               </div>
             </header>
@@ -599,7 +625,7 @@ export default function ProjectPage({
                   aria-label="接口文档版本"
                   value={apiVersion}
                   options={versions}
-                  onChange={setApiVersion}
+                  onChange={selectApiVersion}
                 />
               </div>
             </header>
@@ -786,7 +812,7 @@ export default function ProjectPage({
               return
             }
             const source =
-              project.versions.find((v) => v.id === version) ?? placeholder
+              project.versions.find((v) => v.id === currentVersion) ?? placeholder
             let nextOpenapi = structuredClone(source.openapi)
             if (openapi?.trim()) {
               try {
@@ -868,9 +894,11 @@ export default function ProjectPage({
                 },
               },
             })
-            setVersion(next.id)
-            setReqVersion(next.id)
-            setApiVersion(next.id)
+            onVersionSelection({
+              current: next.id,
+              requirements: next.id,
+              api: next.id,
+            })
             setNewVersion(false)
             void message.success('已创建新的文档版本')
           }}

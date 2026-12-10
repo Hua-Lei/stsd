@@ -149,8 +149,9 @@ async function loadProject(
   account: Account,
 ): Promise<ProjectWorkspace> {
   const versionIds = await listProjectVersions(view.project_id)
+  // 后端按创建时间升序返回；界面统一按最新版本在前排列。
   const versions = await Promise.all(
-    versionIds.map((version) =>
+    [...versionIds].reverse().map((version) =>
       getProjectVersion(view.project_id, version),
     ),
   )

@@ -62,6 +62,7 @@ import type {
   Notice,
   PageId,
   PlatformState,
+  ProjectVersionSelection,
   ProjectWorkspace,
   RunItem,
 } from './types/platform'
@@ -108,7 +109,10 @@ export default function App() {
     [query, setQuery] = useState(''),
     [mode, setMode] = useState<AssistantMode>('minimized'),
     [updateId, setUpdateId] = useState<string | null>(null),
-    [targetId, setTargetId] = useState('')
+    [targetId, setTargetId] = useState(''),
+    [versionSelections, setVersionSelections] = useState<
+      Record<string, ProjectVersionSelection>
+    >({})
   const live = useRef(state),
     expandedNavigationWidth = useRef(
       state.preferences.navWidth >= 120 ? state.preferences.navWidth : 184,
@@ -1065,6 +1069,13 @@ export default function App() {
         onChange={changeProject}
         onCreateProject={() => openCreate('project')}
         actorId={state.account?.id || 'web-console'}
+        versionSelection={versionSelections[project.id]}
+        onVersionSelection={(selection) =>
+          setVersionSelections((current) => ({
+            ...current,
+            [project.id]: selection,
+          }))
+        }
       />
     )
   else if (backendLibrary && project)

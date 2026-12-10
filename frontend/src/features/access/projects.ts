@@ -164,43 +164,19 @@ export async function loadBackendProjects(
   return Promise.all(views.map((view) => loadProject(view, account)))
 }
 
-export interface CreateBackendProjectResult {
-  project: ProjectWorkspace
-  initialVersionError?: string
-}
-
 export async function createBackendProject(
   name: string,
   baseUrl: string,
   account: Account,
-): Promise<CreateBackendProjectResult> {
+): Promise<ProjectWorkspace> {
   const view = await createProject(
     name,
     { base_url: baseUrl },
     account.id,
   )
-  try {
-    const version = await addProjectVersion(
-      view.project_id,
-      'v0.1',
-      [],
-      account.id,
-    )
-    return { project: projectFromBackend(view, [version], account) }
-  } catch (error) {
-    return {
-      project: projectFromBackend(view, [], account),
-      initialVersionError:
-        error instanceof Error ? error.message : '初始版本创建失败',
-    }
-  }
-}
-
-export function retryInitialProjectVersion(
-  projectId: string,
-  actorId: string,
-): Promise<ProjectVersionView> {
-  return addProjectVersion(projectId, 'v0.1', [], actorId)
+  // 版本必须在创建时提供文档，所以这里不再自动创建空版本；
+  // 首个版本由用户在项目页通过“新建版本”显式创建。
+  return projectFromBackend(view, [], account)
 }
 
 export async function updateBackendProject(

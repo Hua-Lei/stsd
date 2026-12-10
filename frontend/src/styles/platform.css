@@ -616,6 +616,13 @@
   padding: 18px;
   overflow: hidden;
 }
+.project-empty-state {
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  text-align: center;
+}
 .asset-heading {
   display: flex;
   align-items: center;

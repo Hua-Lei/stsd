@@ -20,7 +20,6 @@ import { useNavigation } from './hooks/useNavigation'
 import {
   createBackendProject,
   loadBackendProjects,
-  retryInitialProjectVersion,
 } from './features/access/projects'
 import {
   DEMO_PROJECT_ID,
@@ -593,46 +592,16 @@ export default function App() {
       const baseUrl = values.baseUrl?.trim() ?? ''
       void (async () => {
         try {
-          const result = await createBackendProject(name, baseUrl, account)
+          const next = await createBackendProject(name, baseUrl, account)
           setState((s) => ({
             ...s,
-            projects: [...s.projects, result.project],
-            activeProjectId: result.project.id,
+            projects: [...s.projects, next],
+            activeProjectId: next.id,
           }))
           setActiveId('')
           setCreateKind(null)
           go('project')
-          if (result.initialVersionError)
-            modal.confirm({
-              title: '项目已创建，初始版本创建失败',
-              content: `${result.initialVersionError}。可以重试创建 v0.1，或稍后在项目页新建版本。`,
-              okText: '重试',
-              cancelText: '稍后处理',
-              onOk: async () => {
-                try {
-                  await retryInitialProjectVersion(
-                    result.project.id,
-                    account.id,
-                  )
-                  setProjectsReload((value) => value + 1)
-                  void message.success('初始版本已创建')
-                } catch (error) {
-                  void message.error(
-                    error instanceof Error
-                      ? error.message
-                      : '初始版本创建失败',
-                  )
-                  throw error
-                }
-              },
-            })
-          else
-            success(
-              '项目已创建',
-              name,
-              'project',
-              result.project.id,
-            )
+          success('项目已创建', name, 'project', next.id)
         } catch (error) {
           void message.error(
             error instanceof Error ? error.message : '项目创建失败',

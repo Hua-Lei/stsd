@@ -250,6 +250,10 @@ export default function ProjectPage({
     memberForm.resetFields()
     setMemberDialog('add')
   }
+  function openNewVersion() {
+    versionForm.resetFields()
+    setNewVersion(true)
+  }
   function memberFromView(view: ProjectMemberView) {
     return {
       id: view.user_id,
@@ -375,10 +379,7 @@ export default function ProjectPage({
             </Button>
             <Button
               icon={<PlusOutlined aria-hidden="true" />}
-              onClick={() => {
-                versionForm.resetFields()
-                setNewVersion(true)
-              }}
+              onClick={openNewVersion}
             >
               新建版本
             </Button>
@@ -560,122 +561,139 @@ export default function ProjectPage({
           </div>
         </div>
       </section>
-      <div className="project-assets">
-        <section className="glass-card asset-panel">
-          <header className="asset-heading">
-            <h2>
-              <FileTextOutlined aria-hidden="true" />
-              需求文档资产
-            </h2>
-            <div>
-              <Select
-                aria-label="需求文档版本"
-                value={reqVersion}
-                options={versions}
-                onChange={setReqVersion}
-              />
-            </div>
-          </header>
-          {req.requirements.length > 1 && (
-            <Select
-              aria-label="选择需求文档"
-              value={document?.id}
-              options={req.requirements.map((d) => ({ value: d.id, label: d.name }))}
-              onChange={setDocumentId}
-            />
-          )}
-          <DocumentReader text={document?.text ?? ''} />
-        </section>
-        <section className="glass-card asset-panel">
-          <header className="asset-heading">
-            <h2>
-              <ApiOutlined aria-hidden="true" />
-              接口文档资产
-            </h2>
-            <div>
-              <Select
-                aria-label="接口文档版本"
-                value={apiVersion}
-                options={versions}
-                onChange={setApiVersion}
-              />
-            </div>
-          </header>
-          <div className="asset-toolbar">
-            <Segmented
-              size="small"
-              value={view}
-              onChange={setView}
-              options={['接口列表', '文档原文']}
-            />
-          </div>
-          <div className="api-filters">
-            <Input
-              aria-label="搜索接口"
-              prefix={<SearchOutlined aria-hidden="true" />}
-              placeholder="搜索接口路径或说明"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              allowClear
-            />
-            <Select
-              aria-label="筛选请求方法"
-              value={method}
-              onChange={setMethod}
-              options={['全部方法', 'GET', 'POST', 'PATCH', 'PUT', 'DELETE'].map((value) => ({
-                value,
-                label: value,
-              }))}
-            />
-          </div>
-          {view === '文档原文' ? (
-            <DocumentReader
-              text={`# ${String((api.openapi.info as JsonObject)?.title ?? '接口文档')}\n\n${apiEntries(
-                api.openapi,
-              )
-                .map(
-                  (e) =>
-                    `## ${e.method} ${e.path}\n\n${String(e.operation.summary ?? '')}\n\n${pretty(e.operation)}`,
-                )
-                .join('\n\n')}`}
-            />
-          ) : (
-            <div className="api-list">
-              {entries.length ? (
-                <Collapse
-                  ghost
-                  items={entries.map((e) => ({
-                    key: `${e.method}${e.path}`,
-                    label: (
-                      <div className="api-row">
-                        <Tag color={e.method === 'GET' ? 'blue' : 'cyan'}>{e.method}</Tag>
-                        <code>{e.path}</code>
-                        <span>{String(e.operation.summary ?? '')}</span>
-                      </div>
-                    ),
-                    children: (
-                      <div className="api-operation">
-                        {[
-                          ['请求参数', e.operation.parameters],
-                          ['请求体', e.operation.requestBody],
-                          ['响应示例', e.operation.responses],
-                        ].map(([label, value]) => (
-                          <div key={String(label)}>
-                            <h4>{String(label)}</h4>
-                            <pre>{value ? pretty(value) : '无'}</pre>
-                          </div>
-                        ))}
-                      </div>
-                    ),
-                  }))}
+      {project.versions.length ? (
+        <div className="project-assets">
+          <section className="glass-card asset-panel">
+            <header className="asset-heading">
+              <h2>
+                <FileTextOutlined aria-hidden="true" />
+                需求文档资产
+              </h2>
+              <div>
+                <Select
+                  aria-label="需求文档版本"
+                  value={reqVersion}
+                  options={versions}
+                  onChange={setReqVersion}
                 />
-              ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的接口" />
-              )}
+              </div>
+            </header>
+            {req.requirements.length > 1 && (
+              <Select
+                aria-label="选择需求文档"
+                value={document?.id}
+                options={req.requirements.map((d) => ({ value: d.id, label: d.name }))}
+                onChange={setDocumentId}
+              />
+            )}
+            <DocumentReader text={document?.text ?? ''} />
+          </section>
+          <section className="glass-card asset-panel">
+            <header className="asset-heading">
+              <h2>
+                <ApiOutlined aria-hidden="true" />
+                接口文档资产
+              </h2>
+              <div>
+                <Select
+                  aria-label="接口文档版本"
+                  value={apiVersion}
+                  options={versions}
+                  onChange={setApiVersion}
+                />
+              </div>
+            </header>
+            <div className="asset-toolbar">
+              <Segmented
+                size="small"
+                value={view}
+                onChange={setView}
+                options={['接口列表', '文档原文']}
+              />
             </div>
-          )}
+            <div className="api-filters">
+              <Input
+                aria-label="搜索接口"
+                prefix={<SearchOutlined aria-hidden="true" />}
+                placeholder="搜索接口路径或说明"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                allowClear
+              />
+              <Select
+                aria-label="筛选请求方法"
+                value={method}
+                onChange={setMethod}
+                options={['全部方法', 'GET', 'POST', 'PATCH', 'PUT', 'DELETE'].map((value) => ({
+                  value,
+                  label: value,
+                }))}
+              />
+            </div>
+            {view === '文档原文' ? (
+              <DocumentReader
+                text={`# ${String((api.openapi.info as JsonObject)?.title ?? '接口文档')}\n\n${apiEntries(
+                  api.openapi,
+                )
+                  .map(
+                    (e) =>
+                      `## ${e.method} ${e.path}\n\n${String(e.operation.summary ?? '')}\n\n${pretty(e.operation)}`,
+                  )
+                  .join('\n\n')}`}
+              />
+            ) : (
+              <div className="api-list">
+                {entries.length ? (
+                  <Collapse
+                    ghost
+                    items={entries.map((e) => ({
+                      key: `${e.method}${e.path}`,
+                      label: (
+                        <div className="api-row">
+                          <Tag color={e.method === 'GET' ? 'blue' : 'cyan'}>{e.method}</Tag>
+                          <code>{e.path}</code>
+                          <span>{String(e.operation.summary ?? '')}</span>
+                        </div>
+                      ),
+                      children: (
+                        <div className="api-operation">
+                          {[
+                            ['请求参数', e.operation.parameters],
+                            ['请求体', e.operation.requestBody],
+                            ['响应示例', e.operation.responses],
+                          ].map(([label, value]) => (
+                            <div key={String(label)}>
+                              <h4>{String(label)}</h4>
+                              <pre>{value ? pretty(value) : '无'}</pre>
+                            </div>
+                          ))}
+                        </div>
+                      ),
+                    }))}
+                  />
+                ) : (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的接口" />
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
+        <section className="glass-card asset-panel project-empty-state">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="当前项目还没有版本。新建版本并上传需求文档或接口文档后，即可查看项目资产。"
+          >
+            <Button
+              type="primary"
+              icon={<PlusOutlined aria-hidden="true" />}
+              onClick={openNewVersion}
+            >
+              新建版本
+            </Button>
+          </Empty>
         </section>
-      </div>
+      )}
       <Modal
         title="编辑项目"
         open={edit}
@@ -793,22 +811,32 @@ export default function ProjectPage({
                 return
               }
             }
+            const nextRequirements = requirements?.trim()
+              ? [
+                  ...structuredClone(source.requirements),
+                  {
+                    id: crypto.randomUUID(),
+                    name:
+                      requirementsName?.trim() ||
+                      `需求文档 ${nextName}`,
+                    text: requirements.trim(),
+                  },
+                ]
+              : structuredClone(source.requirements)
+            const paths = nextOpenapi.paths
+            const hasApiAsset =
+              !!paths && typeof paths === 'object' && Object.keys(paths).length > 0
+            if (!nextRequirements.length && !hasApiAsset) {
+              void message.error(
+                '版本至少需要一份需求文档或包含接口的 OpenAPI 文档',
+              )
+              return
+            }
             const next = {
               ...structuredClone(source),
               id: nextName,
               createdAt: now(),
-              requirements: requirements?.trim()
-                ? [
-                    ...structuredClone(source.requirements),
-                    {
-                      id: crypto.randomUUID(),
-                      name:
-                        requirementsName?.trim() ||
-                        `需求文档 ${nextName}`,
-                      text: requirements.trim(),
-                    },
-                  ]
-                : structuredClone(source.requirements),
+              requirements: nextRequirements,
               openapi: nextOpenapi,
             }
             if (backend) {

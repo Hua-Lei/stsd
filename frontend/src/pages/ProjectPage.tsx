@@ -120,7 +120,6 @@ export default function ProjectPage({
     [method, setMethod] = useState('全部方法'),
     [edit, setEdit] = useState(false),
     [newVersion, setNewVersion] = useState(false),
-    [documentId, setDocumentId] = useState(''),
     [memberDialog, setMemberDialog] = useState<'add' | 'remove' | null>(null),
     [removeMemberId, setRemoveMemberId] = useState(''),
     [form] = Form.useForm(),
@@ -242,7 +241,7 @@ export default function ProjectPage({
     versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
     req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0] ?? placeholder,
     api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0] ?? placeholder,
-    document = req.requirements.find((d) => d.id === documentId) ?? req.requirements[0]
+    document = req.requirements[0]
   function selectCurrentVersion(id: string) {
     onVersionSelection({ current: id, requirements: id, api: id })
   }
@@ -604,14 +603,6 @@ export default function ProjectPage({
                 />
               </div>
             </header>
-            {req.requirements.length > 1 && (
-              <Select
-                aria-label="选择需求文档"
-                value={document?.id}
-                options={req.requirements.map((d) => ({ value: d.id, label: d.name }))}
-                onChange={setDocumentId}
-              />
-            )}
             <DocumentReader text={document?.text ?? ''} />
           </section>
           <section className="glass-card asset-panel">
@@ -789,7 +780,7 @@ export default function ProjectPage({
         onOk={() => versionForm.submit()}
       >
         <p className="muted">
-          新版本继承当前查看版本的文档，旧版本保持独立；可以在下方补充需求文档或替换 OpenAPI 文档。
+          新版本继承当前查看版本的接口文档；需求文档按版本独立保存，不会复制旧版本的需求文档。
         </p>
         <Form
           name="create-project-version"
@@ -837,9 +828,10 @@ export default function ProjectPage({
                 return
               }
             }
+            // 需求文档按版本独立保存：新版本只包含本次提供的需求文档，
+            // 不复制旧版本的内容。
             const nextRequirements = requirements?.trim()
               ? [
-                  ...structuredClone(source.requirements),
                   {
                     id: crypto.randomUUID(),
                     name:
@@ -848,7 +840,7 @@ export default function ProjectPage({
                     text: requirements.trim(),
                   },
                 ]
-              : structuredClone(source.requirements)
+              : []
             const paths = nextOpenapi.paths
             const hasApiAsset =
               !!paths && typeof paths === 'object' && Object.keys(paths).length > 0
@@ -928,7 +920,7 @@ export default function ProjectPage({
           <Form.Item name="requirements" label="需求文档（可选）">
             <Input.TextArea
               rows={4}
-              placeholder="粘贴 Markdown 或文本，作为新版本的需求文档追加"
+              placeholder="粘贴 Markdown 或文本，作为当前版本独立的需求文档"
             />
           </Form.Item>
           <Upload

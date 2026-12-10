@@ -29,7 +29,9 @@ from stsd.access.command import (
     GetProjectVersion,
     GetUserProjects,
     ListProjectVersions,
+    RemoveProjectVersionDocument,
     RemoveUserFromProject,
+    SetProjectVersionDocument,
     UpdateProject,
 )
 from stsd.access.service_layer.service import (
@@ -43,7 +45,9 @@ from stsd.access.service_layer.service import (
     get_project_version,
     get_user_projects,
     list_project_versions,
+    remove_project_version_document,
     remove_user_from_project,
+    set_project_version_document,
     update_project,
 )
 from stsd.access.service_layer.unit_of_work import (
@@ -72,6 +76,12 @@ class AccessApp:
     create_project: Callable[[CreateProject], ProjectView]
     update_project: Callable[[UpdateProject], ProjectView]
     add_project_version: Callable[[AddProjectVersion], ProjectVersionView]
+    set_project_version_document: Callable[
+        [SetProjectVersionDocument], ProjectVersionView
+    ]
+    remove_project_version_document: Callable[
+        [RemoveProjectVersionDocument], ProjectVersionView
+    ]
     add_user_to_project: Callable[[AddUserToProject], ProjectMemberView]
     remove_user_from_project: Callable[
         [RemoveUserFromProject], RemoveProjectMemberResult
@@ -109,6 +119,10 @@ def build_access_app(
         create_project=bind(create_project),
         update_project=bind(update_project),
         add_project_version=bind(add_project_version),
+        set_project_version_document=bind(set_project_version_document),
+        remove_project_version_document=bind(
+            remove_project_version_document
+        ),
         add_user_to_project=bind(add_user_to_project),
         remove_user_from_project=bind(remove_user_from_project),
         get_user_projects=bind(get_user_projects),

@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from stsd.access.domain.model import Document, UserInfo
+from stsd.access.domain.model import Document, DocumentKind, UserInfo
 
 
 # ---------------------------------------------------------------------------
@@ -36,6 +36,27 @@ class AddProjectVersion:
     project_id: str
     proj_ver: str
     docs: Sequence[Document]
+
+
+@dataclass(frozen=True)
+class SetProjectVersionDocument:
+    '''替换版本中指定类型的文档；该类型不存在时新增。'''
+
+    actor_id: str
+    project_id: str
+    proj_ver: str
+    kind: DocumentKind
+    text: str
+
+
+@dataclass(frozen=True)
+class RemoveProjectVersionDocument:
+    '''删除版本中指定类型的全部文档；不存在时按幂等处理。'''
+
+    actor_id: str
+    project_id: str
+    proj_ver: str
+    kind: DocumentKind
 
 
 @dataclass(frozen=True)

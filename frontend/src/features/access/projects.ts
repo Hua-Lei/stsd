@@ -1,15 +1,13 @@
 import type { LibraryData } from '../../types/library'
-import type {
-  Account,
-  ProjectVersion,
-  ProjectWorkspace,
-} from '../../types/platform'
+import type { Account, ProjectVersion, ProjectWorkspace } from '../../types/platform'
 import {
   addProjectVersion,
   createProject,
   getProjectVersion,
   listProjectVersions,
   listUserProjects,
+  removeProjectVersionDocument,
+  setProjectVersionDocument,
   updateProject,
   type DocumentView,
   type ProjectVersionView,
@@ -57,21 +55,12 @@ function openapiDocument(text: string, projectName: string, version: string) {
   }
 }
 
-function versionFromBackend(
-  view: ProjectVersionView,
-  projectName: string,
-): ProjectVersion {
+function versionFromBackend(view: ProjectVersionView, projectName: string): ProjectVersion {
   const requirements = view.docs
     .filter((doc) => doc.kind === 'requirements')
     .map((doc, index) => ({
       id: crypto.randomUUID(),
-      name: documentName(
-        doc.kind,
-        doc.text,
-        projectName,
-        view.proj_ver,
-        index,
-      ),
+      name: documentName(doc.kind, doc.text, projectName, view.proj_ver, index),
       text: doc.text,
     }))
   const apiDoc = view.docs.find((doc) => doc.kind === 'openapi')
@@ -113,9 +102,7 @@ function projectFromBackend(
   account: Account,
 ): ProjectWorkspace {
   const projectName = view.name
-  const mapped = versions.map((version) =>
-    versionFromBackend(version, projectName),
-  )
+  const mapped = versions.map((version) => versionFromBackend(version, projectName))
   return {
     id: view.project_id,
     source: 'backend',
@@ -144,23 +131,16 @@ export function backendDocuments(version: ProjectVersion): DocumentView[] {
   ]
 }
 
-async function loadProject(
-  view: ProjectView,
-  account: Account,
-): Promise<ProjectWorkspace> {
+async function loadProject(view: ProjectView, account: Account): Promise<ProjectWorkspace> {
   const versionIds = await listProjectVersions(view.project_id)
   // 后端按创建时间升序返回；界面统一按最新版本在前排列。
   const versions = await Promise.all(
-    [...versionIds].reverse().map((version) =>
-      getProjectVersion(view.project_id, version),
-    ),
+    [...versionIds].reverse().map((version) => getProjectVersion(view.project_id, version)),
   )
   return projectFromBackend(view, versions, account)
 }
 
-export async function loadBackendProjects(
-  account: Account,
-): Promise<ProjectWorkspace[]> {
+export async function loadBackendProjects(account: Account): Promise<ProjectWorkspace[]> {
   const views = await listUserProjects(account.id)
   return Promise.all(views.map((view) => loadProject(view, account)))
 }
@@ -170,11 +150,7 @@ export async function createBackendProject(
   baseUrl: string,
   account: Account,
 ): Promise<ProjectWorkspace> {
-  const view = await createProject(
-    name,
-    { base_url: baseUrl },
-    account.id,
-  )
+  const view = await createProject(name, { base_url: baseUrl }, account.id)
   // 版本必须在创建时提供文档，所以这里不再自动创建空版本；
   // 首个版本由用户在项目页通过“新建版本”显式创建。
   return projectFromBackend(view, [], account)
@@ -216,10 +192,37 @@ export async function addBackendProjectVersion(
   source: ProjectVersion,
   actorId: string,
 ): Promise<ProjectVersionView> {
-  return addProjectVersion(
-    project.id,
-    version,
-    backendDocuments(source),
-    actorId,
-  )
+  return addProjectVersion(project.id, version, backendDocuments(source), actorId)
+}
+
+function replaceBackendVersion(
+  project: ProjectWorkspace,
+  view: ProjectVersionView,
+): ProjectWorkspace {
+  const version = versionFromBackend(view, project.name)
+  return {
+    ...project,
+    versions: project.versions.map((entry) => (entry.id === version.id ? version : entry)),
+  }
+}
+
+export async function setBackendVersionDocument(
+  project: ProjectWorkspace,
+  version: string,
+  kind: DocumentView['kind'],
+  text: string,
+  actorId: string,
+): Promise<ProjectWorkspace> {
+  const view = await setProjectVersionDocument(project.id, version, kind, text, actorId)
+  return replaceBackendVersion(project, view)
+}
+
+export async function removeBackendVersionDocument(
+  project: ProjectWorkspace,
+  version: string,
+  kind: DocumentView['kind'],
+  actorId: string,
+): Promise<ProjectWorkspace> {
+  const view = await removeProjectVersionDocument(project.id, version, kind, actorId)
+  return replaceBackendVersion(project, view)
 }

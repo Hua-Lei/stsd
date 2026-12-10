@@ -11,6 +11,7 @@ from stsd.access import (
     CreateProject,
     CreateUser,
     Document,
+    DocumentKind,
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
@@ -20,7 +21,9 @@ from stsd.access import (
     ProjectVersionView,
     ProjectView,
     RemoveProjectMemberResult,
+    RemoveProjectVersionDocument,
     RemoveUserFromProject,
+    SetProjectVersionDocument,
     UpdateProject,
     UserInfo,
     UserView,
@@ -33,6 +36,7 @@ from stsd.api.schemas import (
     CreateProjectRequest,
     CreateUserRequest,
     LoginRequest,
+    SetProjectVersionDocumentRequest,
     UpdateProjectRequest,
 )
 
@@ -192,4 +196,46 @@ def get_project_version(
 ) -> ProjectVersionView:
     return context.access.get_project_version(
         GetProjectVersion(project_id=project_id, proj_ver=proj_ver)
+    )
+
+
+@router.put(
+    '/projects/{project_id}/versions/{proj_ver}/documents/{kind}',
+)
+def set_project_version_document(
+    project_id: str,
+    proj_ver: str,
+    kind: DocumentKind,
+    payload: SetProjectVersionDocumentRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectVersionView:
+    return context.access.set_project_version_document(
+        SetProjectVersionDocument(
+            actor_id=actor,
+            project_id=project_id,
+            proj_ver=proj_ver,
+            kind=kind,
+            text=payload.text,
+        )
+    )
+
+
+@router.delete(
+    '/projects/{project_id}/versions/{proj_ver}/documents/{kind}',
+)
+def remove_project_version_document(
+    project_id: str,
+    proj_ver: str,
+    kind: DocumentKind,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectVersionView:
+    return context.access.remove_project_version_document(
+        RemoveProjectVersionDocument(
+            actor_id=actor,
+            project_id=project_id,
+            proj_ver=proj_ver,
+            kind=kind,
+        )
     )

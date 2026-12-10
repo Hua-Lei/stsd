@@ -8,6 +8,8 @@
 *   `CreateProject(actor_id, project_name, web_config)`，`web_config` 必须是可 JSON 序列化的对象；`actor_id` 是已有用户时自动成为项目成员
 *   `UpdateProject(actor_id, project_id, project_name=None, web_config=None)`，至少提供一个要修改的字段
 *   `AddProjectVersion(actor_id, project_id, proj_ver, docs)`，`docs` 是文档列表，每份文档包含类型 `kind`（`requirements` 表示需求文档，`openapi` 表示接口文档）和非空原文 `text`；可以为空列表
+*   `SetProjectVersionDocument(actor_id, project_id, proj_ver, kind, text)`，替换版本中该类型的文档；该类型不存在时新增，同一类型只保留一份，`text` 必须非空
+*   `RemoveProjectVersionDocument(actor_id, project_id, proj_ver, kind)`，删除版本中该类型的全部文档；该类型不存在时按幂等处理
 *   `AddUserToProject(actor_id, project_id, target_user_id)`：用户必须已经存在；重复添加按幂等处理，返回已有的成员关系
 *   `RemoveUserFromProject(actor_id, project_id, target_user_id)`：只删除成员关系，不删除用户；关系不存在时按幂等处理，返回 `removed=False`
 
@@ -40,7 +42,7 @@
 
 ## 规则
 
-1.  项目版本添加后不可修改，也不可删除，其文档在添加时一次性提供。
+1.  项目版本号添加后不可修改，版本本身不可删除；版本内的文档可以替换或删除，用于修正误传的文档。替换文档不影响版本号和历史版本。
 2.  同一项目内 `proj_ver` 唯一，重复添加报错；并发添加由唯一约束兜底。
 3.  用例库确认项目版本是否存在时，通过 `ProjectVersionLookup` 端口调用 `get_project_version`；
 4.  创建项目时，如果 `actor_id` 是已有用户，会自动把该用户加入项目成员。

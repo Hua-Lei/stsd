@@ -8,6 +8,7 @@
 *   `CreateProject(actor_id, project_name, web_config)`，`web_config` 必须是可 JSON 序列化的对象；`actor_id` 是已有用户时自动成为项目成员
 *   `UpdateProject(actor_id, project_id, project_name=None, web_config=None)`，至少提供一个要修改的字段
 *   `AddProjectVersion(actor_id, project_id, proj_ver, docs)`，`docs` 是文档列表，每份文档包含类型 `kind`（`requirements` 表示需求文档，`openapi` 表示接口文档）和非空原文 `text`；可以为空列表
+*   `ReplaceProjectVersionDocs(actor_id, project_id, proj_ver, docs)`，用给定列表整体替换版本下的文档，用于按用户勾选删除或一次提交多份文档；`docs` 可以为空列表
 *   `SetProjectVersionDocument(actor_id, project_id, proj_ver, kind, text)`，替换版本中该类型的文档；该类型不存在时新增，同一类型只保留一份，`text` 必须非空
 *   `RemoveProjectVersionDocument(actor_id, project_id, proj_ver, kind)`，删除版本中该类型的全部文档；该类型不存在时按幂等处理
 *   `AddUserToProject(actor_id, project_id, target_user_id)`：用户必须已经存在；重复添加按幂等处理，返回已有的成员关系

@@ -652,6 +652,36 @@
   justify-content: space-between;
   margin-bottom: 12px;
 }
+.document-manage {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+}
+.document-manage h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.document-manage > .muted {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.document-manage-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.document-manage-row .ant-select {
+  flex: 1;
+  min-width: 0;
+}
+.document-manage-row .ant-btn {
+  flex: none;
+}
+.document-manage .ant-upload-wrapper {
+  margin-bottom: 10px;
+}
 .api-filters {
   display: flex;
   gap: 8px;
@@ -736,6 +766,27 @@
 .document-outline button.active {
   background: #e4ecff;
   color: #244ea7;
+}
+.document-list button {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.document-list button .anticon {
+  margin-top: 2px;
+  flex: none;
+  color: var(--text-secondary);
+}
+.document-list button.active .anticon {
+  color: inherit;
+}
+.document-list button > span {
+  min-width: 0;
+}
+.document-list-empty {
+  display: block;
+  padding: 9px 8px;
+  font-size: 11px;
 }
 .document-body {
   overflow: auto;

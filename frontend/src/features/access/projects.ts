@@ -7,6 +7,7 @@ import {
   listProjectVersions,
   listUserProjects,
   removeProjectVersionDocument,
+  replaceProjectVersionDocuments,
   setProjectVersionDocument,
   updateProject,
   type DocumentView,
@@ -214,6 +215,16 @@ export async function setBackendVersionDocument(
   actorId: string,
 ): Promise<ProjectWorkspace> {
   const view = await setProjectVersionDocument(project.id, version, kind, text, actorId)
+  return replaceBackendVersion(project, view)
+}
+
+export async function replaceBackendVersionDocuments(
+  project: ProjectWorkspace,
+  version: string,
+  docs: DocumentView[],
+  actorId: string,
+): Promise<ProjectWorkspace> {
+  const view = await replaceProjectVersionDocuments(project.id, version, docs, actorId)
   return replaceBackendVersion(project, view)
 }
 

@@ -52,10 +52,10 @@ import { getFullLibraryTree } from '../features/library/api'
 import type { FullLibraryTreeNode } from '../features/library/types'
 import { listTasks } from '../features/task/api'
 import { loadProjectRuns } from '../features/task/sync'
+import type { DocumentView } from '../features/access/api'
 import {
   addBackendProjectVersion,
-  removeBackendVersionDocument,
-  setBackendVersionDocument,
+  replaceBackendVersionDocuments,
   updateBackendProject,
 } from '../features/access/projects'
 function emptyOpenapi(projectName: string, version: string): JsonObject {
@@ -82,6 +82,36 @@ function apiEntries(document: JsonObject) {
       )
       .map(([method, operation]) => ({ path, method: method.toUpperCase(), operation })),
   )
+}
+function versionDocuments(version: ProjectVersion): DocumentView[] {
+  const docs: DocumentView[] = version.requirements.map((doc) => ({
+    kind: 'requirements',
+    text: doc.text,
+  }))
+  if (apiEntries(version.openapi).length > 0) {
+    docs.push({ kind: 'openapi', text: JSON.stringify(version.openapi) })
+  }
+  return docs
+}
+function parseOpenapiText(text: string): JsonObject {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('接口文档不是有效的 JSON')
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    !('paths' in parsed) ||
+    typeof parsed.paths !== 'object' ||
+    !parsed.paths ||
+    Array.isArray(parsed.paths)
+  ) {
+    throw new Error('需要包含 paths 对象的 OpenAPI 文档')
+  }
+  return parsed as JsonObject
 }
 interface Props {
   project: ProjectWorkspace
@@ -125,6 +155,9 @@ export default function ProjectPage({
     [edit, setEdit] = useState(false),
     [newVersion, setNewVersion] = useState(false),
     [docBusy, setDocBusy] = useState(false),
+    [selectedDocs, setSelectedDocs] = useState<string[]>([]),
+    [docMode, setDocMode] = useState<'documents' | 'outline'>('outline'),
+    [documentId, setDocumentId] = useState(''),
     [memberDialog, setMemberDialog] = useState<'add' | 'remove' | null>(null),
     [removeMemberId, setRemoveMemberId] = useState(''),
     [form] = Form.useForm(),
@@ -140,7 +173,7 @@ export default function ProjectPage({
     ),
     [membersError, setMembersError] = useState(''),
     [membersReload, setMembersReload] = useState(0),
-    { message, modal } = App.useApp(),
+    { message } = App.useApp(),
     latestProject = useRef(project),
     changeRef = useRef(onChange)
   useEffect(() => {
@@ -244,7 +277,18 @@ export default function ProjectPage({
     versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
     req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0] ?? placeholder,
     api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0] ?? placeholder,
-    document = req.requirements[0]
+    document = req.requirements.find((doc) => doc.id === documentId) ?? req.requirements[0],
+    modalVersion = project.versions.find((v) => v.id === currentVersion),
+    modalDocuments = modalVersion ? versionDocuments(modalVersion) : []
+  const documentOptions = modalVersion
+    ? modalDocuments.map((doc, index) => ({
+        value: String(index),
+        label:
+          doc.kind === 'requirements'
+            ? `需求文档 · ${modalVersion.requirements[index]?.name ?? `文档 ${index + 1}`}`
+            : `接口文档 · ${String((modalVersion.openapi.info as JsonObject)?.title ?? 'OpenAPI')}`,
+      }))
+    : []
   function selectCurrentVersion(id: string) {
     onVersionSelection({ current: id, requirements: id, api: id })
   }
@@ -254,6 +298,10 @@ export default function ProjectPage({
       requirements: id,
       api: apiVersion,
     })
+  }
+  function openDocument(id: string) {
+    setDocumentId(id)
+    setDocMode('outline')
   }
   function selectApiVersion(id: string) {
     onVersionSelection({
@@ -268,116 +316,45 @@ export default function ProjectPage({
       versions: project.versions.map((entry) => (entry.id === id ? next : entry)),
     })
   }
-  async function saveRequirements(file: File) {
-    const text = await file.text()
-    if (!text.trim()) {
-      void message.error('需求文档内容为空')
-      return false
-    }
+  async function deleteSelectedDocuments() {
+    if (!modalVersion || !selectedDocs.length) return
+    const remaining = modalDocuments.filter((_, index) => !selectedDocs.includes(String(index)))
     setDocBusy(true)
     try {
       if (backend) {
-        onChange(
-          await setBackendVersionDocument(project, reqVersion, 'requirements', text, actorId),
-        )
+        onChange(await replaceBackendVersionDocuments(project, modalVersion.id, remaining, actorId))
       } else {
-        replaceVersion(reqVersion, {
-          ...req,
-          requirements: [
-            {
-              id: crypto.randomUUID(),
-              name: file.name || `需求文档 ${reqVersion}`,
-              text,
-            },
-          ],
+        const removed = new Set(selectedDocs)
+        let requirementsIndex = 0
+        const requirements = modalVersion.requirements.filter(() => {
+          const keep = !removed.has(String(requirementsIndex))
+          requirementsIndex += 1
+          return keep
+        })
+        const openapiIndex = modalVersion.requirements.length
+        const removeOpenapi =
+          removed.has(String(openapiIndex)) && apiEntries(modalVersion.openapi).length > 0
+        replaceVersion(modalVersion.id, {
+          ...modalVersion,
+          requirements,
+          openapi: removeOpenapi
+            ? emptyOpenapi(project.name, modalVersion.id)
+            : modalVersion.openapi,
         })
       }
-      void message.success('需求文档已更新')
+      setSelectedDocs([])
+      void message.success('已删除选中的文档')
     } catch (error) {
-      void message.error(error instanceof Error ? error.message : '需求文档更新失败')
+      void message.error(error instanceof Error ? error.message : '删除文档失败')
     } finally {
       setDocBusy(false)
     }
-    return false
-  }
-  async function saveOpenapi(file: File) {
-    const text = await file.text()
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      void message.error('接口文档不是有效的 JSON')
-      return false
-    }
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      Array.isArray(parsed) ||
-      !('paths' in parsed) ||
-      typeof parsed.paths !== 'object' ||
-      !parsed.paths ||
-      Array.isArray(parsed.paths)
-    ) {
-      void message.error('需要包含 paths 对象的 OpenAPI 文档')
-      return false
-    }
-    setDocBusy(true)
-    try {
-      if (backend) {
-        onChange(await setBackendVersionDocument(project, apiVersion, 'openapi', text, actorId))
-      } else {
-        replaceVersion(apiVersion, { ...api, openapi: parsed as JsonObject })
-      }
-      void message.success('接口文档已更新')
-    } catch (error) {
-      void message.error(error instanceof Error ? error.message : '接口文档更新失败')
-    } finally {
-      setDocBusy(false)
-    }
-    return false
-  }
-  function confirmRemoveDocument(kind: 'requirements' | 'openapi') {
-    const requirements = kind === 'requirements'
-    modal.confirm({
-      title: requirements ? '删除需求文档？' : '删除接口文档？',
-      content: '删除后可以重新上传，用于修正误传的文档。建议在基于该版本开始工作前完成修正。',
-      okText: '删除',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        setDocBusy(true)
-        try {
-          if (backend) {
-            onChange(
-              await removeBackendVersionDocument(
-                project,
-                requirements ? reqVersion : apiVersion,
-                kind,
-                actorId,
-              ),
-            )
-          } else if (requirements) {
-            replaceVersion(reqVersion, { ...req, requirements: [] })
-          } else {
-            replaceVersion(apiVersion, {
-              ...api,
-              openapi: emptyOpenapi(project.name, apiVersion),
-            })
-          }
-          void message.success(requirements ? '需求文档已删除' : '接口文档已删除')
-        } catch (error) {
-          void message.error(error instanceof Error ? error.message : '删除文档失败')
-        } finally {
-          setDocBusy(false)
-        }
-      },
-    })
   }
   const entries = apiEntries(api.openapi).filter(
     (e) =>
       (method === '全部方法' || method === e.method) &&
       `${e.path} ${e.operation.summary ?? ''}`.toLowerCase().includes(query.toLowerCase()),
   )
-  const hasApiDocument = apiEntries(api.openapi).length > 0
   const latest = backend
       ? latestRun.status === 'ready'
         ? latestRun.value
@@ -485,7 +462,9 @@ export default function ProjectPage({
             <Button
               icon={<EditOutlined aria-hidden="true" />}
               onClick={() => {
+                form.resetFields()
                 form.setFieldsValue({ name: project.name, baseUrl: project.baseUrl })
+                setSelectedDocs([])
                 setEdit(true)
               }}
             >
@@ -683,42 +662,43 @@ export default function ProjectPage({
             <header className="asset-heading">
               <h2>
                 <FileTextOutlined aria-hidden="true" />
-                需求文档资产
+                文档资产
               </h2>
               <div>
+                <Segmented
+                  size="small"
+                  value={docMode}
+                  onChange={(value) => setDocMode(value as 'documents' | 'outline')}
+                  options={[
+                    { label: '文档', value: 'documents' },
+                    { label: '目录', value: 'outline' },
+                  ]}
+                />
                 <Select
-                  aria-label="需求文档版本"
+                  aria-label="文档版本"
                   value={reqVersion}
                   options={versions}
                   onChange={selectRequirementsVersion}
                 />
-                <Upload accept=".md,.txt" showUploadList={false} beforeUpload={saveRequirements}>
-                  <Button
-                    size="small"
-                    icon={<UploadOutlined aria-hidden="true" />}
-                    loading={docBusy}
-                  >
-                    {document ? '重新上传' : '上传'}
-                  </Button>
-                </Upload>
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined aria-hidden="true" />}
-                  disabled={!document || docBusy}
-                  onClick={() => confirmRemoveDocument('requirements')}
-                >
-                  删除
-                </Button>
               </div>
             </header>
-            <DocumentReader text={document?.text ?? ''} />
+            <DocumentReader
+              key={document?.id ?? reqVersion}
+              text={document?.text ?? ''}
+              documents={
+                docMode === 'documents'
+                  ? req.requirements.map((doc) => ({ id: doc.id, name: doc.name }))
+                  : undefined
+              }
+              activeDocumentId={document?.id}
+              onSelectDocument={openDocument}
+            />
           </section>
           <section className="glass-card asset-panel">
             <header className="asset-heading">
               <h2>
                 <ApiOutlined aria-hidden="true" />
-                接口文档资产
+                接口资产
               </h2>
               <div>
                 <Select
@@ -727,24 +707,6 @@ export default function ProjectPage({
                   options={versions}
                   onChange={selectApiVersion}
                 />
-                <Upload accept=".json" showUploadList={false} beforeUpload={saveOpenapi}>
-                  <Button
-                    size="small"
-                    icon={<UploadOutlined aria-hidden="true" />}
-                    loading={docBusy}
-                  >
-                    {hasApiDocument ? '重新上传' : '上传'}
-                  </Button>
-                </Upload>
-                <Button
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined aria-hidden="true" />}
-                  disabled={!hasApiDocument || docBusy}
-                  onClick={() => confirmRemoveDocument('openapi')}
-                >
-                  删除
-                </Button>
               </div>
             </header>
             <div className="asset-toolbar">
@@ -839,8 +801,10 @@ export default function ProjectPage({
         </section>
       )}
       <Modal
-        title="编辑项目"
+        title="修改项目"
         open={edit}
+        okText="保存"
+        confirmLoading={docBusy}
         onCancel={() => setEdit(false)}
         onOk={() => form.submit()}
       >
@@ -848,30 +812,93 @@ export default function ProjectPage({
           name="edit-project"
           form={form}
           layout="vertical"
-          onFinish={async ({ name, baseUrl }: { name: string; baseUrl: string }) => {
+          onFinish={async ({
+            name,
+            baseUrl,
+            requirements,
+            requirementsName,
+            openapi,
+          }: {
+            name: string
+            baseUrl: string
+            requirements?: string
+            requirementsName?: string
+            openapi?: string
+          }) => {
             const nextName = name.trim()
-            if (backend) {
-              try {
-                const saved = await updateBackendProject(project, nextName, baseUrl, actorId)
-                onChange(saved)
-                setEdit(false)
-                void message.success('项目基本信息已保存')
-              } catch (error) {
-                void message.error(error instanceof Error ? error.message : '项目保存失败')
+            const requirementText = requirements?.trim()
+            const openapiText = openapi?.trim()
+            let nextDocs: DocumentView[] | null = null
+            let parsedOpenapi: JsonObject | null = null
+            if (modalVersion && (requirementText || openapiText)) {
+              nextDocs = versionDocuments(modalVersion)
+              if (requirementText) {
+                nextDocs.push({ kind: 'requirements', text: requirementText })
               }
-              return
+              if (openapiText) {
+                try {
+                  parsedOpenapi = parseOpenapiText(openapiText)
+                } catch (error) {
+                  void message.error(error instanceof Error ? error.message : '接口文档无效')
+                  return
+                }
+                nextDocs = nextDocs.filter((doc) => doc.kind !== 'openapi')
+                nextDocs.push({ kind: 'openapi', text: openapiText })
+              }
             }
-            onChange({
-              ...project,
-              name: nextName,
-              baseUrl,
-              library: {
-                ...project.library,
-                project: { ...project.library.project, name: nextName },
-              },
-            })
-            setEdit(false)
-            void message.success('项目基本信息已保存')
+            setDocBusy(true)
+            try {
+              if (backend) {
+                let saved = await updateBackendProject(project, nextName, baseUrl, actorId)
+                if (nextDocs && modalVersion) {
+                  saved = await replaceBackendVersionDocuments(
+                    saved,
+                    modalVersion.id,
+                    nextDocs,
+                    actorId,
+                  )
+                }
+                onChange(saved)
+              } else {
+                onChange({
+                  ...project,
+                  name: nextName,
+                  baseUrl,
+                  versions:
+                    modalVersion && (requirementText || parsedOpenapi)
+                      ? project.versions.map((version) =>
+                          version.id !== modalVersion.id
+                            ? version
+                            : {
+                                ...version,
+                                requirements: requirementText
+                                  ? [
+                                      ...version.requirements,
+                                      {
+                                        id: crypto.randomUUID(),
+                                        name: requirementsName?.trim() || `需求文档 ${version.id}`,
+                                        text: requirementText,
+                                      },
+                                    ]
+                                  : version.requirements,
+                                openapi: parsedOpenapi ?? version.openapi,
+                              },
+                        )
+                      : project.versions,
+                  library: {
+                    ...project.library,
+                    project: { ...project.library.project, name: nextName },
+                  },
+                })
+              }
+              setEdit(false)
+              setSelectedDocs([])
+              void message.success('项目已保存')
+            } catch (error) {
+              void message.error(error instanceof Error ? error.message : '项目保存失败')
+            } finally {
+              setDocBusy(false)
+            }
           }}
         >
           <Form.Item
@@ -891,6 +918,79 @@ export default function ProjectPage({
           >
             <Input />
           </Form.Item>
+          {modalVersion && (
+            <div className="document-manage">
+              <h4>文档管理（当前版本 {modalVersion.id}）</h4>
+              <p className="muted">
+                勾选要删除的文档后点击“确认删除”；下方上传需求文档会追加到当前版本，上传接口文档会替换现有接口文档。
+              </p>
+              <div className="document-manage-row">
+                <Select
+                  mode="multiple"
+                  aria-label="选择要删除的文档"
+                  placeholder="选择要删除的文档（可多选）"
+                  value={selectedDocs}
+                  onChange={setSelectedDocs}
+                  options={documentOptions}
+                  allowClear
+                  maxTagCount="responsive"
+                  disabled={!documentOptions.length || docBusy}
+                />
+                <Button
+                  danger
+                  icon={<DeleteOutlined aria-hidden="true" />}
+                  disabled={!selectedDocs.length || docBusy}
+                  onClick={deleteSelectedDocuments}
+                >
+                  确认删除
+                </Button>
+              </div>
+              <Upload
+                accept=".md,.txt"
+                showUploadList={false}
+                beforeUpload={async (file) => {
+                  form.setFieldsValue({
+                    requirements: await file.text(),
+                    requirementsName: file.name,
+                  })
+                  return false
+                }}
+              >
+                <Button
+                  size="small"
+                  icon={<UploadOutlined aria-hidden="true" />}
+                  disabled={docBusy}
+                >
+                  上传需求文档
+                </Button>
+              </Upload>
+              <Form.Item name="requirements" label="需求文档（可选）">
+                <Input.TextArea
+                  rows={4}
+                  placeholder="粘贴 Markdown 或文本，保存后追加为当前版本的一份需求文档"
+                />
+              </Form.Item>
+              <Upload
+                accept=".json"
+                showUploadList={false}
+                beforeUpload={async (file) => {
+                  form.setFieldValue('openapi', await file.text())
+                  return false
+                }}
+              >
+                <Button
+                  size="small"
+                  icon={<UploadOutlined aria-hidden="true" />}
+                  disabled={docBusy}
+                >
+                  上传 OpenAPI JSON
+                </Button>
+              </Upload>
+              <Form.Item name="openapi" label="接口文档 OpenAPI JSON（可选）">
+                <Input.TextArea rows={4} placeholder='留空表示不修改；填写时需包含 "paths" 对象' />
+              </Form.Item>
+            </div>
+          )}
         </Form>
       </Modal>
       <Modal

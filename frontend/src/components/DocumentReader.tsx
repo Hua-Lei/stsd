@@ -1,6 +1,23 @@
 import { useRef, useState } from 'react'
 import { Empty } from 'antd'
-export default function DocumentReader({ text }: { text: string }) {
+import { FileTextOutlined } from '@ant-design/icons'
+export interface DocumentEntry {
+  id: string
+  name: string
+}
+interface Props {
+  text: string
+  /** 传入时侧边栏展示文档列表；不传时展示当前文档的目录。 */
+  documents?: DocumentEntry[]
+  activeDocumentId?: string
+  onSelectDocument?: (id: string) => void
+}
+export default function DocumentReader({
+  text,
+  documents,
+  activeDocumentId,
+  onSelectDocument,
+}: Props) {
   const root = useRef<HTMLDivElement>(null),
     [active, setActive] = useState(0)
   const sections = text
@@ -16,23 +33,43 @@ export default function DocumentReader({ text }: { text: string }) {
     return <Empty description="这个版本还没有文档" image={Empty.PRESENTED_IMAGE_SIMPLE} />
   return (
     <div className="document-reader">
-      <nav className="document-outline" aria-label="文档目录">
-        {sections.map((s) => (
-          <button
-            key={s.id}
-            className={active === s.id ? 'active' : ''}
-            style={{ paddingLeft: 12 + Math.max(0, s.level - 1) * 10 }}
-            onClick={() => {
-              setActive(s.id)
-              root.current
-                ?.querySelector(`[data-section="${s.id}"]`)
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-            }}
-          >
-            {s.title}
-          </button>
-        ))}
-      </nav>
+      {documents ? (
+        <nav className="document-outline document-list" aria-label="版本文档列表">
+          {documents.length ? (
+            documents.map((doc) => (
+              <button
+                key={doc.id}
+                type="button"
+                className={activeDocumentId === doc.id ? 'active' : ''}
+                onClick={() => onSelectDocument?.(doc.id)}
+              >
+                <FileTextOutlined aria-hidden="true" />
+                <span>{doc.name}</span>
+              </button>
+            ))
+          ) : (
+            <span className="document-list-empty muted">暂无文档</span>
+          )}
+        </nav>
+      ) : (
+        <nav className="document-outline" aria-label="文档目录">
+          {sections.map((s) => (
+            <button
+              key={s.id}
+              className={active === s.id ? 'active' : ''}
+              style={{ paddingLeft: 12 + Math.max(0, s.level - 1) * 10 }}
+              onClick={() => {
+                setActive(s.id)
+                root.current
+                  ?.querySelector(`[data-section="${s.id}"]`)
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }}
+            >
+              {s.title}
+            </button>
+          ))}
+        </nav>
+      )}
       <div
         className="document-body"
         ref={root}

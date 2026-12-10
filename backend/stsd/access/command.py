@@ -39,6 +39,16 @@ class AddProjectVersion:
 
 
 @dataclass(frozen=True)
+class ReplaceProjectVersionDocs:
+    '''整体替换版本下的文档列表。'''
+
+    actor_id: str
+    project_id: str
+    proj_ver: str
+    docs: Sequence[Document]
+
+
+@dataclass(frozen=True)
 class SetProjectVersionDocument:
     '''替换版本中指定类型的文档；该类型不存在时新增。'''
 

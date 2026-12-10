@@ -23,6 +23,7 @@ from stsd.access import (
     RemoveProjectMemberResult,
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
+    ReplaceProjectVersionDocs,
     SetProjectVersionDocument,
     UpdateProject,
     UserInfo,
@@ -36,6 +37,7 @@ from stsd.api.schemas import (
     CreateProjectRequest,
     CreateUserRequest,
     LoginRequest,
+    ReplaceProjectVersionDocsRequest,
     SetProjectVersionDocumentRequest,
     UpdateProjectRequest,
 )
@@ -196,6 +198,29 @@ def get_project_version(
 ) -> ProjectVersionView:
     return context.access.get_project_version(
         GetProjectVersion(project_id=project_id, proj_ver=proj_ver)
+    )
+
+
+@router.put(
+    '/projects/{project_id}/versions/{proj_ver}/documents',
+)
+def replace_project_version_docs(
+    project_id: str,
+    proj_ver: str,
+    payload: ReplaceProjectVersionDocsRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectVersionView:
+    return context.access.replace_project_version_docs(
+        ReplaceProjectVersionDocs(
+            actor_id=actor,
+            project_id=project_id,
+            proj_ver=proj_ver,
+            docs=[
+                Document(kind=document.kind, text=document.text)
+                for document in payload.docs
+            ],
+        )
     )
 
 

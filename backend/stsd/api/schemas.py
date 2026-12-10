@@ -66,6 +66,12 @@ class AddProjectVersionRequest(RequestBody):
     docs: list[DocumentRequest] = Field(default_factory=list)
 
 
+class ReplaceProjectVersionDocsRequest(RequestBody):
+    '''整体替换项目版本下的文档列表。'''
+
+    docs: list[DocumentRequest] = Field(default_factory=list)
+
+
 class SetProjectVersionDocumentRequest(RequestBody):
     '''替换项目版本中指定类型（路径参数 ``kind``）的文档。'''
 

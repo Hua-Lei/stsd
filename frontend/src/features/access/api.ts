@@ -158,6 +158,19 @@ function versionDocumentsPath(
   return `${versionsPath(projectId)}/${encodeURIComponent(version)}/documents/${kind}`
 }
 
+export function replaceProjectVersionDocuments(
+  projectId: string,
+  version: string,
+  docs: DocumentView[],
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(
+    `${versionsPath(projectId)}/${encodeURIComponent(version)}/documents`,
+    { ...options, method: 'PUT', actorId, body: { docs } },
+  )
+}
+
 export function setProjectVersionDocument(
   projectId: string,
   version: string,

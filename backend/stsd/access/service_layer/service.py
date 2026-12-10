@@ -32,6 +32,7 @@ from stsd.access.command import (
     ListProjectVersions,
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
+    ReplaceProjectVersionDocs,
     SetProjectVersionDocument,
     UpdateProject,
 )
@@ -198,6 +199,31 @@ def add_project_version(uow: AbstractUnitOfWork,
         except IntegrityError as exc:
             # 并发添加同一版本时，唯一约束会兜底。
             raise DuplicateProjectVersion(command.project_id, proj_ver) from exc
+        return _version_view(version)
+
+
+def replace_project_version_docs(
+    uow: AbstractUnitOfWork,
+    command: ReplaceProjectVersionDocs,
+) -> ProjectVersionView:
+    '''ReplaceProjectVersionDocs：整体替换版本下的文档列表。
+
+    用于按用户勾选删除文档，或一次提交多份文档；版本号本身仍不可修改。
+    '''
+    _require_actor(command.actor_id)
+    proj_ver = _require_text(command.proj_ver, 'proj_ver')
+    normalized_docs = _normalize_docs(command.docs)
+
+    with uow:
+        _require_project(uow, command.project_id)
+        version = uow.access.get_project_version(
+            command.project_id, proj_ver
+        )
+        if version is None:
+            raise ProjectVersionNotFound(command.project_id, proj_ver)
+        version.docs = normalized_docs
+        uow.access.save(version)
+        uow.commit()
         return _version_view(version)
 
 

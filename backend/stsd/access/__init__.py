@@ -22,6 +22,7 @@ from stsd.access.command import (
     ListProjectVersions,
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
+    ReplaceProjectVersionDocs,
     SetProjectVersionDocument,
     UpdateProject,
 )
@@ -52,6 +53,7 @@ from stsd.access.service_layer.service import (
     list_project_versions,
     remove_project_version_document,
     remove_user_from_project,
+    replace_project_version_docs,
     set_project_version_document,
     update_project,
 )
@@ -97,6 +99,7 @@ __all__ = [
     'RemoveProjectMemberResult',
     'RemoveProjectVersionDocument',
     'RemoveUserFromProject',
+    'ReplaceProjectVersionDocs',
     'SetProjectVersionDocument',
     'SqlAlchemyUnitOfWork',
     'UpdateProject',
@@ -116,6 +119,7 @@ __all__ = [
     'list_project_versions',
     'remove_project_version_document',
     'remove_user_from_project',
+    'replace_project_version_docs',
     'set_project_version_document',
     'update_project',
 ]

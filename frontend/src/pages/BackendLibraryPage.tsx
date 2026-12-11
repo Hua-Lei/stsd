@@ -104,6 +104,29 @@ function flatten(nodes: FullLibraryTreeNode[]): FullLibraryTreeNode[] {
   )
 }
 
+/** 勾选目录时，把目录下的所有测试点也算进批量操作。 */
+function selectedTestPoints(
+  tree: FullLibraryTreeNode[],
+  ids: string[],
+): TestPointTreeNode[] {
+  const selected = new Set(ids)
+  const result: TestPointTreeNode[] = []
+  const seen = new Set<string>()
+  function visit(nodes: FullLibraryTreeNode[], inherited: boolean) {
+    for (const node of nodes) {
+      const included = inherited || selected.has(node.node_id)
+      if (node.node_type === 'section') {
+        visit(node.children, included)
+      } else if (included && !seen.has(node.node_id)) {
+        seen.add(node.node_id)
+        result.push(node)
+      }
+    }
+  }
+  visit(tree, false)
+  return result
+}
+
 function visibleCaseIds(nodes: TreeDataNode[]): string[] {
   return nodes.flatMap((node) =>
     node.children ? visibleCaseIds(node.children) : node.isLeaf ? [String(node.key)] : [],
@@ -278,9 +301,15 @@ export default function BackendLibraryPage({
   )
   const points = nodes.filter((node) => node.node_type === 'testpoint')
   const active = points.find((node) => node.node_id === activeId)
-  const checkedNodes = nodes.filter((node) => checkedIds.includes(node.node_id))
-  const selectedFolders = checkedNodes.filter((node) => node.node_type === 'section').length
-  const selectedCases = checkedNodes.length - selectedFolders
+  const selectedFolders = nodes.filter(
+    (node) => node.node_type === 'section' && checkedIds.includes(node.node_id),
+  ).length
+  const selectedTestpointNodes = useMemo(
+    () => selectedTestPoints(library.status === 'ready' ? library.data.tree : [], checkedIds),
+    [library, checkedIds],
+  )
+  const selectedCases = selectedTestpointNodes.length
+  const selectedTotal = selectedFolders + selectedCases
 
   const visible = useMemo(() => {
     const term = query.trim().toLowerCase()
@@ -339,8 +368,8 @@ export default function BackendLibraryPage({
   function selectOnly(id: string) {
     if (deleting) return
     setTrialRequest(null)
+    // 点击行只切换详情，不改变批量勾选；勾选只能通过复选框完成。
     if (points.some((point) => point.node_id === id)) setActiveId(id)
-    setCheckedIds([id])
   }
 
   function openDelete(ids: string[]) {
@@ -710,7 +739,12 @@ export default function BackendLibraryPage({
                             setTrialRequest({ id, sequence: ++actionSequence.current })
                           }
                           if (key === 'task')
-                            setTaskSelection(points.filter((point) => ids.includes(point.node_id)))
+                            setTaskSelection(
+                              selectedTestPoints(
+                                library.status === 'ready' ? library.data.tree : [],
+                                ids,
+                              ),
+                            )
                           if (key === 'revise') setRevisionTarget(node)
                         },
                       }}
@@ -801,13 +835,11 @@ export default function BackendLibraryPage({
           </div>
           <footer className="tree-footer">
             <span>
-              已选 {checkedNodes.length} 项（{selectedFolders} 目录，{selectedCases} 用例）
+              已选 {selectedTotal} 项（{selectedFolders} 目录，{selectedCases} 用例）
             </span>
             <Button
               disabled={!selectedCases || library.status !== 'ready' || deleting || saving}
-              onClick={() =>
-                setTaskSelection(checkedNodes.filter((node) => node.node_type === 'testpoint'))
-              }
+              onClick={() => setTaskSelection(selectedTestpointNodes)}
             >
               加入任务{selectedCases ? `（${selectedCases}）` : ''}
             </Button>

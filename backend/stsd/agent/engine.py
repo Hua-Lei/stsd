@@ -200,6 +200,10 @@ class AgentLoopEngine:
                 yield MessageDelta(delta=MAX_STEPS_MESSAGE)
         except AgentError as exc:
             failure = exc
+        except GeneratorExit:
+            # 客户端断开/生成器被关闭：按中断收尾，把会话退回 idle。
+            failure = AgentError('agent turn was interrupted')
+            raise
         except Exception:
             logger.exception(
                 'agent turn failed for session %s', state.session_id

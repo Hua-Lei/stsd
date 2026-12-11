@@ -115,7 +115,9 @@ export default function AIPage({
   for (const entry of messages)
     if (entry.role === 'tool' && entry.tool_call_id)
       toolResults.set(entry.tool_call_id, entry.content)
-  const operations = [...(chat?.operations ?? []), ...(api.pending?.operations ?? [])]
+  const operations = [...(chat?.operations ?? []), ...(api.pending?.operations ?? [])].filter(
+    (item) => item.status === 'pending',
+  )
   const operation = operations.find((item) => item.operation_id === operationId)
   const blocked = api.busy || !actorId || (!!api.activeId && (!chat || chat.status === 'running'))
   const runningHere = api.busy && (!api.activeId || api.runningSessionId === api.activeId)

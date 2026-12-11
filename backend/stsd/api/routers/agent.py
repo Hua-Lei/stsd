@@ -7,9 +7,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
 from dataclasses import asdict
 from typing import Any
 
@@ -160,13 +161,61 @@ def _references(
 # ---------------------------------------------------------------------------
 def _sse_response(events: Iterable[AgentEvent]) -> StreamingResponse:
     return StreamingResponse(
-        _stream(events), media_type=SSE_MEDIA_TYPE, headers=SSE_HEADERS
+        _stream_async(events), media_type=SSE_MEDIA_TYPE, headers=SSE_HEADERS
     )
 
 
-def _stream(events: Iterable[AgentEvent]) -> Iterator[str]:
+async def _stream_async(events: Iterable[AgentEvent]) -> AsyncIterator[str]:
+    '''把同步事件流包成异步流，并在客户端断开时关闭底层生成器。
+
+    Starlette 对同步迭代器不会在连接断开时调用 ``close()``；Agent 的
+    ``running`` 状态由生成器的 ``finally`` 收尾，如果生成器一直被搁置，
+    就会留下永远处理中的会话。这里在取消/异常时主动关闭，必要时等线程
+    里的 ``next()`` 结束后再关闭，避免 ``generator already executing``。
+    '''
+
+    iterator = _stream(events)
+    loop = asyncio.get_running_loop()
+
+    def next_frame() -> tuple[bool, str | None]:
+        try:
+            return True, next(iterator)
+        except StopIteration:
+            return False, None
+
+    def close_iterator() -> None:
+        try:
+            iterator.close()
+        except (RuntimeError, ValueError):
+            # 生成器仍在其它线程执行；由 done 回调在它结束后再关闭。
+            pass
+
+    def close_when_done(future: asyncio.Future[tuple[bool, str | None]]) -> None:
+        try:
+            future.result()
+        except BaseException:
+            pass
+        close_iterator()
+
     try:
-        for event in events:
+        while True:
+            future = loop.run_in_executor(None, next_frame)
+            try:
+                more, frame = await future
+            except asyncio.CancelledError:
+                future.add_done_callback(close_when_done)
+                raise
+            if not more or frame is None:
+                return
+            yield frame
+    finally:
+        close_iterator()
+
+
+def _stream(events: Iterable[AgentEvent]) -> Iterator[str]:
+    iterator = iter(events)
+    try:
+        for event in iterator:
             yield _frame(event)
     except AgentError as exc:
         logger.warning('agent stream failed with %s', exc.code)
@@ -174,6 +223,15 @@ def _stream(events: Iterable[AgentEvent]) -> Iterator[str]:
     except Exception:
         logger.exception('agent stream crashed')
         yield _error_frame('INTERNAL_ERROR', 'internal server error')
+    finally:
+        # ``for`` 不会在生成器被关闭时关闭底层迭代器；不显式关闭的话，
+        # Agent 引擎的 ``finally`` 收尾可能永远不执行，会话会卡在 running。
+        close = getattr(iterator, 'close', None)
+        if close is not None:
+            try:
+                close()
+            except (RuntimeError, ValueError):
+                pass
 
 
 def _frame(event: AgentEvent) -> str:

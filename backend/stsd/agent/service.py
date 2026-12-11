@@ -32,7 +32,7 @@ from stsd.agent.command import (
     ListSessions,
     StartSession,
 )
-from stsd.agent.context import ContextAssembler
+from stsd.agent.context import ContextAssembler, PreparedContext
 from stsd.agent.deps import AgentDeps
 from stsd.agent.engine import AgentLoopEngine
 from stsd.agent.errors import (
@@ -53,6 +53,7 @@ from stsd.agent.events import (
 from stsd.agent.ids import new_id, now_utc
 from stsd.agent.state import (
     Approved,
+    ContextReference,
     Operation,
     Rejected,
     SessionState,
@@ -92,30 +93,34 @@ class AgentService:
     # 生成类写操作
     # ------------------------------------------------------------------
     def start_session_stream(self, command: StartSession) -> SessionTurn:
+        '''校验命令并装配上下文；会话在事件流真正开始时才落库。
+
+        状态迁移放进生成器：客户端在 SSE 流开始消费前断开时，不会留下
+        一条永远处于 ``running`` 的会话。
+        '''
         actor_id = require_actor(command.actor_id)
         project_id = require_text(command.project_id, 'project_id')
         prompt = require_text(command.prompt, 'prompt')
         references = references_from(command.references)
         self._recover_stale()
         prepared = self._assembler.assemble(project_id, references)
+        session_id = new_id('ses')
 
-        state = SessionState.start(
-            session_id=new_id('ses'),
-            actor_id=actor_id,
-            project_id=project_id,
-            prompt=prompt,
-            references=references,
-            user_message_id=new_id('msg'),
-            now=now_utc(),
-        )
-        self._store.create_session(state)
         return SessionTurn(
-            session_id=state.session_id,
+            session_id=session_id,
             project_id=project_id,
-            events=self._engine.run(state, prepared),
+            events=self._start_events(
+                session_id,
+                actor_id,
+                project_id,
+                prompt,
+                references,
+                prepared,
+            ),
         )
 
     def chat_stream(self, command: Chat) -> SessionTurn:
+        '''校验会话后返回事件流；用户消息与 running 状态在流开始时才落库。'''
         actor_id = require_actor(command.actor_id)
         session_id = require_text(command.session_id, 'session_id')
         prompt = require_text(command.prompt, 'prompt')
@@ -128,18 +133,12 @@ class AgentService:
         project_id = state.project_id
         prepared = self._assembler.assemble(project_id, references)
 
-        current = self._store.acquire_turn(
-            session_id,
-            prompt,
-            references,
-            user_message_id=new_id('msg'),
-            now=now_utc(),
-            new_id=new_id,
-        )
         return SessionTurn(
             session_id=session_id,
             project_id=project_id,
-            events=self._engine.run(current, prepared),
+            events=self._chat_events(
+                session_id, prompt, references, prepared
+            ),
         )
 
     def start_session(self, command: StartSession) -> views.SessionView:
@@ -214,6 +213,8 @@ class AgentService:
     def get_session(self, command: GetSession) -> views.SessionView:
         actor_id = require_actor(command.actor_id)
         session_id = require_text(command.session_id, 'session_id')
+        # 读接口也顺手回收超时运行会话，客户端不必等到下一次写请求。
+        self._recover_stale()
         state = self._require_state(session_id)
         state.ensure_owned(actor_id)
         return views.session_view(state)
@@ -223,6 +224,7 @@ class AgentService:
     ) -> list[views.SessionSummary]:
         actor_id = require_actor(command.actor_id)
         project_id = require_text(command.project_id, 'project_id')
+        self._recover_stale()
         return [
             views.session_summary(state)
             for state in self._store.list_sessions(project_id, actor_id)
@@ -236,8 +238,10 @@ class AgentService:
 
         无挂起操作时自动续跑本轮模型循环：不追加用户消息，直接把会话置回
         running 并用完整历史（含刚写入的工具回执）再驱动引擎。
-        仍有挂起操作或续跑无法启动时(即发生了异常时)，返回一个只含 ``STARTED | DONE`` 的占位短事件流，
-        让前端仍能用同一协议刷新状态。
+        ``running`` 的写入推迟到事件流开始消费；客户端在续跑流开始前断开时，
+        会话保持 ``idle``，不会变成无人收尾的僵尸会话。
+        仍有挂起操作或续跑无法启动时，返回一个只含 ``STARTED | DONE`` 的
+        占位短事件流，让前端仍能用同一协议刷新状态。
         '''
 
         if state.status != 'idle':
@@ -249,16 +253,6 @@ class AgentService:
             )
         try:
             prepared = self._assembler.assemble(state.project_id, ())
-            resumed = self._store.resume_turn(
-                state.session_id, now=now_utc()
-            )
-        except SessionBusy:
-            current = self._store.get_session(state.session_id) or state
-            return SessionTurn(
-                current.session_id,
-                current.project_id,
-                self._static_events(current),
-            )
         except Exception:  # pragma: no cover - 项目/端口/数据库异常
             logger.exception(
                 'failed to start agent continuation for session %s',
@@ -271,10 +265,72 @@ class AgentService:
                 self._static_events(current),
             )
         return SessionTurn(
-            resumed.session_id,
-            resumed.project_id,
-            self._engine.run(resumed, prepared),
+            state.session_id,
+            state.project_id,
+            self._resume_events(state, prepared),
         )
+
+    def _start_events(
+        self,
+        session_id: str,
+        actor_id: str,
+        project_id: str,
+        prompt: str,
+        references: tuple[ContextReference, ...],
+        prepared: PreparedContext,
+    ) -> Iterator[AgentEvent]:
+        '''事件流开始时创建会话并驱动第一轮模型循环。'''
+        state = SessionState.start(
+            session_id=session_id,
+            actor_id=actor_id,
+            project_id=project_id,
+            prompt=prompt,
+            references=references,
+            user_message_id=new_id('msg'),
+            now=now_utc(),
+        )
+        self._store.create_session(state)
+        yield from self._engine.run(state, prepared)
+
+    def _chat_events(
+        self,
+        session_id: str,
+        prompt: str,
+        references: tuple[ContextReference, ...],
+        prepared: PreparedContext,
+    ) -> Iterator[AgentEvent]:
+        '''事件流开始时进入新一轮并驱动模型循环。'''
+        current = self._store.acquire_turn(
+            session_id,
+            prompt,
+            references,
+            user_message_id=new_id('msg'),
+            now=now_utc(),
+            new_id=new_id,
+        )
+        yield from self._engine.run(current, prepared)
+
+    def _resume_events(
+        self, state: SessionState, prepared: PreparedContext
+    ) -> Iterator[AgentEvent]:
+        '''事件流开始时把会话置回 running，再驱动审批后的续跑。'''
+        try:
+            resumed = self._store.resume_turn(
+                state.session_id, now=now_utc()
+            )
+        except SessionBusy:
+            current = self._store.get_session(state.session_id) or state
+            yield from self._static_events(current)
+            return
+        except Exception:  # pragma: no cover - 数据库异常
+            logger.exception(
+                'failed to resume agent continuation for session %s',
+                state.session_id,
+            )
+            current = self._store.get_session(state.session_id) or state
+            yield from self._static_events(current)
+            return
+        yield from self._engine.run(resumed, prepared)
 
     @staticmethod
     def _static_events(state: SessionState) -> Iterator[AgentEvent]:

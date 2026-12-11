@@ -35,6 +35,8 @@ OperationKind = Literal[
     'add_testpoint',
     'revise_testpoint',
     'set_implementation',
+    'create_task',
+    'add_task_items',
 ]
 ContextKind = Literal[
     'project_version',

@@ -16,6 +16,7 @@ from stsd.agent.ports import (
     LLMClient,
     ProjectContextReader,
     RunReader,
+    TaskWriter,
     TrialRunner,
 )
 
@@ -62,6 +63,7 @@ class AgentDeps:
     library: LibraryReader
     runs: RunReader
     writer: LibraryWriter
+    tasks: TaskWriter
     llm: LLMClient
     settings: AgentSettings = field(default_factory=AgentSettings)
     trials: TrialRunner | None = None

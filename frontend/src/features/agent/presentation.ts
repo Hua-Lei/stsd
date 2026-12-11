@@ -5,6 +5,8 @@ export const operationNames: Record<string, string> = {
   add_testpoint: '新建用例',
   revise_testpoint: '新建修订',
   set_implementation: '保存 pytest 实现',
+  create_task: '创建任务',
+  add_task_items: '添加任务用例',
 }
 export function operationStatus(operation: AgentOperation) {
   if (operation.error_code || operation.error_message) return '执行失败'

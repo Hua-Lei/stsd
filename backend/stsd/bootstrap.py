@@ -60,6 +60,7 @@ from stsd.integration.agent import (
     LibraryAgentReader,
     LibraryWriterAdapter,
     ResultsAgentRunReader,
+    TaskWriterAdapter,
     TrialRunnerAdapter,
 )
 from stsd.integration.library import LibraryTestPointAdapter
@@ -334,6 +335,8 @@ def _create_schema(engine: Engine) -> None:
         agent_store,
     ):
         orm_module.metadata.create_all(engine)
+    # 新增操作类型后，旧 SQLite 库的 CHECK 约束需要重建表才能接受新 kind。
+    agent_store.upgrade_operation_kinds(engine)
 
 
 def _repair_project_memberships(engine: Engine) -> None:
@@ -446,6 +449,7 @@ def _build_agent_app(
         library=LibraryAgentReader(library),
         runs=ResultsAgentRunReader(results, planning.get_task_detail),
         writer=LibraryWriterAdapter(library),
+        tasks=TaskWriterAdapter(planning),
         llm=llm,
         settings=AgentSettings(
             max_steps=runtime.max_steps,

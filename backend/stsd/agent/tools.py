@@ -29,6 +29,7 @@ from stsd.agent.ports import (
     LLMToolSpec,
     ProjectContextReader,
     RunReader,
+    TaskWriter,
     TrialRunner,
 )
 from stsd.agent.records import (
@@ -63,6 +64,7 @@ class ToolContext:
     library: LibraryReader
     runs: RunReader
     writer: LibraryWriter
+    tasks: TaskWriter
     settings: Any
     trials: TrialRunner | None = None
 
@@ -292,6 +294,59 @@ def _write_specs() -> tuple[ToolSpec, ...]:
             requires_approval=True,
             execute=_set_implementation,
         ),
+        ToolSpec(
+            name='create_task',
+            description=(
+                '在当前项目的指定版本下创建一个草稿任务。该调用需要人工审批。'
+            ),
+            parameters_schema=_parameters(
+                {
+                    'proj_ver': {
+                        'type': 'string',
+                        'description': '项目版本号，例如 "v1.0"。',
+                    },
+                    'title': {
+                        'type': ['string', 'null'],
+                        'description': '任务标题；省略时由前端显示为未命名。',
+                    },
+                },
+                ('proj_ver',),
+            ),
+            requires_approval=True,
+            execute=_create_task,
+        ),
+        ToolSpec(
+            name='add_task_items',
+            description=(
+                '把测试点以指定的已冻结修订加入草稿任务。items 的每一项都必须'
+                '给出 testpoint_id 和 revision_ver（修订钉选）。该调用需要'
+                '人工审批。'
+            ),
+            parameters_schema=_parameters(
+                {
+                    'task_id': {'type': 'string'},
+                    'items': {
+                        'type': 'array',
+                        'minItems': 1,
+                        'items': {
+                            'type': 'object',
+                            'properties': {
+                                'testpoint_id': {'type': 'string'},
+                                'revision_ver': {
+                                    'type': 'integer',
+                                    'minimum': 1,
+                                },
+                            },
+                            'required': ['testpoint_id', 'revision_ver'],
+                            'additionalProperties': False,
+                        },
+                    },
+                },
+                ('task_id', 'items'),
+            ),
+            requires_approval=True,
+            execute=_add_task_items,
+        ),
     )
 
 
@@ -400,6 +455,16 @@ def prepare_write_arguments(
         }
     if name == 'set_implementation':
         return _prepare_set_implementation(arguments)
+    if name == 'create_task':
+        return {
+            'proj_ver': _required_text(arguments, 'proj_ver'),
+            'title': _optional_text(arguments, 'title'),
+        }
+    if name == 'add_task_items':
+        return {
+            'task_id': _required_text(arguments, 'task_id'),
+            'pins': _prepare_task_pins(arguments),
+        }
     raise ToolArgumentError(f'unknown write tool {name!r}')
 
 
@@ -623,6 +688,26 @@ def _set_implementation(
     )
 
 
+def _create_task(
+    context: ToolContext, payload: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    return context.tasks.create_task(
+        context.project_id,
+        payload['proj_ver'],
+        payload.get('title'),
+    )
+
+
+def _add_task_items(
+    context: ToolContext, payload: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    return context.tasks.add_items(
+        context.project_id,
+        payload['task_id'],
+        payload['pins'],
+    )
+
+
 # ---------------------------------------------------------------------------
 # 写工具参数准备
 # ---------------------------------------------------------------------------
@@ -675,6 +760,39 @@ def _read_files(arguments: Mapping[str, Any]) -> dict[str, str]:
             )
         files[path] = content
     return files
+
+
+def _prepare_task_pins(
+    arguments: Mapping[str, Any],
+) -> dict[str, int]:
+    raw_items = arguments.get('items')
+    if not isinstance(raw_items, list) or not raw_items:
+        raise ToolArgumentError('items must be a non-empty array')
+    pins: dict[str, int] = {}
+    for index, item in enumerate(raw_items):
+        if not isinstance(item, Mapping):
+            raise ToolArgumentError(f'items[{index}] must be an object')
+        testpoint_id = item.get('testpoint_id')
+        revision_ver = item.get('revision_ver')
+        if not isinstance(testpoint_id, str) or not testpoint_id.strip():
+            raise ToolArgumentError(
+                f'items[{index}].testpoint_id must be a non-empty string'
+            )
+        if (
+            isinstance(revision_ver, bool)
+            or not isinstance(revision_ver, int)
+            or revision_ver < 1
+        ):
+            raise ToolArgumentError(
+                f'items[{index}].revision_ver must be a positive integer'
+            )
+        testpoint_id = testpoint_id.strip()
+        if testpoint_id in pins:
+            raise ToolArgumentError(
+                f'items contains duplicate testpoint_id {testpoint_id!r}'
+            )
+        pins[testpoint_id] = revision_ver
+    return pins
 
 
 # ---------------------------------------------------------------------------

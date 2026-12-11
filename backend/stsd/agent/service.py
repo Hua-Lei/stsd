@@ -395,6 +395,7 @@ class AgentService:
             library=deps.library,
             runs=deps.runs,
             writer=deps.writer,
+            tasks=deps.tasks,
             settings=deps.settings,
             trials=deps.trials,
         )

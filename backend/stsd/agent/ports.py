@@ -1,6 +1,6 @@
 '''Agent 的外部端口定义。
 
-Agent 自己定义只读端口、用例库写端口和模型端口：
+Agent 自己定义只读端口、用例库/任务写端口和模型端口：
 
 * 跨模块端口的实现放在 ``stsd.integration.agent``，由组装根注入；
 * ``LLMClient`` 的实现放在 ``stsd.agent.adapters.llm``。
@@ -222,6 +222,31 @@ class LibraryWriter(Protocol):
         revision_ver: int,
         implementation: Mapping[str, Any],
         files: Mapping[str, str],
+    ) -> dict[str, Any]:
+        ...
+
+
+class TaskWriter(Protocol):
+    '''审批通过后才调用的任务规划写端口。
+
+    ``add_items`` 的 ``pins`` 形如 ``{testpoint_id: revision_ver}``，要求每个
+    测试点都显式钉选一个已冻结修订；任务模块的业务错误由实现折叠成
+    ``stsd.agent.errors.ToolFailure``。
+    '''
+
+    def create_task(
+        self,
+        project_id: str,
+        project_version: str,
+        title: str | None,
+    ) -> dict[str, Any]:
+        ...
+
+    def add_items(
+        self,
+        project_id: str,
+        task_id: str,
+        pins: Mapping[str, int],
     ) -> dict[str, Any]:
         ...
 

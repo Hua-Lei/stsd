@@ -21,7 +21,7 @@
 
 ## 需审批写工具（拦截为 Operation）
 
-模型调用以下工具时被拦截为 `Operation`。前端根据 `operation.kind` 与 `operation.payload` 渲染待审批卡片；用户调用 `ApproveOperation` 时，按下列规则映射到 `LibraryWriter`：
+模型调用以下工具时被拦截为 `Operation`。前端根据 `operation.kind` 与 `operation.payload` 渲染待审批卡片；用户调用 `ApproveOperation` 时，按下列规则映射到 `LibraryWriter`（用例库）或 `TaskWriter`（任务规划）：
 
 ### 1. `create_section`
 
@@ -60,3 +60,19 @@
     *   `files: dict[str, str]`（包内相对路径到文件内容的映射）
 *   **审批动作**：调用用例库 `SetImplementation(actor_id, testpoint_id, revision_ver, implementation, files)` 整包写入草稿修订。
 *   **成功回执（`result`）**：`{"testpoint_id": "...", "revision_ver": ...}`。
+
+### 5. `create_task`
+
+*   **载荷（`payload`）**：
+    *   `proj_ver: str`（任务针对的项目版本）
+    *   `title: str | None`（可选标题）
+*   **审批动作**：调用任务规划 `CreateTask(project_id, project_version, title)` 创建草稿任务。
+*   **成功回执（`result`）**：`{"task_id": "...", "status": "DRAFT"}`。
+
+### 6. `add_task_items`
+
+*   **载荷（`payload`）**：
+    *   `task_id: str`（草稿任务 ID）
+    *   `pins: dict[str, int]`（由模型的 `items` 数组规范化而来，形如 `{testpoint_id: revision_ver}`；每个测试点都必须钉选已冻结修订）
+*   **审批动作**：调用任务规划 `AddItems(project_id, task_id, testpoint_ids, pin_versions)`。任务已锁定、修订不是已冻结版本等情况会作为逐条 `rejected` 返回，不中断审批。
+*   **成功回执（`result`）**：`{"task_id": "...", "rev": ..., "added": [{"testpoint_id": "...", "revision_ver": ..., "name": "..."}], "rejected": [{"testpoint_id": "...", "reason": "..."}]}`。

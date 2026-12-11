@@ -13,6 +13,8 @@ const toolNames: Record<string, string> = {
   add_testpoint: '准备新增用例',
   revise_testpoint: '准备修订用例',
   set_implementation: '准备保存实现',
+  create_task: '准备创建任务',
+  add_task_items: '准备添加任务用例',
 }
 
 function prettyJson(text: string) {

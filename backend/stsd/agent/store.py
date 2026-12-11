@@ -24,6 +24,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    Engine,
     ForeignKey,
     Integer,
     MetaData,
@@ -118,7 +119,7 @@ agent_operations = Table(
     Column('claimed_at', DateTime),
     CheckConstraint(
         "kind IN ('create_section', 'add_testpoint', 'revise_testpoint', "
-        "'set_implementation')",
+        "'set_implementation', 'create_task', 'add_task_items')",
         name='ck_agent_operations_kind',
     ),
     CheckConstraint(
@@ -714,6 +715,42 @@ def _operation_changed(previous: Operation, current: Operation) -> bool:
         or previous.error_message != current.error_message
         or previous.decided_at != current.decided_at
     )
+
+
+# 供应用启动时升级旧库：SQLite 的 CHECK 约束不能 ALTER，只能重建表。
+def upgrade_operation_kinds(engine: Engine) -> None:
+    '''把旧库的 ``agent_operations`` 重建为支持新写工具的表。
+
+    ``create_all`` 不会修改已存在的表，因此新增操作类型后旧库仍会拒绝
+    插入。这里读取旧行、删除旧表并按当前元数据重建，再写回原数据。
+    '''
+
+    if engine.dialect.name != 'sqlite':
+        return
+    with engine.connect() as connection:
+        schema_sql = connection.execute(
+            text(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type='table' AND name='agent_operations'"
+            )
+        ).scalar()
+    if not schema_sql or "'create_task'" in schema_sql:
+        return
+    with engine.begin() as connection:
+        rows = [
+            dict(row)
+            for row in connection.execute(
+                select(agent_operations)
+            ).mappings()
+        ]
+        connection.execute(text('DROP TABLE agent_operations'))
+        agent_operations.create(bind=connection)
+        if rows:
+            connection.execute(agent_operations.insert(), rows)
+        logger.warning(
+            'upgraded agent_operations for new operation kinds (%s rows)',
+            len(rows),
+        )
 
 
 # 供应用启动时一次性回收上一进程的残留。

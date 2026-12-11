@@ -22,7 +22,7 @@
 
 以下写操作都返回读模型或结构化反馈。
 
-* `CreateTaskList(project_version, tasklist_title)` 创建草稿。`project_version` 必填并规范化为 `v0.1` 形式；Access 中不存在该版本时拒绝。版本字段形如 `v0.1`、`v0.9`、`v0.10`。
+* `CreateTaskList(project_version, tasklist_title)` 创建草稿。`project_version` 必填，原样使用 Access 的版本标识，并在 Access 中校验存在性；版本标识的格式约定见 [Access 模块规格](../access/access.md)。
 * `CopyTaskList(source_tasklist_id, project_version, mode)` 从已有清单复制一份新草稿。`mode` 是 `RERESOLVE` 或 `PINNED`；新项目版本同样必须存在。
 * `LockTaskList(tasklist_id)` 锁定草稿：校验非空 → 引用可查 → 内容指纹未漂移 → 固化清单指纹。
 * `AddItems(tasklist_id, testpoint_ids, pin_versions)` 批量加入条目。`pin_versions` 可选，按 `{testpoint_id: revision_ver}` 指定已冻结修订；未指定的解析到该测试点当前最新的已冻结修订。指定的修订不存在、未冻结或不属于该项目时，该条目进入 `rejected`（`REVISION_NOT_FOUND`）。

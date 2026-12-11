@@ -2,10 +2,10 @@
 
 每个用例只做四类事：校验命令、用 ``AgentStore`` 的短事务推进状态、在事务外
 做长耗时工作（上下文取数、模型循环、审批写库）、把读模型交回调用方。
-审批服务从工具注册表按 ``operation.kind`` 取出 ``ToolSpec`` 并执行它，
-因此新增写工具不需要修改本文件的分派逻辑。审批/丢弃处理完当前最后一个
-挂起操作后，用例会立即用更新后的历史自动续跑本轮模型循环，用户不需要再发
-一条消息推动对话。
+决议服务从工具注册表按 ``operation.kind`` 取出 ``ToolSpec`` 并执行它，
+因此新增写工具不需要修改本文件的分派逻辑。批量决议会先全量校验、再按
+请求顺序串行执行；处理完本次提交后若已无挂起操作，立即用更新后的历史
+自动续跑一次模型循环，用户不需要再发一条消息推动对话。
 
 本轮对话被中断（客户端断开、进程崩溃）留下的 ``running`` 会话会在下一次
 写请求进入时按超时阈值回收；进程启动时还有一次全量回收
@@ -19,17 +19,17 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 from stsd.agent import tools, views
 from stsd.agent.command import (
-    ApproveOperation,
     Chat,
-    DiscardOperation,
     GetSession,
     ListSessions,
+    OperationDecision,
+    ResolveOperations,
     StartSession,
 )
 from stsd.agent.context import ContextAssembler, PreparedContext
@@ -37,8 +37,8 @@ from stsd.agent.deps import AgentDeps
 from stsd.agent.engine import AgentLoopEngine
 from stsd.agent.errors import (
     AgentError,
+    InvalidArgument,
     LLMProviderError,
-    OperationNotFound,
     OperationNotPending,
     SessionBusy,
     SessionNotFound,
@@ -150,62 +150,57 @@ class AgentService:
     # ------------------------------------------------------------------
     # 审批
     # ------------------------------------------------------------------
-    def approve_operation_stream(
-        self, command: ApproveOperation
+    def resolve_operations_stream(
+        self, command: ResolveOperations
     ) -> SessionTurn:
-        '''审批同意：同步完成写库与回执，再返回续跑 SSE 事件流。'''
+        '''批量决议：先全量校验、再串行执行，最后只续跑一次。'''
 
-        return self._turn_after_decision(self._approve_decision(command))
+        return self._turn_after_decision(self._resolve_operations(command))
 
-    def approve_operation(
-        self, command: ApproveOperation
+    def resolve_operations(
+        self, command: ResolveOperations
     ) -> views.SessionView:
-        return self._drain_turn(self.approve_operation_stream(command))
+        return self._drain_turn(self.resolve_operations_stream(command))
 
-    def _approve_decision(self, command: ApproveOperation) -> SessionState:
+    def _resolve_operations(self, command: ResolveOperations) -> SessionState:
         actor_id = require_actor(command.actor_id)
-        operation_id = require_text(command.operation_id, 'operation_id')
-        operation, state = self._require_operation(actor_id, operation_id)
-        state.approval_plan(operation_id)
-        if self._store.has_claimed(state.session_id):
-            raise SessionBusy(state.session_id)
-        if not self._store.claim_operation(operation_id, now=now_utc()):
-            raise OperationNotPending(operation_id)
+        session_id = require_text(command.session_id, 'session_id')
+        decisions = _normalize_decisions(command.decisions)
+        self._recover_stale()
 
-        try:
-            outcome = self._execute_write(operation, state)
-        except Exception:
-            self._store.release_claim(operation_id)
-            raise
+        state = self._require_state(session_id)
+        state.ensure_owned(actor_id)
+        state.ensure_not_running()
+        if self._store.has_claimed(session_id):
+            raise SessionBusy(session_id)
 
-        return self._store.resolve_operation(
-            operation_id, outcome, now=now_utc(), new_id=new_id
-        )
+        # 全量前置校验：任意一条不合法都整批拒绝，此时尚未写库。
+        for decision in decisions:
+            operation = state.operation(decision.operation_id)
+            if not operation.is_pending:
+                raise OperationNotPending(decision.operation_id)
 
-    def discard_operation_stream(
-        self, command: DiscardOperation
-    ) -> SessionTurn:
-        '''放弃操作：同步写入拒绝回执，再返回续跑 SSE 事件流。'''
-
-        return self._turn_after_decision(self._discard_decision(command))
-
-    def discard_operation(
-        self, command: DiscardOperation
-    ) -> views.SessionView:
-        return self._drain_turn(self.discard_operation_stream(command))
-
-    def _discard_decision(self, command: DiscardOperation) -> SessionState:
-        actor_id = require_actor(command.actor_id)
-        operation_id = require_text(command.operation_id, 'operation_id')
-        _operation, state = self._require_operation(actor_id, operation_id)
-        state.approval_plan(operation_id)
-        if self._store.has_claimed(state.session_id):
-            raise SessionBusy(state.session_id)
-        if not self._store.claim_operation(operation_id, now=now_utc()):
-            raise OperationNotPending(operation_id)
-        return self._store.resolve_operation(
-            operation_id, Rejected(), now=now_utc(), new_id=new_id
-        )
+        for decision in decisions:
+            operation = state.operation(decision.operation_id)
+            if not self._store.claim_operation(
+                operation.operation_id, now=now_utc()
+            ):
+                raise OperationNotPending(operation.operation_id)
+            if decision.action == 'approve':
+                try:
+                    outcome = self._execute_write(operation, state)
+                except Exception:
+                    self._store.release_claim(operation.operation_id)
+                    raise
+            else:
+                outcome = Rejected()
+            state = self._store.resolve_operation(
+                operation.operation_id,
+                outcome,
+                now=now_utc(),
+                new_id=new_id,
+            )
+        return state
 
     # ------------------------------------------------------------------
     # 读接口
@@ -354,17 +349,6 @@ class AgentService:
             raise SessionNotFound(session_id)
         return state
 
-    def _require_operation(
-        self, actor_id: str, operation_id: str
-    ) -> tuple[Operation, SessionState]:
-        operation = self._store.get_operation(operation_id)
-        if operation is None:
-            raise OperationNotFound(operation_id)
-        state = self._store.get_session(operation.session_id)
-        if state is None or state.actor_id != actor_id:
-            raise OperationNotFound(operation_id)
-        return operation, state
-
     def _execute_write(
         self, operation: Operation, state: SessionState
     ) -> Approved | Rejected:
@@ -421,6 +405,44 @@ class AgentService:
             )
         except Exception:  # pragma: no cover - 环境问题只记日志
             logger.exception('failed to recover stale agent turns')
+
+
+def _normalize_decisions(
+    decisions: Sequence[OperationDecision],
+) -> tuple[OperationDecision, ...]:
+    '''校验决议列表：非空、逐项合法、operation_id 不重复。'''
+    if isinstance(decisions, (str, bytes)) or not isinstance(
+        decisions, Sequence
+    ):
+        raise InvalidArgument(
+            'decisions must be a sequence of OperationDecision'
+        )
+    if not decisions:
+        raise InvalidArgument('decisions must not be empty')
+
+    normalized: list[OperationDecision] = []
+    seen: set[str] = set()
+    for decision in decisions:
+        if not isinstance(decision, OperationDecision):
+            raise InvalidArgument(
+                'each decision must be an OperationDecision'
+            )
+        operation_id = require_text(decision.operation_id, 'operation_id')
+        if decision.action not in ('approve', 'discard'):
+            raise InvalidArgument(
+                "decision action must be 'approve' or 'discard'"
+            )
+        if operation_id in seen:
+            raise InvalidArgument(
+                f'duplicate operation_id {operation_id!r}'
+            )
+        seen.add(operation_id)
+        normalized.append(
+            OperationDecision(
+                operation_id=operation_id, action=decision.action
+            )
+        )
+    return tuple(normalized)
 
 
 def raise_turn_failure(failure: TurnFailed) -> None:

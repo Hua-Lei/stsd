@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from stsd.agent.state import ContextReference
 
@@ -36,20 +37,24 @@ class Chat:
     references: Sequence[ContextReference] = ()
 
 
-@dataclass(frozen=True)
-class ApproveOperation:
-    '''审批同意一条 pending 操作，立即写入用例库。'''
-
-    actor_id: str
-    operation_id: str
+DecisionAction = Literal['approve', 'discard']
 
 
 @dataclass(frozen=True)
-class DiscardOperation:
-    '''放弃一条 pending 操作，不触碰用例库。'''
+class OperationDecision:
+    '''对一条 pending 操作的决议。'''
+
+    operation_id: str
+    action: DecisionAction
+
+
+@dataclass(frozen=True)
+class ResolveOperations:
+    '''对同一会话内的一条或多条 pending 操作提交审批决议。'''
 
     actor_id: str
-    operation_id: str
+    session_id: str
+    decisions: Sequence[OperationDecision]
 
 
 # ---------------------------------------------------------------------------

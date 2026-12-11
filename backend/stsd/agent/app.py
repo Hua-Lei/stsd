@@ -14,12 +14,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.agent.adapters.config import LLMConfigStore, LLMConnectionConfig
 from stsd.agent.command import (
-    ApproveOperation,
     Chat,
-    DiscardOperation,
     GetLLMConfig,
     GetSession,
     ListSessions,
+    ResolveOperations,
     StartSession,
     UpdateLLMConfig,
 )
@@ -42,10 +41,10 @@ class AgentApp:
     start_session_stream: Callable[[StartSession], SessionTurn]
     chat: Callable[[Chat], SessionView]
     chat_stream: Callable[[Chat], SessionTurn]
-    approve_operation: Callable[[ApproveOperation], SessionView]
-    approve_operation_stream: Callable[[ApproveOperation], SessionTurn]
-    discard_operation: Callable[[DiscardOperation], SessionView]
-    discard_operation_stream: Callable[[DiscardOperation], SessionTurn]
+    resolve_operations: Callable[[ResolveOperations], SessionView]
+    resolve_operations_stream: Callable[
+        [ResolveOperations], SessionTurn
+    ]
     get_session: Callable[[GetSession], SessionView]
     list_sessions: Callable[[ListSessions], list[SessionSummary]]
     get_llm_config: Callable[[GetLLMConfig], LLMConfigView]
@@ -102,10 +101,8 @@ def build_agent_app(
         start_session_stream=service.start_session_stream,
         chat=service.chat,
         chat_stream=service.chat_stream,
-        approve_operation=service.approve_operation,
-        approve_operation_stream=service.approve_operation_stream,
-        discard_operation=service.discard_operation,
-        discard_operation_stream=service.discard_operation_stream,
+        resolve_operations=service.resolve_operations,
+        resolve_operations_stream=service.resolve_operations_stream,
         get_session=service.get_session,
         list_sessions=service.list_sessions,
         get_llm_config=get_llm_config,

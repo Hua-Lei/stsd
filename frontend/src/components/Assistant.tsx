@@ -12,7 +12,6 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { useAgentConversation } from '../features/agent/useAgentConversation'
-import { operationNames, operationStatus } from '../features/agent/presentation'
 import ReferencePicker from '../features/agent/ReferencePicker'
 import ReferenceTag from '../features/agent/ReferenceTag'
 import {
@@ -28,6 +27,7 @@ import WorkflowStep from '../features/agent/WorkflowStep'
 import type { AssistantMode } from '../types/assistant'
 import type { Preferences } from '../types/platform'
 import AgentOperationDrawer from './AgentOperationDrawer'
+import ApprovalPanel from './ApprovalPanel'
 import { CatIcon } from './Icons'
 import MarkdownText from './MarkdownText'
 
@@ -427,16 +427,17 @@ export default function Assistant({
                 )}
               </>
             )}
-            {operations.map((op) => (
-              <Button
-                key={op.operation_id}
-                size="small"
-                type="link"
-                onClick={() => setOperationId(op.operation_id)}
-              >
-                {operationNames[op.kind] ?? op.kind} · {operationStatus(op)}
-              </Button>
-            ))}
+            {!!operations.length && (
+              <ApprovalPanel
+                operations={operations}
+                busy={api.busy}
+                compact
+                onInspect={setOperationId}
+                onResolve={(decisions) => {
+                  void api.resolve(decisions)
+                }}
+              />
+            )}
             {api.busy && (
               <div className="assistant-thinking">
                 <i />
@@ -596,8 +597,8 @@ export default function Assistant({
         busy={api.busy}
         canDecide={!!operation && api.canDecide(operation.operation_id)}
         requestError={api.error}
-        onDecide={(id, decision) => {
-          void api.decide(id, decision)
+        onResolve={(decisions) => {
+          void api.resolve(decisions)
         }}
       />
     </>

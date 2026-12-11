@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ApiError } from '../../api/http'
-import { decideOperation, getSession, sendMessage, type OperationDecision } from './api'
+import {
+  getSession,
+  resolveOperations,
+  sendMessage,
+  type OperationDecisionItem,
+} from './api'
 import { publishAgentUpdate, useAgentUpdates } from './updates'
 import { markAgentRead, noteAgentReply } from './unread'
 import type { AgentEvent, AgentOperation, ContextReference, SessionView } from './types'
@@ -28,7 +33,7 @@ interface Outcome {
 }
 type Action =
   | { prompt: string; references: ContextReference[] }
-  | { operationId: string; decision: OperationDecision }
+  | { decisions: OperationDecisionItem[] }
 
 /** 单次会话及审批。浮窗使用此 hook，不查询会话列表，也不恢复历史会话。 */
 export function useAgentConversation(
@@ -41,7 +46,6 @@ export function useAgentConversation(
   const [pending, setPending] = useState<PendingTurn | null>(null)
   const [busy, setBusy] = useState(false)
   const [runningSessionId, setRunningSessionId] = useState('')
-  const [decisionId, setDecisionId] = useState('')
   const [error, setError] = useState('')
   const source = useId(),
     update = useAgentUpdates(projectId, actorId)
@@ -177,12 +181,16 @@ export function useAgentConversation(
       return { accepted: false, completed: false }
     if (
       !isMessage &&
-      !current?.operations.some(
-        (op) =>
-          op.operation_id === action.operationId &&
-          op.session_id === current.session_id &&
-          op.status === 'pending',
-      )
+      (action.decisions.length === 0 ||
+        action.decisions.some(
+          (decision) =>
+            !current?.operations.some(
+              (op) =>
+                op.operation_id === decision.operation_id &&
+                op.session_id === current.session_id &&
+                op.status === 'pending',
+            ),
+        ))
     )
       return { accepted: false, completed: false }
     lock.current = true
@@ -199,7 +207,6 @@ export function useAgentConversation(
       active.current === previousActive || (!!sessionId && active.current === sessionId)
     setBusy(true)
     setRunningSessionId(sessionId)
-    setDecisionId(isMessage ? '' : action.operationId)
     setError('')
     clearStreamBuffer()
     setPending({
@@ -240,11 +247,10 @@ export function useAgentConversation(
           references: action.references,
         })
       else
-        await decideOperation({
+        await resolveOperations({
           ...options,
           sessionId,
-          operationId: action.operationId,
-          decision: action.decision,
+          decisions: action.decisions,
         })
       completed = true
     } catch (error: unknown) {
@@ -282,7 +288,6 @@ export function useAgentConversation(
     if (mounted.current && !controller.signal.aborted) {
       setBusy(false)
       setRunningSessionId('')
-      setDecisionId('')
       if (sessionId) publishAgentUpdate(projectId, actorId, sessionId, source)
       if (session) {
         const previousMessages = new Set(current?.messages.map((m) => m.message_id))
@@ -320,12 +325,11 @@ export function useAgentConversation(
     pending,
     busy,
     runningSessionId,
-    decisionId,
     error,
     select,
     refreshDetail,
     canDecide,
     send: (prompt: string, references: ContextReference[] = []) => run({ prompt, references }),
-    decide: (operationId: string, decision: OperationDecision) => run({ operationId, decision }),
+    resolve: (decisions: OperationDecisionItem[]) => run({ decisions }),
   }
 }

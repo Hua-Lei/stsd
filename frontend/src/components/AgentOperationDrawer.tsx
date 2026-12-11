@@ -1,5 +1,5 @@
 import { Alert, Button, Drawer, Spin, Tag } from 'antd'
-import type { OperationDecision } from '../features/agent/api'
+import type { OperationDecisionItem } from '../features/agent/api'
 import type { AgentOperation } from '../features/agent/types'
 import { operationNames, operationStatus } from '../features/agent/presentation'
 
@@ -9,14 +9,14 @@ export default function AgentOperationDrawer({
   busy,
   canDecide,
   requestError,
-  onDecide,
+  onResolve,
 }: {
   operation?: AgentOperation
   onClose: () => void
   busy: boolean
   canDecide: boolean
   requestError: string
-  onDecide: (id: string, decision: OperationDecision) => void
+  onResolve: (decisions: OperationDecisionItem[]) => void
 }) {
   const files = operation?.payload.files
   const codeFiles =
@@ -37,14 +37,28 @@ export default function AgentOperationDrawer({
             <Button
               type="primary"
               disabled={!canDecide}
-              onClick={() => onDecide(operation.operation_id, 'approve')}
+              onClick={() =>
+                onResolve([
+                  {
+                    operation_id: operation.operation_id,
+                    action: 'approve',
+                  },
+                ])
+              }
             >
               批准
             </Button>
             <Button
               danger
               disabled={!canDecide}
-              onClick={() => onDecide(operation.operation_id, 'discard')}
+              onClick={() =>
+                onResolve([
+                  {
+                    operation_id: operation.operation_id,
+                    action: 'discard',
+                  },
+                ])
+              }
             >
               拒绝
             </Button>

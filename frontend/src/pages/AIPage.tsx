@@ -27,9 +27,9 @@ import {
 } from '@ant-design/icons'
 import { CatIcon } from '../components/Icons'
 import AgentOperationDrawer from '../components/AgentOperationDrawer'
+import ApprovalPanel from '../components/ApprovalPanel'
 import MarkdownText from '../components/MarkdownText'
 import ReferencePicker from '../features/agent/ReferencePicker'
-import { operationNames, operationStatus } from '../features/agent/presentation'
 import ReferenceTag from '../features/agent/ReferenceTag'
 import {
   contextReferenceKey,
@@ -94,6 +94,7 @@ export default function AIPage({
   const unread = useAgentUnread(project.id, actorId)
   const visible = useDocumentVisible()
   const pendingUser = useRef<HTMLElement>(null)
+  const approvalAnchor = useRef<HTMLDivElement>(null)
   const [sentAt, setSentAt] = useState(0)
   useAgentFocus(project.id, actorId, api.activeId, visible)
   const chat =
@@ -133,6 +134,13 @@ export default function AIPage({
     })
     return () => cancelAnimationFrame(frame)
   }, [api.activeId, chat, lastUserId])
+  useEffect(() => {
+    if (!operations.length || api.busy) return
+    const frame = requestAnimationFrame(() => {
+      approvalAnchor.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [api.activeId, operations.length, api.busy])
   useEffect(() => {
     function handle(event: PointerEvent) {
       const rail = railRef.current
@@ -698,15 +706,18 @@ export default function AIPage({
                   )}
                 </>
               )}
-              {operations.map((op) => (
-                <Button
-                  key={op.operation_id}
-                  type="link"
-                  onClick={() => setOperationId(op.operation_id)}
-                >
-                  {operationNames[op.kind] ?? op.kind} · {operationStatus(op)}
-                </Button>
-              ))}
+              {!!operations.length && (
+                <div ref={approvalAnchor}>
+                  <ApprovalPanel
+                    operations={operations}
+                    busy={api.busy}
+                    onInspect={setOperationId}
+                    onResolve={(decisions) => {
+                      void api.resolve(decisions)
+                    }}
+                  />
+                </div>
+              )}
               {api.busy && <Spin size="small" aria-label="正在生成回复" />}
             </div>
             {composer}
@@ -728,8 +739,8 @@ export default function AIPage({
         busy={api.busy}
         canDecide={!!operation && api.canDecide(operation.operation_id)}
         requestError={api.error}
-        onDecide={(id, decision) => {
-          void api.decide(id, decision)
+        onResolve={(decisions) => {
+          void api.resolve(decisions)
         }}
       />
     </div>

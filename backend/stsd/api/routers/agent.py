@@ -18,11 +18,11 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
 from stsd.agent.command import (
-    ApproveOperation,
     Chat,
-    DiscardOperation,
     GetSession,
     ListSessions,
+    OperationDecision,
+    ResolveOperations,
     StartSession,
 )
 from stsd.agent.errors import AgentError
@@ -43,6 +43,7 @@ from stsd.api.schemas import (
     ERROR_RESPONSES,
     ChatRequest,
     ContextReferenceRequest,
+    ResolveOperationsRequest,
     StartSessionRequest,
 )
 
@@ -116,26 +117,27 @@ def list_sessions(
     )
 
 
-@router.post('/agent/operations/{operation_id}/approve')
-def approve_operation(
-    operation_id: str, context: ContextDep, actor: ActorDep
+@router.post('/agent/sessions/{session_id}/decisions')
+def resolve_operations(
+    session_id: str,
+    payload: ResolveOperationsRequest,
+    context: ContextDep,
+    actor: ActorDep,
 ) -> StreamingResponse:
-    '''审批同意后直接返回 SSE 流，推送工具回执之后的续跑事件。'''
+    '''会话级批量决议；处理完后端只会续跑一次模型循环。'''
 
-    turn = context.agent.approve_operation_stream(
-        ApproveOperation(actor_id=actor, operation_id=operation_id)
-    )
-    return _sse_response(turn.events)
-
-
-@router.post('/agent/operations/{operation_id}/discard')
-def discard_operation(
-    operation_id: str, context: ContextDep, actor: ActorDep
-) -> StreamingResponse:
-    '''放弃操作后同样以 SSE 流推送后续模型输出。'''
-
-    turn = context.agent.discard_operation_stream(
-        DiscardOperation(actor_id=actor, operation_id=operation_id)
+    turn = context.agent.resolve_operations_stream(
+        ResolveOperations(
+            actor_id=actor,
+            session_id=session_id,
+            decisions=[
+                OperationDecision(
+                    operation_id=decision.operation_id,
+                    action=decision.action,
+                )
+                for decision in payload.decisions
+            ],
+        )
     )
     return _sse_response(turn.events)
 

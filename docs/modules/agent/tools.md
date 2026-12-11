@@ -31,7 +31,7 @@
 
 ## 需审批写工具（拦截为 Operation）
 
-模型调用以下工具时被拦截为 `Operation`。前端根据 `operation.kind` 与 `operation.payload` 渲染待审批卡片；用户调用 `ApproveOperation` 时，按下列规则映射到 `LibraryWriter`（用例库）或 `TaskWriter`（任务规划）：
+模型调用以下工具时被拦截为 `Operation`。前端根据 `operation.kind` 与 `operation.payload` 渲染待审批卡片；用户提交 `ResolveOperations` 的 `approve` 决议时，按下列规则映射到 `LibraryWriter`（用例库）或 `TaskWriter`（任务规划）：
 
 ### 1. `create_section`
 

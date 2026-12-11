@@ -186,6 +186,19 @@ class ChatRequest(RequestBody):
     references: list[ContextReferenceRequest] = Field(default_factory=list)
 
 
+class OperationDecisionRequest(RequestBody):
+    '''对一条 pending 操作的决议。'''
+
+    operation_id: str
+    action: Literal['approve', 'discard']
+
+
+class ResolveOperationsRequest(RequestBody):
+    '''会话级批量审批决议。'''
+
+    decisions: list[OperationDecisionRequest] = Field(min_length=1)
+
+
 class UpdateLLMConfigRequest(RequestBody):
     '''更新模型服务连接配置。
 

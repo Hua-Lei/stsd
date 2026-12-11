@@ -58,13 +58,18 @@ export function sendMessage(
     references: args.references ?? [],
   })
 }
-export type OperationDecision = 'approve' | 'discard'
-export function decideOperation(
-  args: StreamRequest & { sessionId: string; operationId: string; decision: OperationDecision },
+export type OperationDecisionAction = 'approve' | 'discard'
+export interface OperationDecisionItem {
+  operation_id: string
+  action: OperationDecisionAction
+}
+export function resolveOperations(
+  args: StreamRequest & { sessionId: string; decisions: OperationDecisionItem[] },
 ) {
   return streamTurn(
-    `/agent/operations/${encodeURIComponent(args.operationId)}/${args.decision}`,
+    `/agent/sessions/${encodeURIComponent(args.sessionId)}/decisions`,
     args,
+    { decisions: args.decisions },
   )
 }
 

@@ -36,13 +36,20 @@ from stsd.agent.records import (
     SectionNode,
 )
 from stsd.agent.state import ContextKind, ContextReference, Message, SessionState
+from stsd.shared.openapi import (
+    InvalidOpenAPISpec,
+    OpenAPIEndpointSummary,
+    OpenAPIOverview,
+    summarize_openapi,
+)
 
 SYSTEM_PROMPT = '''\
 你是 STSD 平台的测试用例 Agent，在一个项目内协助用户规划、修订测试点并编写实现。
 
 职责边界：
-- 只读工具（项目版本、文档、用例树、测试点与实现、运行记录，以及可用时的 run_trial）直接执行，结果会作为工具消息返回给你。
-- 写工具（create_section、add_testpoint、revise_testpoint、set_implementation、create_task、add_task_items）不会立即执行：系统把它们拦截成待审批操作，用户同意后才写入。不要声称已经写入，要告诉用户等待审批。
+- 只读工具（项目版本、文档目录与单文档、OpenAPI 接口目录与单接口定义、用例树、测试点与实现、运行记录，以及可用时的 run_trial）直接执行，结果会作为工具消息返回给你。
+- 看版本文档先调用 list_version_docs 拿目录；说明性文档用 get_version_doc(proj_ver, doc_id) 读取全文；接口文档用 list_openapi_endpoints 浏览/过滤，再用 get_openapi_endpoint 获取完整参数、请求/响应体与鉴权定义，不要凭空猜测路径或字段名。
+- 写工具（create_section、add_testpoint、revise_testpoint、set_implementation、create_task、add_task_items）不会立即执行：系统把它们拦截成待审批操作，用户同意后才写入用例库。不要声称已经写入，要告诉用户等待审批。
 - create_task 在指定项目版本下创建草稿任务，回执里给出 task_id；add_task_items 把测试点加入这个草稿任务，items 的每一项都必须给出已冻结修订的 revision_ver（修订钉选），不能引用草稿修订。
 - project_id 由系统绑定在当前会话上，不要猜测、也不要引用其他项目的标识；引用实体时使用工具返回的真实 ID，不确定就先读。
 - create_section 的 parent_id 是父目录 ID；创建根目录时省略该字段或传 JSON null，不要传字符串 "null"。
@@ -68,6 +75,9 @@ _REFERENCE_TITLES: Mapping[ContextKind, str] = {
 TESTPOINT_KINDS: frozenset[ContextKind] = frozenset(
     {'testpoint', 'testpoint_revision'}
 )
+
+OPENAPI_CATALOG_LIMIT = 80
+'''单次上下文内联的 OpenAPI 接口目录条数上限（跨文档合计）。'''
 
 
 @dataclass(frozen=True)
@@ -138,8 +148,10 @@ class ContextAssembler:
                 raise ProjectVersionNotFound(project_id, target_id)
             return ReferenceData(
                 reference=reference,
-                body=render_version_docs(
-                    documents, limit=deps.settings.docs_char_limit
+                body=render_version_documents(
+                    documents,
+                    proj_ver=target_id,
+                    char_limit=deps.settings.docs_char_limit,
                 ),
             )
         if kind == 'section':
@@ -228,11 +240,11 @@ class ContextAssembler:
                 if document.kind == 'openapi'
             ]
             parts.append(
-                render_openapi(
-                    openapi,
-                    proj_ver=detail.proj_ver,
-                    limit=deps.settings.docs_char_limit,
+                render_openapi_catalog(
+                    openapi, proj_ver=detail.proj_ver
                 )
+                if openapi
+                else f'接口文档:（项目版本 {detail.proj_ver} 没有接口文档）'
             )
         return '\n'.join(parts)
 
@@ -339,14 +351,152 @@ def summary_of(detail: RevisionDetail) -> tuple[str, str, int, str]:
     )
 
 
-def render_version_docs(
-    documents: Sequence[ProjectDocument], *, limit: int
+def render_version_documents(
+    documents: Sequence[ProjectDocument],
+    *,
+    proj_ver: str,
+    char_limit: int,
 ) -> str:
+    '''渲染版本引用：文档目录 + 说明性文档全文或读取提示 + OpenAPI 目录。'''
+
     if not documents:
         return '（该版本没有文档）'
-    return '\n\n'.join(
-        f'[{document.kind}]\n{truncate_text(document.text, limit)}'
-        for document in documents
+    parts = [render_document_inventory(documents)]
+    explanatory = [
+        document for document in documents if document.kind != 'openapi'
+    ]
+    if explanatory:
+        total_chars = sum(len(document.text) for document in explanatory)
+        if total_chars <= char_limit:
+            parts.extend(
+                f'### 文档 {document.doc_id}（{document.name} / '
+                f'{document.kind}）\n{document.text}'
+                for document in explanatory
+            )
+        else:
+            parts.append(
+                f'说明性文档共 {len(explanatory)} 份、{total_chars} 字符，'
+                f'超过内联阈值 {char_limit}；这里不截断，请按 doc_id 调用 '
+                'get_version_doc(proj_ver, doc_id) 按需读取。'
+            )
+    openapi = [
+        document for document in documents if document.kind == 'openapi'
+    ]
+    if openapi:
+        parts.append(render_openapi_catalog(openapi, proj_ver=proj_ver))
+    else:
+        parts.append('接口文档:（该版本没有接口文档）')
+    return '\n\n'.join(parts)
+
+
+def render_document_inventory(
+    documents: Sequence[ProjectDocument],
+) -> str:
+    lines = [
+        '## 版本文档目录',
+        '| doc_id | name | kind | 字数/接口数 |',
+        '| --- | --- | --- | --- |',
+    ]
+    for document in documents:
+        if document.kind == 'requirements':
+            count = len(document.text)
+        else:
+            count = _openapi_endpoint_count_label(document)
+        lines.append(
+            f'| {document.doc_id} | {document.name} | '
+            f'{document.kind} | {count} |'
+        )
+    return '\n'.join(lines)
+
+
+def _openapi_endpoint_count_label(document: ProjectDocument) -> str:
+    try:
+        return str(len(summarize_openapi(document.text).endpoints))
+    except InvalidOpenAPISpec:
+        return '解析失败'
+
+
+def render_openapi_catalog(
+    documents: Sequence[ProjectDocument],
+    *,
+    proj_ver: str,
+) -> str:
+    '''把多份 OpenAPI 文档渲染成带 doc_id 的紧凑接口目录。'''
+
+    parts: list[str] = []
+    budget = OPENAPI_CATALOG_LIMIT
+    truncated = False
+    for document in documents:
+        try:
+            overview = summarize_openapi(document.text)
+        except InvalidOpenAPISpec as exc:
+            parts.append(
+                f'### 接口文档 {document.doc_id}（{document.name}）\n'
+                f'OpenAPI 解析失败：{exc}'
+            )
+            continue
+        if budget <= 0:
+            truncated = True
+            break
+        shown = overview.endpoints[:budget]
+        if len(shown) < len(overview.endpoints):
+            truncated = True
+        parts.append(
+            _render_openapi_document_catalog(
+                document, overview, shown=shown
+            )
+        )
+        budget -= len(shown)
+    hints: list[str] = []
+    if truncated:
+        hints.append(
+            f'接口目录合计只内联前 {OPENAPI_CATALOG_LIMIT} 条；可用 '
+            'list_openapi_endpoints(proj_ver, tag=..., keyword=...) '
+            '按标签或关键词检索。'
+        )
+    hints.append(
+        '需要某接口的完整参数、请求/响应体与鉴权定义时，调用 '
+        f'get_openapi_endpoint(proj_ver="{proj_ver}", method=..., path=..., '
+        'doc_id=...)。'
+    )
+    parts.append('\n'.join(hints))
+    return '\n\n'.join(parts)
+
+
+def _render_openapi_document_catalog(
+    document: ProjectDocument,
+    overview: OpenAPIOverview,
+    *,
+    shown: Sequence[OpenAPIEndpointSummary],
+) -> str:
+    lines = [
+        (
+            f'### 接口文档 {document.doc_id}（{document.name} / '
+            f'OpenAPI {overview.spec_version}）'
+        )
+    ]
+    if overview.servers:
+        lines.append('- servers: ' + ', '.join(overview.servers))
+    if overview.security_schemes:
+        lines.append(
+            '- security schemes: '
+            + ', '.join(overview.security_schemes)
+        )
+    lines.append(
+        f'- 接口目录（共 {len(overview.endpoints)} 条，'
+        f'展示 {len(shown)} 条）:'
+    )
+    lines.extend(_endpoint_catalog_line(endpoint) for endpoint in shown)
+    return '\n'.join(lines)
+
+
+def _endpoint_catalog_line(endpoint: OpenAPIEndpointSummary) -> str:
+    summary = f' — {endpoint.summary}' if endpoint.summary else ''
+    tags = f' [{", ".join(endpoint.tags)}]' if endpoint.tags else ''
+    deprecated = '（已废弃）' if endpoint.deprecated else ''
+    return (
+        f'  - {endpoint.method} {endpoint.path}'
+        f'{summary}{tags}{deprecated}'
     )
 
 
@@ -390,16 +540,6 @@ def render_implementation_files(
     for path, content in files.items():
         parts.append(f'```{path}\n{truncate_text(content, limit)}\n```')
     return '\n'.join(parts)
-
-
-def render_openapi(
-    documents: Sequence[ProjectDocument], *, proj_ver: str, limit: int
-) -> str:
-    if not documents:
-        return f'接口文档:（项目版本 {proj_ver} 没有接口文档）'
-    return '接口文档:\n' + '\n\n'.join(
-        truncate_text(document.text, limit) for document in documents
-    )
 
 
 def render_run(run: RunDetail, *, output_limit: int) -> str:

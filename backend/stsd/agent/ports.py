@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from stsd.agent.records import (
+    DocumentLookupResult,
     ProjectDocument,
+    ProjectDocumentSummary,
     ProjectInfo,
     RevisionDetail,
     RunDetail,
@@ -120,6 +122,18 @@ class ProjectContextReader(Protocol):
         self, project_id: str, proj_ver: str
     ) -> tuple[ProjectDocument, ...] | None:
         '''某版本的文档原文；项目或版本不存在返回 ``None``。'''
+        ...
+
+    def list_version_docs(
+        self, project_id: str, proj_ver: str
+    ) -> tuple[ProjectDocumentSummary, ...] | None:
+        '''某版本的文档目录；项目或版本不存在返回 ``None``。'''
+        ...
+
+    def get_version_doc(
+        self, project_id: str, proj_ver: str, doc_id: str
+    ) -> DocumentLookupResult:
+        '''按 doc_id 读取某版本的一份文档。'''
         ...
 
 

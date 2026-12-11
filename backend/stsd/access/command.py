@@ -49,24 +49,37 @@ class ReplaceProjectVersionDocs:
 
 
 @dataclass(frozen=True)
-class SetProjectVersionDocument:
-    '''替换版本中指定类型的文档；该类型不存在时新增。'''
+class AddProjectVersionDocument:
+    '''向版本追加一份新文档。'''
 
     actor_id: str
     project_id: str
     proj_ver: str
     kind: DocumentKind
     text: str
+    name: str = ''
 
 
 @dataclass(frozen=True)
-class RemoveProjectVersionDocument:
-    '''删除版本中指定类型的全部文档；不存在时按幂等处理。'''
+class UpdateProjectVersionDocument:
+    '''按 doc_id 更新一份文档的内容与/或名称。'''
 
     actor_id: str
     project_id: str
     proj_ver: str
-    kind: DocumentKind
+    doc_id: str
+    text: str
+    name: str | None = None
+
+
+@dataclass(frozen=True)
+class RemoveProjectVersionDocument:
+    '''按 doc_id 删除单份文档；不存在时按幂等处理。'''
+
+    actor_id: str
+    project_id: str
+    proj_ver: str
+    doc_id: str
 
 
 @dataclass(frozen=True)
@@ -130,3 +143,20 @@ class ListProjectVersions:
 class GetProjectVersion:
     project_id: str
     proj_ver: str
+
+
+@dataclass(frozen=True)
+class ListProjectVersionDocuments:
+    '''列出版本下所有文档的摘要（不含正文）。'''
+
+    project_id: str
+    proj_ver: str
+
+
+@dataclass(frozen=True)
+class GetProjectVersionDocument:
+    '''按 doc_id 读取版本下的一份文档。'''
+
+    project_id: str
+    proj_ver: str
+    doc_id: str

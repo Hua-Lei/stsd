@@ -4,6 +4,10 @@ import { Popover } from 'antd'
 const toolNames: Record<string, string> = {
   list_project_versions: '读取项目版本',
   get_version_docs: '读取项目文档',
+  list_version_docs: '查看文档目录',
+  get_version_doc: '读取版本文档',
+  list_openapi_endpoints: '浏览接口目录',
+  get_openapi_endpoint: '读取接口详情',
   get_section_tree: '读取用例目录',
   get_testpoint_detail: '读取用例详情',
   get_implementation_files: '读取实现文件',

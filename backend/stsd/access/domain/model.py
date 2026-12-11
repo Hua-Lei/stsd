@@ -16,6 +16,9 @@ from stsd.access.domain.errors import InvalidArgument
 DocumentKind = Literal['requirements', 'openapi']
 DOCUMENT_KINDS: tuple[DocumentKind, ...] = ('requirements', 'openapi')
 
+REQUIREMENTS_MAX_CHARS = 20_000
+'''单份需求文档的提交字数上限。'''
+
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
@@ -44,10 +47,12 @@ class UserInfo:
 
 @dataclass(frozen=True)
 class Document:
-    '''项目版本附带的一份文档：需求文档或接口文档。'''
+    '''项目版本附带的一份文档；同一版本下由 ``doc_id`` 唯一标识。'''
 
     kind: DocumentKind
     text: str
+    doc_id: str = field(default_factory=new_id)
+    name: str = ''
 
     def __post_init__(self) -> None:
         if self.kind not in DOCUMENT_KINDS:
@@ -57,6 +62,12 @@ class Document:
             )
         if not isinstance(self.text, str) or not self.text.strip():
             raise InvalidArgument('document text must not be empty')
+        if not isinstance(self.doc_id, str) or not self.doc_id.strip():
+            raise InvalidArgument('document doc_id must not be empty')
+        if not isinstance(self.name, str):
+            raise InvalidArgument('document name must be a string')
+        stripped_name = self.name.strip()
+        object.__setattr__(self, 'name', stripped_name or self.kind)
 
 
 @dataclass

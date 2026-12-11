@@ -15,10 +15,10 @@
 
 | `kind` 取值 | `target_id` 含义 | `revision_ver` | 适用场景与注入内容 |
 | :--- | :--- | :--- | :--- |
-| `"project_version"` | 版本号（`proj_ver`，如 `"v0.1"`） | 必须为空 | 用户显式指定参考某版本；注入该版本的需求与 OpenAPI 文档摘要 |
+| `"project_version"` | 版本号（`proj_ver`，如 `"v0.1"`） | 必须为空 | 用户显式指定参考某版本；注入版本文档目录、说明性文档（总量不超阈值时全文）与各 OpenAPI 文档的紧凑接口目录 |
 | `"section"` | 目录节点 ID（`node_id`） | 必须为空 | 用户选中某个目录要求规划用例；注入该目录路径及其直接子节点列表 |
 | `"testpoint"` | 测试点 ID（`testpoint_id`） | 必须为空 | 用户在树上多选一个或多个测试点；默认按各测试点的**最新修订**读取详情注入 |
-| `"testpoint_revision"` | 测试点 ID（`testpoint_id`） | 必填（正整数） | 单点快捷生成实现或针对特定历史修订提问；注入该指定修订的详情、已绑定的实现声明与代码文件，并附带其所属 `proj_ver` 的接口文档 |
+| `"testpoint_revision"` | 测试点 ID（`testpoint_id`） | 必填（正整数） | 单点快捷生成实现或针对特定历史修订提问；注入该指定修订的详情、已绑定的实现声明与代码文件，并附带其所属 `proj_ver` 的 OpenAPI 紧凑接口目录 |
 | `"task_run"` | 运行记录 ID（`run_id`） | 必须为空 | 在运行报告页要求分析失败原因；注入该次运行的汇总统计与逐修订的 `status`、`output` |
 
 校验规则：
@@ -47,3 +47,7 @@
 3.  **会话历史与当轮引用展开层（Session History & Hydrated References）**：
     *   按序排列历史 `user`、`assistant`、`tool` 消息（含此前 `Operation` 被 `approved` 或 `discarded` 的闭合回执）；
     *   对本轮用户消息携带的 `references` 进行展开：当选中的测试点数量不超过阈值（默认 5 个）时，直接内联展开其修订详情与代码；当批量选中数量超过阈值时，仅内联展开摘要表（`testpoint_id`、`name`、`latest_revision_ver`、`status`），由模型按需调用 `get_testpoint_detail` 深入读取。
+
+## 版本文档与 OpenAPI 的内联规则
+
+引用 `project_version` 时先输出版本文档目录（`doc_id | name | kind | 字数/接口数`）。说明性文档（`requirements`）总量不超过 `docs_char_limit` 时逐份内联全文并标注 `doc_id`/`name`；超过阈值时不截断，只给目录并提示按 `doc_id` 调用 `get_version_doc`。OpenAPI 文档永不内联原文：按 `summarize_openapi` 渲染带 `doc_id`/`name` 的紧凑接口目录，跨文档合计最多 80 条，超出时提示用 `list_openapi_endpoints` 按 `tag`/`keyword` 检索，并引导用 `get_openapi_endpoint` 读取单接口。引用 `testpoint_revision` 时同样只附带紧凑 OpenAPI 接口目录。

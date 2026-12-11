@@ -52,7 +52,7 @@ data: <单行 JSON 字符串>
 当 Agent 在循环内调用只读工具时推送，供前端展示实时动作状态（如“正在读取目录树…”）：
 
 ```json
-{"tool_call_id": "call_...", "name": "get_version_docs", "arguments": {"proj_ver": "v0.1"}}
+{"tool_call_id": "call_...", "name": "list_openapi_endpoints", "arguments": {"proj_ver": "v0.1"}}
 
 ```
 

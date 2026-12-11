@@ -33,8 +33,26 @@ export interface DeleteProjectResult {
   deleted: boolean
 }
 
+export type DocumentKind = 'requirements' | 'openapi'
+
 export interface DocumentView {
-  kind: 'requirements' | 'openapi'
+  doc_id: string
+  name: string
+  kind: DocumentKind
+  text: string
+}
+
+export interface DocumentSummaryView {
+  doc_id: string
+  name: string
+  kind: DocumentKind
+  char_count: number
+}
+
+export interface DocumentInput {
+  doc_id?: string
+  name?: string
+  kind: DocumentKind
   text: string
 }
 
@@ -155,7 +173,7 @@ export function getProjectVersion(
 export function addProjectVersion(
   projectId: string,
   version: string,
-  docs: DocumentView[],
+  docs: DocumentInput[],
   actorId: string,
   options: RequestOptions = {},
 ): Promise<ProjectVersionView> {
@@ -167,55 +185,88 @@ export function addProjectVersion(
   })
 }
 
-function versionDocumentsPath(
+function versionDocumentsPath(projectId: string, version: string): string {
+  return `${versionsPath(projectId)}/${encodeURIComponent(version)}/documents`
+}
+
+export function listProjectVersionDocuments(
   projectId: string,
   version: string,
-  kind: DocumentView['kind'],
-): string {
-  return `${versionsPath(projectId)}/${encodeURIComponent(version)}/documents/${kind}`
+  options: RequestOptions = {},
+): Promise<DocumentSummaryView[]> {
+  return request<DocumentSummaryView[]>(versionDocumentsPath(projectId, version), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export function addProjectVersionDocument(
+  projectId: string,
+  version: string,
+  document: Omit<DocumentInput, 'doc_id'>,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(versionDocumentsPath(projectId, version), {
+    ...options,
+    method: 'POST',
+    actorId,
+    body: document,
+  })
 }
 
 export function replaceProjectVersionDocuments(
   projectId: string,
   version: string,
-  docs: DocumentView[],
+  docs: DocumentInput[],
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(versionDocumentsPath(projectId, version), {
+    ...options,
+    method: 'PUT',
+    actorId,
+    body: { docs },
+  })
+}
+
+export function getProjectVersionDocument(
+  projectId: string,
+  version: string,
+  docId: string,
+  options: RequestOptions = {},
+): Promise<DocumentView> {
+  return request<DocumentView>(
+    `${versionDocumentsPath(projectId, version)}/${encodeURIComponent(docId)}`,
+    { ...options, method: 'GET' },
+  )
+}
+
+export function updateProjectVersionDocument(
+  projectId: string,
+  version: string,
+  docId: string,
+  patch: { text: string; name?: string },
   actorId: string,
   options: RequestOptions = {},
 ): Promise<ProjectVersionView> {
   return request<ProjectVersionView>(
-    `${versionsPath(projectId)}/${encodeURIComponent(version)}/documents`,
-    { ...options, method: 'PUT', actorId, body: { docs } },
+    `${versionDocumentsPath(projectId, version)}/${encodeURIComponent(docId)}`,
+    { ...options, method: 'PUT', actorId, body: patch },
   )
-}
-
-export function setProjectVersionDocument(
-  projectId: string,
-  version: string,
-  kind: DocumentView['kind'],
-  text: string,
-  actorId: string,
-  options: RequestOptions = {},
-): Promise<ProjectVersionView> {
-  return request<ProjectVersionView>(versionDocumentsPath(projectId, version, kind), {
-    ...options,
-    method: 'PUT',
-    actorId,
-    body: { text },
-  })
 }
 
 export function removeProjectVersionDocument(
   projectId: string,
   version: string,
-  kind: DocumentView['kind'],
+  docId: string,
   actorId: string,
   options: RequestOptions = {},
 ): Promise<ProjectVersionView> {
-  return request<ProjectVersionView>(versionDocumentsPath(projectId, version, kind), {
-    ...options,
-    method: 'DELETE',
-    actorId,
-  })
+  return request<ProjectVersionView>(
+    `${versionDocumentsPath(projectId, version)}/${encodeURIComponent(docId)}`,
+    { ...options, method: 'DELETE', actorId },
+  )
 }
 
 function membersPath(projectId: string): string {

@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from stsd.access.command import (
     AddProjectVersion,
+    AddProjectVersionDocument,
     AddUserToProject,
     AuthenticateUser,
     CreateProject,
@@ -29,15 +30,18 @@ from stsd.access.command import (
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
+    GetProjectVersionDocument,
     GetUserProjects,
+    ListProjectVersionDocuments,
     ListProjectVersions,
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
     ReplaceProjectVersionDocs,
-    SetProjectVersionDocument,
     UpdateProject,
+    UpdateProjectVersionDocument,
 )
 from stsd.access.domain.errors import (
+    DocumentNotFound,
     DuplicateProjectVersion,
     DuplicateUserEmail,
     InvalidArgument,
@@ -49,6 +53,7 @@ from stsd.access.domain.errors import (
 from stsd.access.domain.passwords import hash_password, verify_password
 from stsd.access.domain.model import (
     DOCUMENT_KINDS,
+    REQUIREMENTS_MAX_CHARS,
     Document,
     Project,
     ProjectMember,
@@ -61,12 +66,17 @@ from stsd.access.domain.model import (
 from stsd.access.service_layer.unit_of_work import AbstractUnitOfWork
 from stsd.access.service_layer.views import (
     DeleteProjectResult,
+    DocumentSummaryView,
     DocumentView,
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
     RemoveProjectMemberResult,
     UserView,
+)
+from stsd.shared.openapi import (
+    InvalidOpenAPISpec,
+    validate_openapi_text,
 )
 
 
@@ -190,8 +200,8 @@ def add_project_version(uow: AbstractUnitOfWork,
     '''AddProjectVersion：添加项目版本及其全部文档。
 
     版本号添加后不可修改，版本本身不可删除；文档之后可以通过
-    ``SetProjectVersionDocument`` / ``RemoveProjectVersionDocument``
-    替换或删除。
+    ``AddProjectVersionDocument`` / ``UpdateProjectVersionDocument`` /
+    ``RemoveProjectVersionDocument`` 各自增删改。
     '''
     _require_actor(command.actor_id)
     proj_ver = _require_text(command.proj_ver, 'proj_ver')
@@ -245,29 +255,53 @@ def replace_project_version_docs(
         return _version_view(version)
 
 
-def set_project_version_document(
+def add_project_version_document(
     uow: AbstractUnitOfWork,
-    command: SetProjectVersionDocument,
+    command: AddProjectVersionDocument,
 ) -> ProjectVersionView:
-    '''SetProjectVersionDocument：替换版本中指定类型的文档。
-
-    版本号本身仍不可修改；同一类型只保留一份文档，用于修正误传的文档。
-    '''
+    '''AddProjectVersionDocument：向版本追加一份新文档。'''
     _require_actor(command.actor_id)
     proj_ver = _require_text(command.proj_ver, 'proj_ver')
     _require_document_kind(command.kind)
-    document = Document(kind=command.kind, text=command.text)
+    document = Document(
+        kind=command.kind, text=command.text, name=command.name
+    )
+    _validate_document_for_write(document)
 
     with uow:
-        _require_project(uow, command.project_id)
-        version = uow.access.get_project_version(
-            command.project_id, proj_ver
+        version = _require_version(uow, command.project_id, proj_ver)
+        _ensure_unique_doc_ids((*version.docs, document))
+        version.docs = (*version.docs, document)
+        uow.access.save(version)
+        uow.commit()
+        return _version_view(version)
+
+
+def update_project_version_document(
+    uow: AbstractUnitOfWork,
+    command: UpdateProjectVersionDocument,
+) -> ProjectVersionView:
+    '''UpdateProjectVersionDocument：按 doc_id 替换单份文档的内容与名称。'''
+    _require_actor(command.actor_id)
+    proj_ver = _require_text(command.proj_ver, 'proj_ver')
+    doc_id = _require_text(command.doc_id, 'doc_id')
+
+    with uow:
+        version = _require_version(uow, command.project_id, proj_ver)
+        index = _document_index(version, command.project_id, doc_id)
+        existing = version.docs[index]
+        name = existing.name if command.name is None else command.name
+        document = Document(
+            kind=existing.kind,
+            text=command.text,
+            doc_id=doc_id,
+            name=name,
         )
-        if version is None:
-            raise ProjectVersionNotFound(command.project_id, proj_ver)
+        _validate_document_for_write(document)
         version.docs = (
+            *version.docs[:index],
             document,
-            *(doc for doc in version.docs if doc.kind != command.kind),
+            *version.docs[index + 1 :],
         )
         uow.access.save(version)
         uow.commit()
@@ -278,24 +312,22 @@ def remove_project_version_document(
     uow: AbstractUnitOfWork,
     command: RemoveProjectVersionDocument,
 ) -> ProjectVersionView:
-    '''RemoveProjectVersionDocument：删除版本中指定类型的全部文档。
+    '''RemoveProjectVersionDocument：按 doc_id 删除单份文档。
 
-    类型不存在时按幂等处理，返回删除后的版本读模型。
+    文档不存在时按幂等处理，返回当前版本读模型。
     '''
     _require_actor(command.actor_id)
     proj_ver = _require_text(command.proj_ver, 'proj_ver')
-    _require_document_kind(command.kind)
+    doc_id = _require_text(command.doc_id, 'doc_id')
 
     with uow:
-        _require_project(uow, command.project_id)
-        version = uow.access.get_project_version(
-            command.project_id, proj_ver
+        version = _require_version(uow, command.project_id, proj_ver)
+        remaining = tuple(
+            doc for doc in version.docs if doc.doc_id != doc_id
         )
-        if version is None:
-            raise ProjectVersionNotFound(command.project_id, proj_ver)
-        version.docs = tuple(
-            doc for doc in version.docs if doc.kind != command.kind
-        )
+        if len(remaining) == len(version.docs):
+            return _version_view(version)
+        version.docs = remaining
         uow.access.save(version)
         uow.commit()
         return _version_view(version)
@@ -424,6 +456,28 @@ def get_project_version(uow: AbstractUnitOfWork,
         return _version_view(version)
 
 
+def list_project_version_documents(
+    uow: AbstractUnitOfWork,
+    query: ListProjectVersionDocuments,
+) -> list[DocumentSummaryView]:
+    '''list_project_version_documents：返回文档目录（不含正文）。'''
+    with uow:
+        version = _require_version(uow, query.project_id, query.proj_ver)
+        return [_document_summary(doc) for doc in version.docs]
+
+
+def get_project_version_document(
+    uow: AbstractUnitOfWork,
+    query: GetProjectVersionDocument,
+) -> DocumentView:
+    '''get_project_version_document：按 doc_id 读取单份文档。'''
+    doc_id = _require_text(query.doc_id, 'doc_id')
+    with uow:
+        version = _require_version(uow, query.project_id, query.proj_ver)
+        index = _document_index(version, query.project_id, doc_id)
+        return _document_view(version.docs[index])
+
+
 # ---------------------------------------------------------------------------
 # 内部辅助
 # ---------------------------------------------------------------------------
@@ -460,6 +514,57 @@ def _normalize_web_config(web_config: Mapping[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def _validate_document_for_write(document: Document) -> None:
+    '''写命令入口的文档校验：长度上限与 OpenAPI 骨架。
+
+    只在写入路径调用；历史存量数据反序列化时不跑这段，避免脏数据把
+    读接口带崩。
+    '''
+    if document.kind == 'requirements' and len(document.text) > (
+        REQUIREMENTS_MAX_CHARS
+    ):
+        raise InvalidArgument(
+            'requirements document exceeds maximum length of '
+            f'{REQUIREMENTS_MAX_CHARS} characters'
+        )
+    if document.kind == 'openapi':
+        try:
+            validate_openapi_text(document.text)
+        except InvalidOpenAPISpec as exc:
+            raise InvalidArgument(
+                f'invalid openapi document: {exc}'
+            ) from exc
+
+
+def _ensure_unique_doc_ids(documents: Sequence[Document]) -> None:
+    seen: set[str] = set()
+    for document in documents:
+        if document.doc_id in seen:
+            raise InvalidArgument(
+                f'duplicate document doc_id {document.doc_id!r}'
+            )
+        seen.add(document.doc_id)
+
+
+def _require_version(
+    uow: AbstractUnitOfWork, project_id: str, proj_ver: str
+) -> ProjectVersion:
+    _require_project(uow, project_id)
+    version = uow.access.get_project_version(project_id, proj_ver)
+    if version is None:
+        raise ProjectVersionNotFound(project_id, proj_ver)
+    return version
+
+
+def _document_index(
+    version: ProjectVersion, project_id: str, doc_id: str
+) -> int:
+    for index, document in enumerate(version.docs):
+        if document.doc_id == doc_id:
+            return index
+    raise DocumentNotFound(project_id, version.proj_ver, doc_id)
+
+
 def _require_document_kind(kind: str) -> None:
     if kind not in DOCUMENT_KINDS:
         raise InvalidArgument(
@@ -474,7 +579,9 @@ def _normalize_docs(docs: Sequence[Document]) -> tuple[Document, ...]:
     for doc in docs:
         if not isinstance(doc, Document):
             raise InvalidArgument('each document must be a Document')
+        _validate_document_for_write(doc)
         normalized.append(doc)
+    _ensure_unique_doc_ids(normalized)
     return tuple(normalized)
 
 
@@ -506,7 +613,24 @@ def _version_view(version: ProjectVersion) -> ProjectVersionView:
     return ProjectVersionView(
         project_id=version.project_id,
         proj_ver=version.proj_ver,
-        docs=tuple(DocumentView(kind=doc.kind, text=doc.text)
-                   for doc in version.docs),
+        docs=tuple(_document_view(doc) for doc in version.docs),
         created_at=version.created_at,
+    )
+
+
+def _document_view(document: Document) -> DocumentView:
+    return DocumentView(
+        doc_id=document.doc_id,
+        name=document.name,
+        kind=document.kind,
+        text=document.text,
+    )
+
+
+def _document_summary(document: Document) -> DocumentSummaryView:
+    return DocumentSummaryView(
+        doc_id=document.doc_id,
+        name=document.name,
+        kind=document.kind,
+        char_count=len(document.text),
     )

@@ -53,10 +53,12 @@ class UpdateProjectRequest(RequestBody):
 
 
 class DocumentRequest(RequestBody):
-    '''项目版本附带的一份文档。'''
+    '''项目版本附带的一份文档；``doc_id`` 只在整批替换时用于保留原标识。'''
 
     kind: DocumentKind
     text: str
+    doc_id: str | None = None
+    name: str = ''
 
 
 class AddProjectVersionRequest(RequestBody):
@@ -72,10 +74,19 @@ class ReplaceProjectVersionDocsRequest(RequestBody):
     docs: list[DocumentRequest] = Field(default_factory=list)
 
 
-class SetProjectVersionDocumentRequest(RequestBody):
-    '''替换项目版本中指定类型（路径参数 ``kind``）的文档。'''
+class AddProjectVersionDocumentRequest(RequestBody):
+    '''向版本追加一份文档。'''
+
+    kind: DocumentKind
+    text: str
+    name: str = ''
+
+
+class UpdateProjectVersionDocumentRequest(RequestBody):
+    '''按 doc_id 更新一份文档；``name`` 省略时保留原名称。'''
 
     text: str
+    name: str | None = None
 
 
 class AddProjectMemberRequest(RequestBody):

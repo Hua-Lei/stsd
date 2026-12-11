@@ -15,11 +15,20 @@ export interface DocumentAsset {
   name: string
   text: string
 }
+export type VersionDocumentKind = 'requirements' | 'openapi'
+export interface VersionDocument {
+  docId: string
+  name: string
+  kind: VersionDocumentKind
+  text: string
+}
 export interface ProjectVersion {
   id: string
   createdAt: string
   requirements: DocumentAsset[]
   openapi: JsonObject
+  /** 后端版本的完整文档列表；本地示例项目为空。 */
+  documents?: VersionDocument[]
 }
 /** 项目概览当前查看的版本；两个文档面板可单独回看历史版本。 */
 export interface ProjectVersionSelection {

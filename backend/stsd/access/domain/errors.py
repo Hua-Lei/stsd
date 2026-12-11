@@ -69,6 +69,23 @@ class ProjectVersionNotFound(AccessError):
         )
 
 
+class DocumentNotFound(AccessError):
+    '''项目版本下不存在指定 doc_id 的文档。'''
+
+    code = 'DOCUMENT_NOT_FOUND'
+
+    def __init__(
+        self, project_id: str, proj_ver: str, doc_id: str
+    ) -> None:
+        self.project_id = project_id
+        self.proj_ver = proj_ver
+        self.doc_id = doc_id
+        super().__init__(
+            f'document {doc_id!r} not found in version {proj_ver!r} '
+            f'of project {project_id!r}'
+        )
+
+
 class DuplicateProjectVersion(AccessError):
     '''同一项目内 ``proj_ver`` 唯一，重复添加时报错。'''
 

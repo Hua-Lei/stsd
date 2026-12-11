@@ -13,12 +13,9 @@
 # Bug
 
 - [x] task创建时后端处理对应将{version}硬编码成v{version}.0
-- [ ] OpenAPI按照字符硬截断  
-建议：增加结构化的 只读 TOOL CALL  
-如  
-1.list_openapi_endpoints(proj_ver)（返回接口路径、方法、摘要列表）  
-2.get_openapi_endpoint(proj_ver, method, path)（只返回该接口定义及其递归展开的 $ref Schema）。  
-让 Agent 按需精准读取，而不是一口吞下被截断的全文。
+- [x] OpenAPI按照字符硬截断  
+已对access文档管理部分进行重构（通过doc_id做CRUD）  
+另外在agent的TOOL CALL中将openapi读取拆分成两步的读取工具：list概要 —— 展开具体的某项
 
 
 

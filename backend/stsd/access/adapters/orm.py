@@ -48,22 +48,42 @@ class UTCDateTime(TypeDecorator):
 
 
 class DocumentsJSON(TypeDecorator):
-    '''项目版本的文档列表：值对象元组整体存成一列 JSON。'''
+    '''项目版本的文档列表：值对象元组整体存成一列 JSON。
+
+    反序列化兼容没有 ``doc_id`` / ``name`` 的旧数据：按稳定规则补
+    ``legacy-{index}`` 与 ``kind``；写入校验只在服务层命令入口执行，
+    历史超长/不规范文本不会被读库打断。
+    '''
 
     impl = Text
     cache_ok = True
 
     def process_bind_param(self, value: tuple[Document, ...] | None, dialect):
         return json.dumps(
-            [{'kind': doc.kind, 'text': doc.text} for doc in value or ()],
+            [
+                {
+                    'doc_id': doc.doc_id,
+                    'name': doc.name,
+                    'kind': doc.kind,
+                    'text': doc.text,
+                }
+                for doc in value or ()
+            ],
             ensure_ascii=False,
         )
 
     def process_result_value(self, value: str | None, dialect):
-        return tuple(
-            Document(doc['kind'], doc['text'])
-            for doc in json.loads(value or '[]')
-        )
+        documents: list[Document] = []
+        for index, doc in enumerate(json.loads(value or '[]')):
+            documents.append(
+                Document(
+                    kind=doc['kind'],
+                    text=doc['text'],
+                    doc_id=doc.get('doc_id') or f'legacy-{index}',
+                    name=doc.get('name') or '',
+                )
+            )
+        return tuple(documents)
 
 
 class WebConfigJSON(TypeDecorator):

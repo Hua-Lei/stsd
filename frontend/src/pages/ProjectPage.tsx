@@ -48,15 +48,19 @@ import {
   type ProjectMemberView,
 } from '../features/access/api'
 import { ApiError } from '../api/http'
+import VersionDocumentsManager from '../components/VersionDocumentsManager'
+import {
+  parseOpenapiText,
+  REQUIREMENTS_MAX_CHARS,
+} from '../features/access/documents'
 import { getFullLibraryTree } from '../features/library/api'
 import type { FullLibraryTreeNode } from '../features/library/types'
 import { listTasks } from '../features/task/api'
 import { loadProjectRuns } from '../features/task/sync'
-import type { DocumentView } from '../features/access/api'
 import {
   addBackendProjectVersion,
-  replaceBackendVersionDocuments,
   updateBackendProject,
+  versionFromBackend,
 } from '../features/access/projects'
 function emptyOpenapi(projectName: string, version: string): JsonObject {
   return {
@@ -83,8 +87,10 @@ function apiEntries(document: JsonObject) {
       .map(([method, operation]) => ({ path, method: method.toUpperCase(), operation })),
   )
 }
-function versionDocuments(version: ProjectVersion): DocumentView[] {
-  const docs: DocumentView[] = version.requirements.map((doc) => ({
+type LocalDocument = { kind: 'requirements' | 'openapi'; text: string }
+
+function versionDocuments(version: ProjectVersion): LocalDocument[] {
+  const docs: LocalDocument[] = version.requirements.map((doc) => ({
     kind: 'requirements',
     text: doc.text,
   }))
@@ -92,26 +98,6 @@ function versionDocuments(version: ProjectVersion): DocumentView[] {
     docs.push({ kind: 'openapi', text: JSON.stringify(version.openapi) })
   }
   return docs
-}
-function parseOpenapiText(text: string): JsonObject {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    throw new Error('接口文档不是有效的 JSON')
-  }
-  if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    Array.isArray(parsed) ||
-    !('paths' in parsed) ||
-    typeof parsed.paths !== 'object' ||
-    !parsed.paths ||
-    Array.isArray(parsed.paths)
-  ) {
-    throw new Error('需要包含 paths 对象的 OpenAPI 文档')
-  }
-  return parsed as JsonObject
 }
 interface Props {
   project: ProjectWorkspace
@@ -319,39 +305,27 @@ export default function ProjectPage({
       versions: project.versions.map((entry) => (entry.id === id ? next : entry)),
     })
   }
-  async function deleteSelectedDocuments() {
+  function deleteSelectedDocuments() {
     if (!modalVersion || !selectedDocs.length) return
-    const remaining = modalDocuments.filter((_, index) => !selectedDocs.includes(String(index)))
-    setDocBusy(true)
-    try {
-      if (backend) {
-        onChange(await replaceBackendVersionDocuments(project, modalVersion.id, remaining, actorId))
-      } else {
-        const removed = new Set(selectedDocs)
-        let requirementsIndex = 0
-        const requirements = modalVersion.requirements.filter(() => {
-          const keep = !removed.has(String(requirementsIndex))
-          requirementsIndex += 1
-          return keep
-        })
-        const openapiIndex = modalVersion.requirements.length
-        const removeOpenapi =
-          removed.has(String(openapiIndex)) && apiEntries(modalVersion.openapi).length > 0
-        replaceVersion(modalVersion.id, {
-          ...modalVersion,
-          requirements,
-          openapi: removeOpenapi
-            ? emptyOpenapi(project.name, modalVersion.id)
-            : modalVersion.openapi,
-        })
-      }
-      setSelectedDocs([])
-      void message.success('已删除选中的文档')
-    } catch (error) {
-      void message.error(error instanceof Error ? error.message : '删除文档失败')
-    } finally {
-      setDocBusy(false)
-    }
+    const removed = new Set(selectedDocs)
+    let requirementsIndex = 0
+    const requirements = modalVersion.requirements.filter(() => {
+      const keep = !removed.has(String(requirementsIndex))
+      requirementsIndex += 1
+      return keep
+    })
+    const openapiIndex = modalVersion.requirements.length
+    const removeOpenapi =
+      removed.has(String(openapiIndex)) && apiEntries(modalVersion.openapi).length > 0
+    replaceVersion(modalVersion.id, {
+      ...modalVersion,
+      requirements,
+      openapi: removeOpenapi
+        ? emptyOpenapi(project.name, modalVersion.id)
+        : modalVersion.openapi,
+    })
+    setSelectedDocs([])
+    void message.success('已删除选中的文档')
   }
   const entries = apiEntries(api.openapi).filter(
     (e) =>
@@ -850,37 +824,21 @@ export default function ProjectPage({
             const nextName = name.trim()
             const requirementText = requirements?.trim()
             const openapiText = openapi?.trim()
-            let nextDocs: DocumentView[] | null = null
             let parsedOpenapi: JsonObject | null = null
-            if (modalVersion && (requirementText || openapiText)) {
-              nextDocs = versionDocuments(modalVersion)
-              if (requirementText) {
-                nextDocs.push({ kind: 'requirements', text: requirementText })
-              }
-              if (openapiText) {
-                try {
-                  parsedOpenapi = parseOpenapiText(openapiText)
-                } catch (error) {
-                  void message.error(error instanceof Error ? error.message : '接口文档无效')
-                  return
-                }
-                nextDocs = nextDocs.filter((doc) => doc.kind !== 'openapi')
-                nextDocs.push({ kind: 'openapi', text: openapiText })
+            if (!backend && openapiText) {
+              try {
+                parsedOpenapi = parseOpenapiText(openapiText)
+              } catch (error) {
+                void message.error(error instanceof Error ? error.message : '接口文档无效')
+                return
               }
             }
             setDocBusy(true)
             try {
               if (backend) {
-                let saved = await updateBackendProject(project, nextName, baseUrl, actorId)
-                if (nextDocs && modalVersion) {
-                  saved = await replaceBackendVersionDocuments(
-                    saved,
-                    modalVersion.id,
-                    nextDocs,
-                    actorId,
-                  )
-                }
-                onChange(saved)
+                // 后端版本的文档由 VersionDocumentsManager 按 doc_id 独立管理，
+                // 这里只保存项目元数据。
+                onChange(await updateBackendProject(project, nextName, baseUrl, actorId))
               } else {
                 onChange({
                   ...project,
@@ -940,7 +898,15 @@ export default function ProjectPage({
           >
             <Input />
           </Form.Item>
-          {modalVersion && (
+          {modalVersion && backend && (
+            <VersionDocumentsManager
+              project={project}
+              version={modalVersion}
+              actorId={actorId}
+              onChange={onChange}
+            />
+          )}
+          {modalVersion && !backend && (
             <div className="document-manage">
               <h4>文档管理（当前版本 {modalVersion.id}）</h4>
               <p className="muted">
@@ -989,6 +955,8 @@ export default function ProjectPage({
               <Form.Item name="requirements" label="需求文档（可选）">
                 <Input.TextArea
                   rows={4}
+                  showCount
+                  maxLength={REQUIREMENTS_MAX_CHARS}
                   placeholder="粘贴 Markdown 或文本，保存后追加为当前版本的一份需求文档"
                 />
               </Form.Item>
@@ -1104,10 +1072,13 @@ export default function ProjectPage({
               createdAt: now(),
               requirements: nextRequirements,
               openapi: nextOpenapi,
+              documents: undefined,
             }
+            let created: ProjectVersion = next
             if (backend) {
               try {
-                await addBackendProjectVersion(project, nextName, next, actorId)
+                const view = await addBackendProjectVersion(project, nextName, next, actorId)
+                created = versionFromBackend(view, project.name)
               } catch (error) {
                 void message.error(error instanceof Error ? error.message : '版本创建失败')
                 return
@@ -1115,7 +1086,7 @@ export default function ProjectPage({
             }
             onChange({
               ...project,
-              versions: [next, ...project.versions],
+              versions: [created, ...project.versions],
               library: {
                 ...project.library,
                 project: {
@@ -1128,9 +1099,9 @@ export default function ProjectPage({
               },
             })
             onVersionSelection({
-              current: next.id,
-              requirements: next.id,
-              api: next.id,
+              current: created.id,
+              requirements: created.id,
+              api: created.id,
             })
             setNewVersion(false)
             void message.success('已创建新的文档版本')
@@ -1161,6 +1132,8 @@ export default function ProjectPage({
           <Form.Item name="requirements" label="需求文档（可选）">
             <Input.TextArea
               rows={4}
+              showCount
+              maxLength={REQUIREMENTS_MAX_CHARS}
               placeholder="粘贴 Markdown 或文本，作为当前版本独立的需求文档"
             />
           </Form.Item>

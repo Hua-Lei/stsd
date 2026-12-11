@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.access.command import (
     AddProjectVersion,
+    AddProjectVersionDocument,
     AddUserToProject,
     AuthenticateUser,
     CreateProject,
@@ -28,16 +29,19 @@ from stsd.access.command import (
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
+    GetProjectVersionDocument,
     GetUserProjects,
+    ListProjectVersionDocuments,
     ListProjectVersions,
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
     ReplaceProjectVersionDocs,
-    SetProjectVersionDocument,
     UpdateProject,
+    UpdateProjectVersionDocument,
 )
 from stsd.access.service_layer.service import (
     add_project_version,
+    add_project_version_document,
     add_user_to_project,
     authenticate_user,
     create_project,
@@ -46,13 +50,15 @@ from stsd.access.service_layer.service import (
     get_project,
     get_project_members,
     get_project_version,
+    get_project_version_document,
     get_user_projects,
+    list_project_version_documents,
     list_project_versions,
     remove_project_version_document,
     remove_user_from_project,
     replace_project_version_docs,
-    set_project_version_document,
     update_project,
+    update_project_version_document,
 )
 from stsd.access.service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -60,6 +66,8 @@ from stsd.access.service_layer.unit_of_work import (
 )
 from stsd.access.service_layer.views import (
     DeleteProjectResult,
+    DocumentSummaryView,
+    DocumentView,
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
@@ -82,14 +90,23 @@ class AccessApp:
     update_project: Callable[[UpdateProject], ProjectView]
     delete_project: Callable[[DeleteProject], DeleteProjectResult]
     add_project_version: Callable[[AddProjectVersion], ProjectVersionView]
+    add_project_version_document: Callable[
+        [AddProjectVersionDocument], ProjectVersionView
+    ]
+    update_project_version_document: Callable[
+        [UpdateProjectVersionDocument], ProjectVersionView
+    ]
     replace_project_version_docs: Callable[
         [ReplaceProjectVersionDocs], ProjectVersionView
     ]
-    set_project_version_document: Callable[
-        [SetProjectVersionDocument], ProjectVersionView
-    ]
     remove_project_version_document: Callable[
         [RemoveProjectVersionDocument], ProjectVersionView
+    ]
+    list_project_version_documents: Callable[
+        [ListProjectVersionDocuments], list[DocumentSummaryView]
+    ]
+    get_project_version_document: Callable[
+        [GetProjectVersionDocument], DocumentView
     ]
     add_user_to_project: Callable[[AddUserToProject], ProjectMemberView]
     remove_user_from_project: Callable[
@@ -129,10 +146,13 @@ def build_access_app(
         update_project=bind(update_project),
         delete_project=bind(delete_project),
         add_project_version=bind(add_project_version),
+        add_project_version_document=bind(add_project_version_document),
+        update_project_version_document=bind(
+            update_project_version_document
+        ),
         replace_project_version_docs=bind(
             replace_project_version_docs
         ),
-        set_project_version_document=bind(set_project_version_document),
         remove_project_version_document=bind(
             remove_project_version_document
         ),
@@ -142,5 +162,11 @@ def build_access_app(
         get_project=bind(get_project),
         get_project_members=bind(get_project_members),
         list_project_versions=bind(list_project_versions),
+        list_project_version_documents=bind(
+            list_project_version_documents
+        ),
         get_project_version=bind(get_project_version),
+        get_project_version_document=bind(
+            get_project_version_document
+        ),
     )

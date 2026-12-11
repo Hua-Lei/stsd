@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from stsd.access import (
     AddProjectVersion,
+    AddProjectVersionDocument,
     AddUserToProject,
     AuthenticateUser,
     CreateProject,
@@ -13,11 +14,14 @@ from stsd.access import (
     DeleteProject,
     DeleteProjectResult,
     Document,
-    DocumentKind,
+    DocumentSummaryView,
+    DocumentView,
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
+    GetProjectVersionDocument,
     GetUserProjects,
+    ListProjectVersionDocuments,
     ListProjectVersions,
     ProjectMemberView,
     ProjectVersionView,
@@ -26,8 +30,8 @@ from stsd.access import (
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
     ReplaceProjectVersionDocs,
-    SetProjectVersionDocument,
     UpdateProject,
+    UpdateProjectVersionDocument,
     UserInfo,
     UserView,
 )
@@ -35,18 +39,32 @@ from stsd.api.deps import ActorDep, ContextDep
 from stsd.api.schemas import (
     ERROR_RESPONSES,
     AddProjectMemberRequest,
+    AddProjectVersionDocumentRequest,
     AddProjectVersionRequest,
     CreateProjectRequest,
     CreateUserRequest,
+    DocumentRequest,
     LoginRequest,
     ReplaceProjectVersionDocsRequest,
-    SetProjectVersionDocumentRequest,
     UpdateProjectRequest,
+    UpdateProjectVersionDocumentRequest,
 )
 
 router = APIRouter(
     prefix='/api', tags=['access'], responses=ERROR_RESPONSES
 )
+
+
+def _document(payload: DocumentRequest) -> Document:
+    '''把请求里的文档形状转成领域值对象；省略 doc_id 时由领域层生成。'''
+
+    kind = payload.kind
+    text = payload.text
+    name = payload.name
+    doc_id = getattr(payload, 'doc_id', None)
+    if doc_id:
+        return Document(kind=kind, text=text, doc_id=doc_id, name=name)
+    return Document(kind=kind, text=text, name=name)
 
 
 @router.post('/users', status_code=201)
@@ -195,10 +213,7 @@ def add_project_version(
             actor_id=actor,
             project_id=project_id,
             proj_ver=payload.proj_ver,
-            docs=[
-                Document(kind=document.kind, text=document.text)
-                for document in payload.docs
-            ],
+            docs=[_document(document) for document in payload.docs],
         )
     )
 
@@ -211,6 +226,42 @@ def get_project_version(
 ) -> ProjectVersionView:
     return context.access.get_project_version(
         GetProjectVersion(project_id=project_id, proj_ver=proj_ver)
+    )
+
+
+@router.get(
+    '/projects/{project_id}/versions/{proj_ver}/documents',
+)
+def list_project_version_documents(
+    project_id: str,
+    proj_ver: str,
+    context: ContextDep,
+) -> list[DocumentSummaryView]:
+    return context.access.list_project_version_documents(
+        ListProjectVersionDocuments(project_id=project_id, proj_ver=proj_ver)
+    )
+
+
+@router.post(
+    '/projects/{project_id}/versions/{proj_ver}/documents',
+    status_code=201,
+)
+def add_project_version_document(
+    project_id: str,
+    proj_ver: str,
+    payload: AddProjectVersionDocumentRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectVersionView:
+    return context.access.add_project_version_document(
+        AddProjectVersionDocument(
+            actor_id=actor,
+            project_id=project_id,
+            proj_ver=proj_ver,
+            kind=payload.kind,
+            text=payload.text,
+            name=payload.name,
+        )
     )
 
 
@@ -229,43 +280,57 @@ def replace_project_version_docs(
             actor_id=actor,
             project_id=project_id,
             proj_ver=proj_ver,
-            docs=[
-                Document(kind=document.kind, text=document.text)
-                for document in payload.docs
-            ],
+            docs=[_document(document) for document in payload.docs],
+        )
+    )
+
+
+@router.get(
+    '/projects/{project_id}/versions/{proj_ver}/documents/{doc_id}',
+)
+def get_project_version_document(
+    project_id: str,
+    proj_ver: str,
+    doc_id: str,
+    context: ContextDep,
+) -> DocumentView:
+    return context.access.get_project_version_document(
+        GetProjectVersionDocument(
+            project_id=project_id, proj_ver=proj_ver, doc_id=doc_id
         )
     )
 
 
 @router.put(
-    '/projects/{project_id}/versions/{proj_ver}/documents/{kind}',
+    '/projects/{project_id}/versions/{proj_ver}/documents/{doc_id}',
 )
-def set_project_version_document(
+def update_project_version_document(
     project_id: str,
     proj_ver: str,
-    kind: DocumentKind,
-    payload: SetProjectVersionDocumentRequest,
+    doc_id: str,
+    payload: UpdateProjectVersionDocumentRequest,
     context: ContextDep,
     actor: ActorDep,
 ) -> ProjectVersionView:
-    return context.access.set_project_version_document(
-        SetProjectVersionDocument(
+    return context.access.update_project_version_document(
+        UpdateProjectVersionDocument(
             actor_id=actor,
             project_id=project_id,
             proj_ver=proj_ver,
-            kind=kind,
+            doc_id=doc_id,
             text=payload.text,
+            name=payload.name,
         )
     )
 
 
 @router.delete(
-    '/projects/{project_id}/versions/{proj_ver}/documents/{kind}',
+    '/projects/{project_id}/versions/{proj_ver}/documents/{doc_id}',
 )
 def remove_project_version_document(
     project_id: str,
     proj_ver: str,
-    kind: DocumentKind,
+    doc_id: str,
     context: ContextDep,
     actor: ActorDep,
 ) -> ProjectVersionView:
@@ -274,6 +339,6 @@ def remove_project_version_document(
             actor_id=actor,
             project_id=project_id,
             proj_ver=proj_ver,
-            kind=kind,
+            doc_id=doc_id,
         )
     )

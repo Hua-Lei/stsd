@@ -17,7 +17,7 @@
 
 Agent 自己定义只读端口与用例库写端口，具体适配在 `stsd.integration` 中实现：
 
-*   `ProjectContextReader`：向 Access 读取项目信息、版本列表及指定版本的文档（`requirements`、`openapi`）。
+*   `ProjectContextReader`：向 Access 读取项目信息、版本列表、版本文档目录与单份文档（按 `doc_id`），供文档目录与 OpenAPI 工具使用。
 *   `LibraryReader`：向用例库读取目录树（`get_section_tree`）、修订详情（`get_testpoint_detail`）与实现文件（`get_implementation_files`）。
 *   `RunReader`：向结果系统读取任务执行记录（`list_runs`、`get_run`）。
 *   `LibraryWriter`：仅在 `ApproveOperation` 时调用，向用例库执行创建目录、新增测试点、修订测试点或设置草稿实现。

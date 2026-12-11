@@ -51,8 +51,20 @@ class DeleteProjectResult:
 
 @dataclass(frozen=True)
 class DocumentView:
+    doc_id: str
+    name: str
     kind: DocumentKind
     text: str
+
+
+@dataclass(frozen=True)
+class DocumentSummaryView:
+    '''文档目录项：不含正文，只给字数。'''
+
+    doc_id: str
+    name: str
+    kind: DocumentKind
+    char_count: int
 
 
 @dataclass(frozen=True)

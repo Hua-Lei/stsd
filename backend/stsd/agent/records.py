@@ -13,6 +13,7 @@ from typing import Literal
 from stsd.shared.implementation import Implementation
 
 SectionNodeType = Literal['section', 'testpoint']
+ProjectDocumentKind = Literal['requirements', 'openapi']
 
 
 @dataclass(frozen=True)
@@ -27,8 +28,33 @@ class ProjectInfo:
 class ProjectDocument:
     '''项目版本附带的一份文档。'''
 
-    kind: str
+    doc_id: str
+    name: str
+    kind: ProjectDocumentKind
     text: str
+
+
+@dataclass(frozen=True)
+class ProjectDocumentSummary:
+    '''文档目录项：不含正文，只给字数。'''
+
+    doc_id: str
+    name: str
+    kind: ProjectDocumentKind
+    char_count: int
+
+
+@dataclass(frozen=True)
+class DocumentLookupResult:
+    '''按 doc_id 读取文档的结果。
+
+    区分“版本不存在”“文档不存在”与“读到文档”：``version_exists`` 为
+    False 时由调用方折叠成 ``PROJECT_VERSION_NOT_FOUND``；为 True 且
+    ``document`` 为 None 表示版本存在但该 doc_id 没有文档。
+    '''
+
+    version_exists: bool
+    document: ProjectDocument | None = None
 
 
 @dataclass(frozen=True)

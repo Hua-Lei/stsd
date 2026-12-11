@@ -1,16 +1,22 @@
 import type { LibraryData } from '../../types/library'
-import type { Account, ProjectVersion, ProjectWorkspace } from '../../types/platform'
+import type {
+  Account,
+  ProjectVersion,
+  ProjectWorkspace,
+  VersionDocument,
+} from '../../types/platform'
 import {
   addProjectVersion,
+  addProjectVersionDocument,
   createProject,
   deleteProject,
   getProjectVersion,
   listProjectVersions,
   listUserProjects,
   removeProjectVersionDocument,
-  replaceProjectVersionDocuments,
-  setProjectVersionDocument,
   updateProject,
+  updateProjectVersionDocument,
+  type DocumentInput,
   type DocumentView,
   type ProjectVersionView,
   type ProjectView,
@@ -57,15 +63,20 @@ function openapiDocument(text: string, projectName: string, version: string) {
   }
 }
 
-function versionFromBackend(view: ProjectVersionView, projectName: string): ProjectVersion {
-  const requirements = view.docs
+export function versionFromBackend(
+  view: ProjectVersionView,
+  projectName: string,
+): ProjectVersion {
+  const documents: VersionDocument[] = view.docs.map((doc, index) => ({
+    docId: doc.doc_id,
+    name: doc.name || documentName(doc.kind, doc.text, projectName, view.proj_ver, index),
+    kind: doc.kind,
+    text: doc.text,
+  }))
+  const requirements = documents
     .filter((doc) => doc.kind === 'requirements')
-    .map((doc, index) => ({
-      id: crypto.randomUUID(),
-      name: documentName(doc.kind, doc.text, projectName, view.proj_ver, index),
-      text: doc.text,
-    }))
-  const apiDoc = view.docs.find((doc) => doc.kind === 'openapi')
+    .map((doc) => ({ id: doc.docId, name: doc.name, text: doc.text }))
+  const apiDoc = documents.find((doc) => doc.kind === 'openapi')
   return {
     id: view.proj_ver,
     createdAt: localTime(view.created_at),
@@ -73,6 +84,7 @@ function versionFromBackend(view: ProjectVersionView, projectName: string): Proj
     openapi: apiDoc
       ? openapiDocument(apiDoc.text, projectName, view.proj_ver)
       : openapiDocument('', projectName, view.proj_ver),
+    documents,
   }
 }
 
@@ -120,10 +132,18 @@ function projectFromBackend(
   }
 }
 
-export function backendDocuments(version: ProjectVersion): DocumentView[] {
+export function backendDocuments(version: ProjectVersion): DocumentInput[] {
+  if (version.documents?.length)
+    return version.documents.map((doc) => ({
+      doc_id: doc.docId,
+      name: doc.name,
+      kind: doc.kind,
+      text: doc.text,
+    }))
   return [
     ...version.requirements.map((doc) => ({
       kind: 'requirements' as const,
+      name: doc.name,
       text: doc.text,
     })),
     {
@@ -212,33 +232,39 @@ function replaceBackendVersion(
   }
 }
 
-export async function setBackendVersionDocument(
+export async function addBackendVersionDocument(
   project: ProjectWorkspace,
   version: string,
-  kind: DocumentView['kind'],
-  text: string,
+  document: { kind: DocumentView['kind']; name: string; text: string },
   actorId: string,
 ): Promise<ProjectWorkspace> {
-  const view = await setProjectVersionDocument(project.id, version, kind, text, actorId)
+  const view = await addProjectVersionDocument(project.id, version, document, actorId)
   return replaceBackendVersion(project, view)
 }
 
-export async function replaceBackendVersionDocuments(
+export async function updateBackendVersionDocument(
   project: ProjectWorkspace,
   version: string,
-  docs: DocumentView[],
+  docId: string,
+  patch: { text: string; name?: string },
   actorId: string,
 ): Promise<ProjectWorkspace> {
-  const view = await replaceProjectVersionDocuments(project.id, version, docs, actorId)
+  const view = await updateProjectVersionDocument(
+    project.id,
+    version,
+    docId,
+    patch,
+    actorId,
+  )
   return replaceBackendVersion(project, view)
 }
 
 export async function removeBackendVersionDocument(
   project: ProjectWorkspace,
   version: string,
-  kind: DocumentView['kind'],
+  docId: string,
   actorId: string,
 ): Promise<ProjectWorkspace> {
-  const view = await removeProjectVersionDocument(project.id, version, kind, actorId)
+  const view = await removeProjectVersionDocument(project.id, version, docId, actorId)
   return replaceBackendVersion(project, view)
 }

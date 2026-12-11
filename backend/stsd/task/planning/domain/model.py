@@ -16,7 +16,6 @@ from typing import Self
 
 from ...common import new_id, utc_now
 from .errors import DuplicateItem, EmptyTask, InvalidArgument, TaskLocked
-from .versioning import normalize_software_version
 
 
 class Status(StrEnum):
@@ -24,17 +23,15 @@ class Status(StrEnum):
     LOCKED = "LOCKED"
 
 
-def normalize_project_version(value: object) -> str:
-    """项目版本必填，规范化为 ``v0.1`` 形式的字符串。"""
+def require_project_version(value: object) -> str:
+    """项目版本必填，原样使用 Access 保存的版本标识。"""
 
-    if value is None:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise InvalidArgument("项目版本必须是字符串或整数")
+    text = str(value).strip()
+    if not text:
         raise InvalidArgument("项目版本不能为空")
-    try:
-        return normalize_software_version(value)
-    except ValueError as exc:
-        raise InvalidArgument(
-            "项目版本必须形如 v0.1、v0.9 或 v0.10"
-        ) from exc
+    return text
 
 
 def normalize_title(value: object) -> str | None:
@@ -107,7 +104,7 @@ class Task:
         return cls(
             task_id=task_id or new_id("task"),
             project_id=project_id,
-            project_version=normalize_project_version(project_version),
+            project_version=require_project_version(project_version),
             title=normalize_title(title),
             status=Status.DRAFT,
             rev=0,

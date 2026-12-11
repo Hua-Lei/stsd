@@ -29,7 +29,7 @@ from ..domain.errors import (
     TaskNotLocked,
     TaskNotFound,
 )
-from ..domain.model import Status, Task, normalize_project_version
+from ..domain.model import Status, Task, require_project_version
 from ..ports import ProjectVersionLookup
 from . import views
 from .unit_of_work import AbstractUnitOfWork
@@ -45,7 +45,7 @@ def create_task(
 ) -> views.CreateTaskResult:
     """创建 DRAFT 任务；先向 Access 确认项目版本存在。"""
 
-    project_version = normalize_project_version(command.project_version)
+    project_version = require_project_version(command.project_version)
     if not project_versions.project_version_exists(
         command.project_id, project_version
     ):

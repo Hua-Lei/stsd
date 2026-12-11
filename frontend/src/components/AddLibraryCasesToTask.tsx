@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, App, Button, Empty, Modal, Select, Spin } from 'antd'
 import { addTaskItems, listTasks } from '../features/task/api'
 import type { AddItemsResult, TaskSummary } from '../features/task/types'
 import type { TestPointTreeNode } from '../features/library/types'
+import RevisionPinPicker from './RevisionPinPicker'
 
 export default function AddLibraryCasesToTask({
   projectId,
@@ -23,6 +24,15 @@ export default function AddLibraryCasesToTask({
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [result, setResult] = useState<AddItemsResult | null>(null)
+  const [pins, setPins] = useState<Record<string, number>>({})
+  const pinTargets = useMemo(
+    () =>
+      (selection ?? []).map((point) => ({
+        id: point.node_id,
+        name: point.name,
+      })),
+    [selection],
+  )
   const lock = useRef(false)
   const open = selection !== null
   useEffect(() => {
@@ -68,6 +78,7 @@ export default function AddLibraryCasesToTask({
         projectId,
         taskId,
         selection.map((point) => point.node_id),
+        pins,
         { actorId },
       )
       if (receipt.task_id !== taskId) throw new Error('任务回执与所选任务不一致。')
@@ -85,11 +96,13 @@ export default function AddLibraryCasesToTask({
       <Modal
         title="将所选用例加入已有任务"
         open={open}
-        width={660}
+        width={720}
         okText="确认加入任务"
         cancelText="关闭"
         confirmLoading={saving}
-        okButtonProps={{ disabled: loading || !taskId || result !== null }}
+        okButtonProps={{
+          disabled: loading || !taskId || result !== null,
+        }}
         cancelButtonProps={{ disabled: saving }}
         closable={!saving}
         maskClosable={!saving}
@@ -101,8 +114,8 @@ export default function AddLibraryCasesToTask({
         <Alert
           type="info"
           showIcon
-          title="后端自动选择每条用例的最新冻结修订"
-          description="只能加入同一项目的草稿任务。没有可用冻结修订的用例会被后端拒绝；不是加入详情面板中正在查看的任意修订。"
+          title="可以为每条用例指定要加入的修订"
+          description="默认选择该用例当前最新的已冻结修订；草稿修订不能加入任务。没有已冻结修订的用例会被后端拒绝。"
         />
         {loading ? (
           <Spin aria-label="读取已有任务" />
@@ -129,6 +142,14 @@ export default function AddLibraryCasesToTask({
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description="当前项目没有可加入的草稿任务，请先通过任务模块或接口创建。"
+          />
+        )}
+        {!loading && (
+          <RevisionPinPicker
+            testpoints={pinTargets}
+            value={pins}
+            onChange={setPins}
+            disabled={saving}
           />
         )}
         {error && (
@@ -171,7 +192,9 @@ export default function AddLibraryCasesToTask({
                     ? '任务中已存在或请求重复'
                     : item.reason === 'NOT_FOUND'
                       ? '没有可加入的冻结修订（可能不存在、已删除或不属于该项目）'
-                      : item.reason}
+                      : item.reason === 'REVISION_NOT_FOUND'
+                        ? '指定的修订不存在、未冻结或不属于该项目'
+                        : item.reason}
                 </li>
               ))}
             </ul>

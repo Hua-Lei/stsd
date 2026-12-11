@@ -34,6 +34,7 @@
 *   `get_section_tree(project_id, section_id)` 返回该节点下未删除的直接子节点；`section_id` 省略时返回项目根下的节点，已删除的 Section 返回空列表。Section 节点带 `node_type`、`node_id`、`project_id`、`parent_id`、`name`、`created_at`；测试点节点另带 `latest_revision_ver`、`latest_revision_status`、`latest_frozen_revision_ver`（没有则为空），使界面显示一棵树不必逐个查询详情。
 *   `get_testpoint_detail(testpoint_id, revision_ver)` 返回 `testpoint_id`、`project_id`、`revision_ver`、`name`、`description`、`implementation`、`proj_ver`、`status`、`testpoint_deleted`、`created_at`、`created_by`。省略 `revision_ver` 时返回最新的已冻结修订，没有则报不存在；已删除测试点的修订仍然可读。`implementation` 只是声明，不含文件内容。
 *   `get_testpoint_latest_revision(testpoint_id)` 返回该测试点 `revision_ver` 最大的修订详情，字段与 `get_testpoint_detail` 相同，草稿或已冻结都返回；需要最新修订而不限状态时用它，需要最新已冻结修订时用省略 `revision_ver` 的 `get_testpoint_detail`。已删除测试点的最新修订仍然可读。
+*   `list_testpoint_revisions(testpoint_id)` 返回该测试点的全部修订详情，按 `revision_ver` 从新到旧排列，草稿和已冻结都返回；调用方按 `status` 过滤。
 *   `get_implementation_files(testpoint_id, revision_ver)` 返回包内路径到文件内容的映射，供执行器把文件放进容器。单列一个操作是为了让详情这个读模型保持轻：它被用例树和编辑界面频繁调用，而文件内容只有执行时才需要。
 
 ## 事件

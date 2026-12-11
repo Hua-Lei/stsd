@@ -31,6 +31,7 @@ from stsd.library.command import (
     GetSectionTree,
     GetTestPointDetail,
     GetTestPointLatestRevision,
+    ListTestPointRevisions,
     ReviseTestPoint,
     SetImplementation,
 )
@@ -308,6 +309,27 @@ def get_testpoint_latest_revision(
         if revision is None:  # pragma: no cover - add_testpoint 保证至少一条
             raise RevisionNotFound(command.testpoint_id, None)
         return _detail(testpoint, revision)
+
+
+def list_testpoint_revisions(
+    uow: AbstractUnitOfWork, command: ListTestPointRevisions
+) -> list[TestPointDetail]:
+    '''list_testpoint_revisions：按修订号从新到旧返回测试点的全部修订。
+
+    草稿和已冻结修订都会返回；调用方自行按 ``status`` 过滤。
+    '''
+    with uow:
+        testpoint = _require_node(uow, command.testpoint_id)
+        if not isinstance(testpoint, TestPoint):
+            raise NotATestPoint(command.testpoint_id)
+        return [
+            _detail(testpoint, revision)
+            for revision in sorted(
+                testpoint.revisions,
+                key=lambda item: item.revision_ver,
+                reverse=True,
+            )
+        ]
 
 
 def get_implementation_files(uow: AbstractUnitOfWork,

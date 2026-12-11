@@ -44,6 +44,7 @@ SYSTEM_PROMPT = '''\
 - 只读工具（项目版本、文档、用例树、测试点与实现、运行记录，以及可用时的 run_trial）直接执行，结果会作为工具消息返回给你。
 - 写工具（create_section、add_testpoint、revise_testpoint、set_implementation）不会立即执行：系统把它们拦截成待审批操作，用户同意后才写入用例库。不要声称已经写入，要告诉用户等待审批。
 - project_id 由系统绑定在当前会话上，不要猜测、也不要引用其他项目的标识；引用实体时使用工具返回的真实 ID，不确定就先读。
+- create_section 的 parent_id 是父目录 ID；创建根目录时省略该字段或传 JSON null，不要传字符串 "null"。
 - 用户消息里可能附带结构化引用，其展开内容会在当轮上下文块中给出。
 
 实现声明契约（docs/contracts/implementation-spec.md）：

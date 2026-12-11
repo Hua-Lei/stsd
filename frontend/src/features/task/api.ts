@@ -69,12 +69,16 @@ export function addTaskItems(
   projectId: string,
   taskId: string,
   testpointIds: string[],
+  pinVersions?: Record<string, number>,
   options: RequestOptions = {},
 ): Promise<AddItemsResult> {
   return request<AddItemsResult>(`${taskPath(projectId, taskId)}/items`, {
     ...options,
     method: 'POST',
-    body: { testpoint_ids: testpointIds },
+    body: {
+      testpoint_ids: testpointIds,
+      ...(pinVersions && Object.keys(pinVersions).length ? { pin_versions: pinVersions } : {}),
+    },
   })
 }
 
@@ -120,13 +124,10 @@ export function getLatestExecution(
   taskId: string,
   options: RequestOptions = {},
 ): Promise<ExecutionStatus> {
-  return request<ExecutionStatus>(
-    `${taskPath(projectId, taskId)}/executions/latest`,
-    {
-      ...options,
-      method: 'GET',
-    },
-  )
+  return request<ExecutionStatus>(`${taskPath(projectId, taskId)}/executions/latest`, {
+    ...options,
+    method: 'GET',
+  })
 }
 
 export function listRuns(

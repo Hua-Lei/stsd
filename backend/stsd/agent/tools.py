@@ -100,7 +100,10 @@ def _parameters(
     return schema
 
 
-_NULLABLE_STRING = {'type': ['string', 'null']}
+_NULLABLE_STRING = {
+    'type': ['string', 'null'],
+    'description': '根节点或项目根目录时传 null 或省略，不要传字符串 "null"。',
+}
 
 
 def _read_specs() -> tuple[ToolSpec, ...]:

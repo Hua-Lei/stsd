@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from stsd.shared.events import EventPublisher, TaskStarted
 
@@ -126,17 +126,33 @@ def start_task(
 def add_items(
     uow: AbstractUnitOfWork, command: AddItems
 ) -> views.AddItemsResult:
-    """批量加入测试点；每个测试点解析到当前最新已冻结修订。"""
+    """批量加入测试点。
+
+    ``pin_versions`` 按 ``{testpoint_id: revision_ver}`` 指定要加入的已冻结
+    修订；未指定的测试点解析到当前最新已冻结修订。
+    """
 
     ids = _normalize_ids(command.testpoint_ids)
+    pins = _normalize_pins(command.pin_versions)
 
     with uow:
         task = _require_task(uow, command.task_id)
         task.ensure_draft()
 
         existing = {item.testpoint_id for item in task.items}
+        unpinned = [testpoint_id for testpoint_id in ids if testpoint_id not in pins]
         latest = uow.testpoints.latest_frozen_details(
-            task.project_id, ids
+            task.project_id, unpinned
+        )
+        pinned_refs = [
+            (testpoint_id, pins[testpoint_id])
+            for testpoint_id in ids
+            if testpoint_id in pins
+        ]
+        pinned = (
+            uow.testpoints.frozen_details(task.project_id, pinned_refs)
+            if pinned_refs
+            else {}
         )
 
         accepted: list[tuple[str, int, str]] = []
@@ -147,6 +163,18 @@ def add_items(
                 rejected.append(
                     views.RejectedItem(testpoint_id, "DUPLICATE")
                 )
+            elif testpoint_id in pins:
+                frozen = pinned.get((testpoint_id, pins[testpoint_id]))
+                if frozen is None:
+                    rejected.append(
+                        views.RejectedItem(
+                            testpoint_id, "REVISION_NOT_FOUND"
+                        )
+                    )
+                else:
+                    accepted.append(
+                        (testpoint_id, frozen.revision_ver, frozen.name)
+                    )
             elif testpoint_id not in latest:
                 rejected.append(
                     views.RejectedItem(testpoint_id, "NOT_FOUND")
@@ -261,6 +289,29 @@ def _normalize_ids(
             raise InvalidArgument("testpoint_id 必须是非空字符串")
         ids.append(testpoint_id)
     return ids
+
+
+def _normalize_pins(
+    pin_versions: Mapping[str, int] | None,
+) -> dict[str, int]:
+    if pin_versions is None:
+        return {}
+    if not isinstance(pin_versions, Mapping):
+        raise InvalidArgument(
+            "pin_versions 必须是 {testpoint_id: revision_ver}"
+        )
+    pins: dict[str, int] = {}
+    for testpoint_id, revision_ver in pin_versions.items():
+        if not isinstance(testpoint_id, str) or not testpoint_id.strip():
+            raise InvalidArgument("pin_versions 的键必须是非空 testpoint_id")
+        if (
+            isinstance(revision_ver, bool)
+            or not isinstance(revision_ver, int)
+            or revision_ver < 1
+        ):
+            raise InvalidArgument("pin_versions 的值必须是正整数修订号")
+        pins[testpoint_id] = revision_ver
+    return pins
 
 
 def _normalize_actor(actor_id: object) -> str:

@@ -26,7 +26,7 @@
 ### 1. `create_section`
 
 *   **载荷（`payload`）**：
-    *   `parent_id: str | None`（父目录 ID，空表示项目根下）
+    *   `parent_id: str | None`（父目录 ID；创建根目录时省略或传 JSON `null`，不要传字符串 `"null"`）
     *   `name: str`（目录名称）
 *   **审批动作**：调用用例库 `CreateSection(actor_id, project_id, parent_id, name)`。
 *   **成功回执（`result`）**：`{"node_id": "..."}`。

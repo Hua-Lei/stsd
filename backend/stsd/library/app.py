@@ -25,6 +25,7 @@ from stsd.library.command import (
     GetSectionTree,
     GetTestPointDetail,
     GetTestPointLatestRevision,
+    ListTestPointRevisions,
     ReviseTestPoint,
     SetImplementation,
 )
@@ -38,6 +39,7 @@ from stsd.library.service_layer.service import (
     get_section_tree,
     get_testpoint_detail,
     get_testpoint_latest_revision,
+    list_testpoint_revisions,
     revise_testpoint,
     set_implementation,
 )
@@ -71,6 +73,9 @@ class LibraryApp:
     get_testpoint_detail: Callable[[GetTestPointDetail], TestPointDetail]
     get_testpoint_latest_revision: Callable[
         [GetTestPointLatestRevision], TestPointDetail
+    ]
+    list_testpoint_revisions: Callable[
+        [ListTestPointRevisions], list[TestPointDetail]
     ]
     get_implementation_files: Callable[
         [GetImplementationFiles], dict[str, str]
@@ -126,5 +131,6 @@ def build_library_app(
         get_section_tree=bind(get_section_tree),
         get_testpoint_detail=bind(get_testpoint_detail),
         get_testpoint_latest_revision=bind(get_testpoint_latest_revision),
+        list_testpoint_revisions=bind(list_testpoint_revisions),
         get_implementation_files=bind(get_implementation_files),
     )

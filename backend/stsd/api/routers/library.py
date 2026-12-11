@@ -22,6 +22,7 @@ from stsd.library import (
     GetSectionTree,
     GetTestPointDetail,
     GetTestPointLatestRevision,
+    ListTestPointRevisions,
     ReviseTestPoint,
     RevisionDetail,
     SectionTreeNode,
@@ -118,6 +119,17 @@ def revise_testpoint(
                 name=payload.name, description=payload.description
             ),
         )
+    )
+
+
+@router.get(
+    '/library/testpoints/{testpoint_id}/revisions',
+)
+def list_testpoint_revisions(
+    testpoint_id: str, context: ContextDep
+) -> list[TestPointDetail]:
+    return context.library.list_testpoint_revisions(
+        ListTestPointRevisions(testpoint_id=testpoint_id)
     )
 
 

@@ -1,8 +1,6 @@
 /** Task 后端读模型与写操作回执，字段与 stsd.task.planning 保持一致。 */
 export type TaskLoadState =
-  | { status: 'loading' }
-  | { status: 'ready' }
-  | { status: 'error'; message: string }
+  { status: 'loading' } | { status: 'ready' } | { status: 'error'; message: string }
 
 export type TaskStatus = 'DRAFT' | 'LOCKED'
 
@@ -42,7 +40,7 @@ export interface RenameTaskResult {
 
 export interface RejectedItem {
   testpoint_id: string
-  reason: 'DUPLICATE' | 'NOT_FOUND'
+  reason: 'DUPLICATE' | 'NOT_FOUND' | 'REVISION_NOT_FOUND'
 }
 
 export interface AddItemsResult {

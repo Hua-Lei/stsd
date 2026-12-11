@@ -413,6 +413,37 @@
   width: 100%;
   margin: 16px 0;
 }
+.pin-list {
+  max-height: 260px;
+  margin: 0 0 16px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid #e6ebf3;
+  border-radius: 10px;
+  background: #f9fbff;
+}
+.pin-list h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.pin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.pin-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pin-select {
+  flex: 0 0 320px;
+  max-width: 58%;
+}
 .backend-trial-result {
   margin: 16px 0;
 }

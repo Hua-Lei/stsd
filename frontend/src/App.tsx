@@ -387,7 +387,11 @@ export default function App() {
       void message.error(error instanceof Error ? error.message : '任务锁定失败')
     }
   }
-  async function addProjectTaskItems(taskId: string, testpointIds: string[]) {
+  async function addProjectTaskItems(
+    taskId: string,
+    testpointIds: string[],
+    pinVersions?: Record<string, number>,
+  ) {
     if (!project) return
     if (!isBackendProject(project)) {
       const snapshots = testpointIds.flatMap((id) => {
@@ -409,7 +413,7 @@ export default function App() {
       return
     }
     try {
-      const result = await addTaskItems(project.id, taskId, testpointIds)
+      const result = await addTaskItems(project.id, taskId, testpointIds, pinVersions)
       setLibrary((current) => ({
         ...current,
         tasks: current.tasks.map((task) =>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   App,
@@ -43,6 +43,7 @@ import {
   localFrozenCandidates,
   type FrozenCandidate,
 } from '../features/library/candidates'
+import RevisionPinPicker from '../components/RevisionPinPicker'
 const resultLabels = { passed: '通过', failed: '失败', error: '错误', not_run: '未运行' }
 export function ResultTag({ status }: { status: RunItem['status'] }) {
   return (
@@ -81,7 +82,7 @@ interface Props {
   onCase: (id: string) => void
   onRenameTask: (taskId: string, title: string) => void
   onLockTask: (taskId: string) => void
-  onAddItems: (taskId: string, testpointIds: string[]) => void
+  onAddItems: (taskId: string, testpointIds: string[], pinVersions?: Record<string, number>) => void
   onRemoveItems: (taskId: string, testpointIds: string[]) => void
   onLoadRun: (runId: string) => void
 }
@@ -115,6 +116,7 @@ export default function TasksPage({
     [edit, setEdit] = useState(false),
     [add, setAdd] = useState(false),
     [newPoints, setNewPoints] = useState<string[]>([]),
+    [addPins, setAddPins] = useState<Record<string, number>>({}),
     [candidates, setCandidates] = useState<FrozenCandidate[]>([]),
     [candidatesLoading, setCandidatesLoading] = useState(false),
     [candidatesError, setCandidatesError] = useState(''),
@@ -148,6 +150,7 @@ export default function TasksPage({
   }
   async function openAdd() {
     setNewPoints([])
+    setAddPins({})
     setCandidates([])
     setCandidatesError('')
     setAdd(true)
@@ -159,16 +162,18 @@ export default function TasksPage({
     try {
       setCandidates(await loadFrozenCandidates(project.id))
     } catch (error) {
-      setCandidatesError(
-        error instanceof Error ? error.message : '读取用例库失败',
-      )
+      setCandidatesError(error instanceof Error ? error.message : '读取用例库失败')
     } finally {
       setCandidatesLoading(false)
     }
   }
   const addedIds = new Set(task?.pointIds ?? []),
     candidateTree = candidateNodes(candidates, addedIds),
-    candidateIds = new Set(collectCandidateIds(candidates))
+    candidateIds = new Set(collectCandidateIds(candidates)),
+    selectedCandidatePoints = useMemo(
+      () => candidatePoints(candidates, new Set(newPoints)),
+      [candidates, newPoints],
+    )
   function showRun(id: string) {
     setRunId(id)
     setItemId('')
@@ -199,9 +204,7 @@ export default function TasksPage({
       width: 90,
       render: (_: unknown, t: LocalTask) => {
         const last = project.runs.find((r) => r.taskId === t.id)
-        return last
-          ? `${runCounts(last).passed}/${last.counts?.total ?? last.results.length}`
-          : '—'
+        return last ? `${runCounts(last).passed}/${last.counts?.total ?? last.results.length}` : '—'
       },
     },
   ]
@@ -378,355 +381,347 @@ export default function TasksPage({
         >
           {detail && (
             <>
-            <header className="detail-panel-heading">
-              <div>
-                <span className="eyebrow">{tab === '任务' ? 'TASK DETAILS' : 'RUN DETAILS'}</span>
-                <h2>{tab === '任务' ? task?.name : run?.taskName}</h2>
-                <span className="muted">{tab === '任务' ? task?.id : run?.id}</span>
-              </div>
-              <Button
-                aria-label="收起详情"
-                type="text"
-                icon={<CloseOutlined aria-hidden="true" />}
-                onClick={() => (tab === '任务' ? setTaskId('') : setRunId(''))}
-              />
-            </header>
-            {tab === '任务' && task ? (
-              <div className="task-detail-scroll">
-                <div className="detail-actions">
-                  <Tag color={task.status === 'locked' ? 'blue' : 'default'}>
-                    {task.status === 'locked' ? '已冻结' : '可编辑'}
-                  </Tag>
-                  <Button
-                    type="primary"
-                    icon={<PlayCircleOutlined aria-hidden="true" />}
-                    disabled={
-                      task.status !== 'locked' ||
-                      project.runs.some((r) => r.taskId === task.id && r.status === 'running')
-                    }
-                    onClick={() => onRun(task.id)}
-                  >
-                    运行
-                  </Button>
-                  <Button
-                    icon={<EditOutlined aria-hidden="true" />}
-                    disabled={task.status === 'locked'}
-                    onClick={() => {
-                      form.setFieldsValue({ name: task.name })
-                      setEdit(true)
-                    }}
-                  >
-                    编辑
-                  </Button>
-                  <Button
-                    icon={<LockOutlined aria-hidden="true" />}
-                    disabled={task.status === 'locked'}
-                    onClick={lock}
-                  >
-                    锁定
-                  </Button>
+              <header className="detail-panel-heading">
+                <div>
+                  <span className="eyebrow">{tab === '任务' ? 'TASK DETAILS' : 'RUN DETAILS'}</span>
+                  <h2>{tab === '任务' ? task?.name : run?.taskName}</h2>
+                  <span className="muted">{tab === '任务' ? task?.id : run?.id}</span>
                 </div>
-                <Collapse
-                  defaultActiveKey={['config']}
-                  ghost
-                  items={[
-                    {
-                      key: 'config',
-                      label: '配置',
-                      children: (
-                        <Descriptions
-                          size="small"
-                          column={1}
-                          items={[
-                            { key: 'version', label: '项目版本', children: task.projectVersion },
-                            { key: 'created', label: '创建时间', children: task.createdAt },
-                            {
-                              key: 'revision',
-                              label: '清单修订',
-                              children: `r${task.revision ?? 0}`,
-                            },
-                          ]}
-                        />
-                      ),
-                    },
-                  ]}
+                <Button
+                  aria-label="收起详情"
+                  type="text"
+                  icon={<CloseOutlined aria-hidden="true" />}
+                  onClick={() => (tab === '任务' ? setTaskId('') : setRunId(''))}
                 />
-                <div className="section-title">
-                  <h3>
-                    用例明细 <span className="count-pill">{task.snapshots?.length ?? 0}</span>
-                  </h3>
-                  <div>
+              </header>
+              {tab === '任务' && task ? (
+                <div className="task-detail-scroll">
+                  <div className="detail-actions">
+                    <Tag color={task.status === 'locked' ? 'blue' : 'default'}>
+                      {task.status === 'locked' ? '已冻结' : '可编辑'}
+                    </Tag>
                     <Button
-                      size="small"
-                      icon={<PlusOutlined aria-hidden="true" />}
-                      disabled={task.status === 'locked'}
-                      onClick={() => void openAdd()}
+                      type="primary"
+                      icon={<PlayCircleOutlined aria-hidden="true" />}
+                      disabled={
+                        task.status !== 'locked' ||
+                        project.runs.some((r) => r.taskId === task.id && r.status === 'running')
+                      }
+                      onClick={() => onRun(task.id)}
                     >
-                      添加用例
+                      运行
                     </Button>
                     <Button
-                      size="small"
-                      icon={<DeleteOutlined aria-hidden="true" />}
-                      disabled={task.status === 'locked' || !removeIds.length}
+                      icon={<EditOutlined aria-hidden="true" />}
+                      disabled={task.status === 'locked'}
                       onClick={() => {
-                        onRemoveItems(task.id, removeIds.map(String))
-                        setRemoveIds([])
+                        form.setFieldsValue({ name: task.name })
+                        setEdit(true)
                       }}
                     >
-                      移除用例
+                      编辑
+                    </Button>
+                    <Button
+                      icon={<LockOutlined aria-hidden="true" />}
+                      disabled={task.status === 'locked'}
+                      onClick={lock}
+                    >
+                      锁定
                     </Button>
                   </div>
-                </div>
-                <Table
-                  rowKey="id"
-                  size="small"
-                  pagination={false}
-                  dataSource={task.snapshots ?? []}
-                  rowSelection={
-                    task.status === 'locked'
-                      ? undefined
-                      : { selectedRowKeys: removeIds, onChange: setRemoveIds }
-                  }
-                  columns={[
-                    { title: '编号', dataIndex: 'id', width: 80 },
-                    {
-                      title: '名称',
-                      dataIndex: 'name',
-                      render: (name: string, row: { id: string }) => (
-                        <Button
-                          type="link"
-                          size="small"
-                          disabled={!project.library.testPoints[row.id]}
-                          onClick={() => onCase(row.id)}
-                        >
-                          {name}
-                        </Button>
-                      ),
-                    },
-                    {
-                      title: '引用修订',
-                      dataIndex: 'revision',
-                      width: 80,
-                      render: (r: number) => `r${r}`,
-                    },
-                  ]}
-                  locale={{ emptyText: '请添加已冻结的用例修订' }}
-                />
-                <div className="section-title">
-                  <h3>历史执行记录</h3>
-                </div>
-                {runsError && (
-                  <Alert
-                    className="task-runs-error"
-                    type="error"
-                    showIcon
-                    title="执行记录加载失败"
-                    description={runsError}
-                    action={
-                      <Button size="small" onClick={onReload}>
-                        重试
-                      </Button>
-                    }
-                  />
-                )}
-                <div className="run-history">
-                  {project.runs
-                    .filter((r) => r.taskId === task.id)
-                    .map((r) => (
-                      <button key={r.id} onClick={() => showRun(r.id)}>
-                        <strong>{r.id}</strong>
-                        <span>{r.createdAt}</span>
-                        <Tag
-                          color={
-                            r.status === 'running'
-                              ? 'processing'
-                              : runCounts(r).passed ===
-                                  (r.counts?.total ?? r.results.length)
-                                ? 'success'
-                                : 'warning'
-                          }
-                        >
-                          {r.status === 'running'
-                            ? r.executionStatus === 'pending'
-                              ? '排队中'
-                              : '执行中'
-                            : `${runCounts(r).passed}/${r.counts?.total ?? r.results.length} 通过`}
-                        </Tag>
-                      </button>
-                    ))}
-                  {!project.runs.some((r) => r.taskId === task.id) && (
-                    <Empty
-                      image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description="这个任务还没有执行记录"
-                    />
-                  )}
-                </div>
-              </div>
-            ) : run ? (
-              <div className="task-detail-scroll">
-                <div className="detail-actions">
-                  <Dropdown
-                    menu={{
-                      items: [
-                        { key: 'raw', label: '原始报告' },
-                        { key: 'ai', label: 'AI分析报告', disabled: !run.analysis },
-                      ],
-                      onClick: ({ key }) =>
-                        downloadJson(
-                          `${run.id}-${key}`,
-                          key === 'raw' ? run : { runId: run.id, analysis: run.analysis },
-                        ),
-                    }}
-                  >
-                    <Button icon={<DownloadOutlined aria-hidden="true" />}>下载</Button>
-                  </Dropdown>
-                  <Button
-                    icon={<SettingOutlined aria-hidden="true" />}
-                    onClick={() => setConfig(!config)}
-                  >
-                    查看配置
-                  </Button>
-                  <Button
-                    icon={<RobotOutlined aria-hidden="true" />}
-                    onClick={() => onAnalyze(run)}
-                  >
-                    AI分析
-                  </Button>
-                </div>
-                {config && (
-                  <Descriptions
-                    className="run-config"
-                    column={1}
-                    size="small"
+                  <Collapse
+                    defaultActiveKey={['config']}
+                    ghost
                     items={[
-                      { key: 'version', label: '项目版本', children: run.projectVersion },
-                      { key: 'time', label: '执行时间', children: run.createdAt },
                       {
-                        key: 'status',
-                        label: '执行状态',
-                        children:
-                          run.status === 'done'
-                            ? '已完成'
-                            : run.executionStatus === 'pending'
-                              ? '排队中'
-                              : run.executionStatus === 'failed'
-                                ? '失败'
-                                : '执行中',
+                        key: 'config',
+                        label: '配置',
+                        children: (
+                          <Descriptions
+                            size="small"
+                            column={1}
+                            items={[
+                              { key: 'version', label: '项目版本', children: task.projectVersion },
+                              { key: 'created', label: '创建时间', children: task.createdAt },
+                              {
+                                key: 'revision',
+                                label: '清单修订',
+                                children: `r${task.revision ?? 0}`,
+                              },
+                            ]}
+                          />
+                        ),
                       },
-                      { key: 'task', label: '任务编号', children: run.taskId },
                     ]}
                   />
-                )}
-                <div className="result-summary">
-                  {(['passed', 'failed', 'error', 'not_run'] as const).map((s) => (
-                    <div key={s}>
-                      <strong>{runCounts(run)[s]}</strong>
-                      <span>{resultLabels[s]}</span>
-                    </div>
-                  ))}
-                </div>
-                <h3>本次执行的用例</h3>
-                <Table<RunItem>
-                  rowKey="id"
-                  size="small"
-                  pagination={false}
-                  dataSource={run.results}
-                  rowClassName={(r) => (r.id === item?.id ? 'selected-table-row' : '')}
-                  onRow={(r) => ({ onClick: () => setItemId(r.id) })}
-                  columns={[
-                    { title: '编号', dataIndex: 'id', width: 75 },
-                    { title: '名称', dataIndex: 'name' },
-                    {
-                      title: '修订',
-                      dataIndex: 'revision',
-                      width: 55,
-                      render: (r: number) => `r${r}`,
-                    },
-                    {
-                      title: '结果',
-                      dataIndex: 'status',
-                      width: 75,
-                      render: (s: RunItem['status']) => <ResultTag status={s} />,
-                    },
-                  ]}
-                />
-                <div className="result-details">
                   <div className="section-title">
-                    <h3>结果明细</h3>
-                    <Segmented
-                      size="small"
-                      value={detailView}
-                      onChange={(value) =>
-                        setDetailView(value as 'parsed' | 'raw')
+                    <h3>
+                      用例明细 <span className="count-pill">{task.snapshots?.length ?? 0}</span>
+                    </h3>
+                    <div>
+                      <Button
+                        size="small"
+                        icon={<PlusOutlined aria-hidden="true" />}
+                        disabled={task.status === 'locked'}
+                        onClick={() => void openAdd()}
+                      >
+                        添加用例
+                      </Button>
+                      <Button
+                        size="small"
+                        icon={<DeleteOutlined aria-hidden="true" />}
+                        disabled={task.status === 'locked' || !removeIds.length}
+                        onClick={() => {
+                          onRemoveItems(task.id, removeIds.map(String))
+                          setRemoveIds([])
+                        }}
+                      >
+                        移除用例
+                      </Button>
+                    </div>
+                  </div>
+                  <Table
+                    rowKey="id"
+                    size="small"
+                    pagination={false}
+                    dataSource={task.snapshots ?? []}
+                    rowSelection={
+                      task.status === 'locked'
+                        ? undefined
+                        : { selectedRowKeys: removeIds, onChange: setRemoveIds }
+                    }
+                    columns={[
+                      { title: '编号', dataIndex: 'id', width: 80 },
+                      {
+                        title: '名称',
+                        dataIndex: 'name',
+                        render: (name: string, row: { id: string }) => (
+                          <Button
+                            type="link"
+                            size="small"
+                            disabled={!project.library.testPoints[row.id]}
+                            onClick={() => onCase(row.id)}
+                          >
+                            {name}
+                          </Button>
+                        ),
+                      },
+                      {
+                        title: '引用修订',
+                        dataIndex: 'revision',
+                        width: 80,
+                        render: (r: number) => `r${r}`,
+                      },
+                    ]}
+                    locale={{ emptyText: '请添加已冻结的用例修订' }}
+                  />
+                  <div className="section-title">
+                    <h3>历史执行记录</h3>
+                  </div>
+                  {runsError && (
+                    <Alert
+                      className="task-runs-error"
+                      type="error"
+                      showIcon
+                      title="执行记录加载失败"
+                      description={runsError}
+                      action={
+                        <Button size="small" onClick={onReload}>
+                          重试
+                        </Button>
                       }
-                      options={[
-                        { value: 'parsed', label: '解析数据' },
-                        { value: 'raw', label: '原始数据' },
+                    />
+                  )}
+                  <div className="run-history">
+                    {project.runs
+                      .filter((r) => r.taskId === task.id)
+                      .map((r) => (
+                        <button key={r.id} onClick={() => showRun(r.id)}>
+                          <strong>{r.id}</strong>
+                          <span>{r.createdAt}</span>
+                          <Tag
+                            color={
+                              r.status === 'running'
+                                ? 'processing'
+                                : runCounts(r).passed === (r.counts?.total ?? r.results.length)
+                                  ? 'success'
+                                  : 'warning'
+                            }
+                          >
+                            {r.status === 'running'
+                              ? r.executionStatus === 'pending'
+                                ? '排队中'
+                                : '执行中'
+                              : `${runCounts(r).passed}/${r.counts?.total ?? r.results.length} 通过`}
+                          </Tag>
+                        </button>
+                      ))}
+                    {!project.runs.some((r) => r.taskId === task.id) && (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description="这个任务还没有执行记录"
+                      />
+                    )}
+                  </div>
+                </div>
+              ) : run ? (
+                <div className="task-detail-scroll">
+                  <div className="detail-actions">
+                    <Dropdown
+                      menu={{
+                        items: [
+                          { key: 'raw', label: '原始报告' },
+                          { key: 'ai', label: 'AI分析报告', disabled: !run.analysis },
+                        ],
+                        onClick: ({ key }) =>
+                          downloadJson(
+                            `${run.id}-${key}`,
+                            key === 'raw' ? run : { runId: run.id, analysis: run.analysis },
+                          ),
+                      }}
+                    >
+                      <Button icon={<DownloadOutlined aria-hidden="true" />}>下载</Button>
+                    </Dropdown>
+                    <Button
+                      icon={<SettingOutlined aria-hidden="true" />}
+                      onClick={() => setConfig(!config)}
+                    >
+                      查看配置
+                    </Button>
+                    <Button
+                      icon={<RobotOutlined aria-hidden="true" />}
+                      onClick={() => onAnalyze(run)}
+                    >
+                      AI分析
+                    </Button>
+                  </div>
+                  {config && (
+                    <Descriptions
+                      className="run-config"
+                      column={1}
+                      size="small"
+                      items={[
+                        { key: 'version', label: '项目版本', children: run.projectVersion },
+                        { key: 'time', label: '执行时间', children: run.createdAt },
+                        {
+                          key: 'status',
+                          label: '执行状态',
+                          children:
+                            run.status === 'done'
+                              ? '已完成'
+                              : run.executionStatus === 'pending'
+                                ? '排队中'
+                                : run.executionStatus === 'failed'
+                                  ? '失败'
+                                  : '执行中',
+                        },
+                        { key: 'task', label: '任务编号', children: run.taskId },
                       ]}
                     />
+                  )}
+                  <div className="result-summary">
+                    {(['passed', 'failed', 'error', 'not_run'] as const).map((s) => (
+                      <div key={s}>
+                        <strong>{runCounts(run)[s]}</strong>
+                        <span>{resultLabels[s]}</span>
+                      </div>
+                    ))}
                   </div>
-                  {item ? (
-                    <>
-                      <p>
-                        <strong>{item.name}</strong>{' '}
-                        <code>
-                          {item.id} · r{item.revision}
-                        </code>
-                      </p>
-                      {detailView === 'parsed' ? (
-                        <Descriptions
-                          className="result-parsed"
-                          size="small"
-                          column={1}
-                          items={[
-                            {
-                              key: 'status',
-                              label: '结果状态',
-                              children: <ResultTag status={item.status} />,
-                            },
-                            {
-                              key: 'duration',
-                              label: '执行耗时',
-                              children: `${item.duration} ms`,
-                            },
-                            {
-                              key: 'request',
-                              label: '请求',
-                              children: (
-                                <pre
-                                  className="result-request-box"
-                                  aria-label="请求数据"
-                                />
-                              ),
-                            },
-                          ]}
-                        />
-                      ) : (
-                        <>
-                          <div className="result-raw-status">
-                            <span className="muted">结果状态</span>
-                            <ResultTag status={item.status} />
-                            <code>{item.status}</code>
-                            <span className="muted">
-                              耗时 {item.duration} ms
-                            </span>
-                          </div>
-                          <pre aria-label="原始输出">{item.output}</pre>
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <Empty description="暂无用例结果" />
+                  <h3>本次执行的用例</h3>
+                  <Table<RunItem>
+                    rowKey="id"
+                    size="small"
+                    pagination={false}
+                    dataSource={run.results}
+                    rowClassName={(r) => (r.id === item?.id ? 'selected-table-row' : '')}
+                    onRow={(r) => ({ onClick: () => setItemId(r.id) })}
+                    columns={[
+                      { title: '编号', dataIndex: 'id', width: 75 },
+                      { title: '名称', dataIndex: 'name' },
+                      {
+                        title: '修订',
+                        dataIndex: 'revision',
+                        width: 55,
+                        render: (r: number) => `r${r}`,
+                      },
+                      {
+                        title: '结果',
+                        dataIndex: 'status',
+                        width: 75,
+                        render: (s: RunItem['status']) => <ResultTag status={s} />,
+                      },
+                    ]}
+                  />
+                  <div className="result-details">
+                    <div className="section-title">
+                      <h3>结果明细</h3>
+                      <Segmented
+                        size="small"
+                        value={detailView}
+                        onChange={(value) => setDetailView(value as 'parsed' | 'raw')}
+                        options={[
+                          { value: 'parsed', label: '解析数据' },
+                          { value: 'raw', label: '原始数据' },
+                        ]}
+                      />
+                    </div>
+                    {item ? (
+                      <>
+                        <p>
+                          <strong>{item.name}</strong>{' '}
+                          <code>
+                            {item.id} · r{item.revision}
+                          </code>
+                        </p>
+                        {detailView === 'parsed' ? (
+                          <Descriptions
+                            className="result-parsed"
+                            size="small"
+                            column={1}
+                            items={[
+                              {
+                                key: 'status',
+                                label: '结果状态',
+                                children: <ResultTag status={item.status} />,
+                              },
+                              {
+                                key: 'duration',
+                                label: '执行耗时',
+                                children: `${item.duration} ms`,
+                              },
+                              {
+                                key: 'request',
+                                label: '请求',
+                                children: (
+                                  <pre className="result-request-box" aria-label="请求数据" />
+                                ),
+                              },
+                            ]}
+                          />
+                        ) : (
+                          <>
+                            <div className="result-raw-status">
+                              <span className="muted">结果状态</span>
+                              <ResultTag status={item.status} />
+                              <code>{item.status}</code>
+                              <span className="muted">耗时 {item.duration} ms</span>
+                            </div>
+                            <pre aria-label="原始输出">{item.output}</pre>
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      <Empty description="暂无用例结果" />
+                    )}
+                  </div>
+                  {run.analysis && (
+                    <div className="analysis-summary">
+                      <h3>已有 AI 分析</h3>
+                      <p>{run.analysis}</p>
+                    </div>
                   )}
                 </div>
-                {run.analysis && (
-                  <div className="analysis-summary">
-                    <h3>已有 AI 分析</h3>
-                    <p>{run.analysis}</p>
-                  </div>
-                )}
-              </div>
-            ) : null}
+              ) : null}
             </>
           )}
         </section>
@@ -761,13 +756,15 @@ export default function TasksPage({
         onCancel={() => setAdd(false)}
         okText="加入任务"
         onOk={() => {
-          if (task) onAddItems(task.id, newPoints)
+          if (task) onAddItems(task.id, newPoints, addPins)
           setAdd(false)
         }}
         okButtonProps={{ disabled: !newPoints.length }}
         destroyOnHidden
       >
-        <p className="muted">添加时固定已有的最近冻结修订，后续编辑用例不会改动此引用。</p>
+        <p className="muted">
+          默认固定已有的最近冻结修订，也可以为每条用例指定要加入的修订；后续编辑用例不会改动此引用。
+        </p>
         {candidatesLoading ? (
           <div className="candidate-tree-loading">
             <Spin />
@@ -808,14 +805,28 @@ export default function TasksPage({
             description="当前项目没有可加入的已冻结用例"
           />
         )}
+        {backend && newPoints.length > 0 && (
+          <RevisionPinPicker
+            testpoints={selectedCandidatePoints}
+            value={addPins}
+            onChange={setAddPins}
+            disabled={candidatesLoading}
+          />
+        )}
       </Modal>
     </div>
   )
 }
-function candidateNodes(
+function candidatePoints(
   nodes: FrozenCandidate[],
-  added: Set<string>,
-): TreeDataNode[] {
+  ids: Set<string>,
+): { id: string; name: string }[] {
+  return nodes.flatMap((node) => {
+    if (node.children) return candidatePoints(node.children, ids)
+    return ids.has(node.id) ? [{ id: node.id, name: node.name }] : []
+  })
+}
+function candidateNodes(nodes: FrozenCandidate[], added: Set<string>): TreeDataNode[] {
   return nodes.flatMap((node): TreeDataNode[] => {
     if (node.children) {
       const children = candidateNodes(node.children, added)
@@ -843,9 +854,7 @@ function candidateNodes(
   })
 }
 function collectCandidateIds(nodes: FrozenCandidate[]): string[] {
-  return nodes.flatMap((node) =>
-    node.children ? collectCandidateIds(node.children) : [node.id],
-  )
+  return nodes.flatMap((node) => (node.children ? collectCandidateIds(node.children) : [node.id]))
 }
 function TaskRow(props: React.HTMLAttributes<HTMLTableRowElement>) {
   return (

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 
@@ -29,6 +29,7 @@ class AddItems:
     project_id: str
     task_id: str
     testpoint_ids: Sequence[str] | str
+    pin_versions: Mapping[str, int] | None = None
 
 
 @dataclass(frozen=True)

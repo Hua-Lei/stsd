@@ -144,6 +144,12 @@ class TaskItemsRequest(RequestBody):
     testpoint_ids: list[str]
 
 
+class AddTaskItemsRequest(TaskItemsRequest):
+    '''批量加入任务条目；可按测试点指定要加入的修订号。'''
+
+    pin_versions: dict[str, int] | None = None
+
+
 # ---------------------------------------------------------------------------
 # Agent
 # ---------------------------------------------------------------------------

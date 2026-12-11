@@ -71,6 +71,16 @@ export function getLatestTestPointRevision(
   )
 }
 
+export function listTestPointRevisions(
+  testpointId: string,
+  options: RequestOptions = {},
+): Promise<TestPointRevision[]> {
+  return request<TestPointRevision[]>(
+    `/library/testpoints/${encodeURIComponent(testpointId)}/revisions`,
+    { ...options, method: 'GET' },
+  )
+}
+
 export function getTestPointRevision(
   testpointId: string,
   revisionVer: number,
@@ -187,14 +197,11 @@ export function trialRevision(
   )
 }
 
-// 后端尚无历史列表接口，先按真实的最新修订号逐条读取。
 export async function getRevisionHistory(
   testpointId: string,
   latestRevisionVer: number,
   options: RequestOptions = {},
 ): Promise<TestPointRevision[]> {
-  const history: TestPointRevision[] = []
-  for (let version = latestRevisionVer; version >= 1; version -= 1)
-    history.push(await getTestPointRevision(testpointId, version, options))
-  return history
+  const revisions = await listTestPointRevisions(testpointId, options)
+  return revisions.filter((revision) => revision.revision_ver <= latestRevisionVer)
 }

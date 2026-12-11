@@ -91,6 +91,13 @@ class GetTestPointLatestRevision:
 
 
 @dataclass(frozen=True)
+class ListTestPointRevisions:
+    '''读取测试点的全部修订，按修订号从新到旧返回。'''
+
+    testpoint_id: str
+
+
+@dataclass(frozen=True)
 class GetImplementationFiles:
     testpoint_id: str
     revision_ver: int

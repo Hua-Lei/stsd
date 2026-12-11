@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from stsd.api.deps import ActorDep, ContextDep
 from stsd.api.schemas import (
     ERROR_RESPONSES,
+    AddTaskItemsRequest,
     CreateTaskRequest,
     RenameTaskRequest,
     TaskItemsRequest,
@@ -90,7 +91,7 @@ def rename_task(
 def add_items(
     project_id: str,
     task_id: str,
-    payload: TaskItemsRequest,
+    payload: AddTaskItemsRequest,
     context: ContextDep,
 ) -> AddItemsResult:
     return context.task.planning.add_items(
@@ -98,6 +99,7 @@ def add_items(
             project_id=project_id,
             task_id=task_id,
             testpoint_ids=payload.testpoint_ids,
+            pin_versions=payload.pin_versions,
         )
     )
 

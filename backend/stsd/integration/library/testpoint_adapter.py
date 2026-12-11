@@ -48,15 +48,26 @@ class LibraryTestPointAdapter:
     def frozen_refs(
         self, project_id: str, refs: Sequence[RevisionKey]
     ) -> set[RevisionKey]:
-        result: set[RevisionKey] = set()
-        for testpoint_id, revision_ver in refs:
+        return set(self.frozen_details(project_id, refs))
+
+    def frozen_details(
+        self, project_id: str, refs: Sequence[RevisionKey]
+    ) -> dict[RevisionKey, FrozenRevision]:
+        """按引用返回冻结修订的修订号与标题快照。"""
+
+        result: dict[RevisionKey, FrozenRevision] = {}
+        for testpoint_id, revision_ver in dict.fromkeys(refs):
             detail = self._load(testpoint_id, revision_ver)
             if (
                 self._is_frozen(detail)
                 and self._belongs(detail, project_id)
                 and int(detail.revision_ver) == int(revision_ver)
             ):
-                result.add((testpoint_id, revision_ver))
+                name = getattr(detail, "name", "")
+                result[(testpoint_id, revision_ver)] = FrozenRevision(
+                    revision_ver=int(detail.revision_ver),
+                    name=name if isinstance(name, str) else "",
+                )
         return result
 
     def _load(self, testpoint_id: str, revision_ver: int | None) -> Any | None:

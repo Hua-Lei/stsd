@@ -20,6 +20,7 @@ from stsd.library.command import (
     GetSectionTree,
     GetTestPointDetail,
     GetTestPointLatestRevision,
+    ListTestPointRevisions,
     ReviseTestPoint,
     SetImplementation,
 )
@@ -53,6 +54,7 @@ from stsd.library.service_layer.service import (
     get_section_tree,
     get_testpoint_detail,
     get_testpoint_latest_revision,
+    list_testpoint_revisions,
     revise_testpoint,
     set_implementation,
 )
@@ -85,6 +87,7 @@ __all__ = [
     'InvalidArgument',
     'LibraryApp',
     'LibraryError',
+    'ListTestPointRevisions',
     'NodeDeleted',
     'NodeNotFound',
     'NotASection',
@@ -112,6 +115,7 @@ __all__ = [
     'get_section_tree',
     'get_testpoint_detail',
     'get_testpoint_latest_revision',
+    'list_testpoint_revisions',
     'revise_testpoint',
     'set_implementation',
 ]

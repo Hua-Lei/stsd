@@ -48,3 +48,9 @@ class TestPointCatalog(Protocol):
     ) -> set[RevisionKey]:
         """返回 ``refs`` 中属于该项目、仍存在且已冻结的那些引用。"""
         ...
+
+    def frozen_details(
+        self, project_id: str, refs: Sequence[RevisionKey]
+    ) -> dict[RevisionKey, FrozenRevision]:
+        """按引用返回冻结修订的修订号与标题；不可用的引用不出现。"""
+        ...

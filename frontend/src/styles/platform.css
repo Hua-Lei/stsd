@@ -682,6 +682,44 @@
 .document-manage .ant-upload-wrapper {
   margin-bottom: 10px;
 }
+.project-hooks {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+}
+.project-hooks h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.project-hooks > .muted {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.project-hooks .hook-block {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e6ebf3;
+  border-radius: 10px;
+  background: #f6f8fc;
+}
+.project-hooks .hook-block:last-child {
+  margin-bottom: 0;
+}
+.project-hooks .hook-fields {
+  margin-top: 8px;
+}
+.project-hooks .hook-fields .ant-form-item {
+  margin-bottom: 10px;
+}
+.project-hooks .hook-fields .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+.project-hooks .hook-inline {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr);
+  gap: 12px;
+}
 .project-danger {
   margin-top: 18px;
   padding-top: 14px;

@@ -15,7 +15,9 @@
 - [x] task创建时后端处理对应将{version}硬编码成v{version}.0 @Hua-Lei
 - [x] OpenAPI按照字符硬截断 @Hua-Lei  
 已对access文档管理部分进行重构（通过doc_id做CRUD）  
-另外在agent的TOOL CALL中将openapi读取拆分成两步的读取工具：list概要 —— 展开具体的某项
+另外在agent的TOOL CALL中将openapi读取拆分成两步的读取工具：list概要 —— 展开具体的某项’
+
+- [] 修改项目/项目级配置后续可能膨胀，这里后续要重做下界面设计
 
 
 
@@ -44,9 +46,8 @@
 - [] 项目Project下配置细化  
 鉴权相关... TODO
 
-- [] ！！可复现相关 ：被测系统状态隔离 @Hua-Lei                             
-除了以上的项目级环境配置应该在执行结果处明确，还应该约束被测系统的数据副作用  
-TODO
+- [x] ！！可复现相关 ：被测系统状态隔离 @Hua-Lei                             
+简单做了初版：system prompt增强了一下，另外在项目配置中加上一个测试用清理hook入口
 
 
 

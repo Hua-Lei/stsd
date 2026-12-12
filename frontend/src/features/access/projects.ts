@@ -5,6 +5,7 @@ import type {
   ProjectWorkspace,
   VersionDocument,
 } from '../../types/platform'
+import type { ProjectHooks } from './hooks'
 import {
   addProjectVersion,
   addProjectVersionDocument,
@@ -187,12 +188,18 @@ export async function updateBackendProject(
   name: string,
   baseUrl: string,
   actorId: string,
+  hooks?: ProjectHooks | null,
 ): Promise<ProjectWorkspace> {
+  const webConfig: Record<string, unknown> = { ...project.webConfig, base_url: baseUrl }
+  if (hooks !== undefined) {
+    if (hooks) webConfig.hooks = hooks
+    else delete webConfig.hooks
+  }
   const view = await updateProject(
     project.id,
     {
       name,
-      web_config: { ...project.webConfig, base_url: baseUrl },
+      web_config: webConfig,
     },
     actorId,
   )

@@ -31,6 +31,7 @@ import {
   UserDeleteOutlined,
 } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
+import ProjectHooksFields from '../components/ProjectHooksFields'
 import RatioRing from '../components/RatioRing'
 import type {
   DemoRun,
@@ -62,6 +63,11 @@ import {
   updateBackendProject,
   versionFromBackend,
 } from '../features/access/projects'
+import {
+  buildProjectHooks,
+  projectHooksFormValues,
+  type HookFormValues,
+} from '../features/access/hooks'
 function emptyOpenapi(projectName: string, version: string): JsonObject {
   return {
     openapi: '3.0.3',
@@ -459,7 +465,11 @@ export default function ProjectPage({
               icon={<EditOutlined aria-hidden="true" />}
               onClick={() => {
                 form.resetFields()
-                form.setFieldsValue({ name: project.name, baseUrl: project.baseUrl })
+                form.setFieldsValue({
+                  name: project.name,
+                  baseUrl: project.baseUrl,
+                  hooks: projectHooksFormValues(project.webConfig),
+                })
                 setSelectedDocs([])
                 setEdit(true)
               }}
@@ -814,12 +824,14 @@ export default function ProjectPage({
             requirements,
             requirementsName,
             openapi,
+            hooks,
           }: {
             name: string
             baseUrl: string
             requirements?: string
             requirementsName?: string
             openapi?: string
+            hooks?: { before?: HookFormValues; after?: HookFormValues }
           }) => {
             const nextName = name.trim()
             const requirementText = requirements?.trim()
@@ -838,7 +850,15 @@ export default function ProjectPage({
               if (backend) {
                 // 后端版本的文档由 VersionDocumentsManager 按 doc_id 独立管理，
                 // 这里只保存项目元数据。
-                onChange(await updateBackendProject(project, nextName, baseUrl, actorId))
+                onChange(
+                  await updateBackendProject(
+                    project,
+                    nextName,
+                    baseUrl,
+                    actorId,
+                    buildProjectHooks(hooks?.before, hooks?.after),
+                  ),
+                )
               } else {
                 onChange({
                   ...project,
@@ -898,6 +918,7 @@ export default function ProjectPage({
           >
             <Input />
           </Form.Item>
+          {backend && <ProjectHooksFields form={form} />}
           {modalVersion && backend && (
             <VersionDocumentsManager
               project={project}

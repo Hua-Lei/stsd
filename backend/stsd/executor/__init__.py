@@ -1,4 +1,4 @@
-'''执行器：Job 队列、Worker、沙箱与平台适配器接缝。
+'''执行器：Job 队列、Worker、沙箱、平台适配器与运行钩子接缝。
 
 执行器不建立领域聚合：队列状态、领取与完成由 ``ExecutionStore`` 的短事务
 负责，单条修订的执行由 ``RevisionRunner`` 负责，执行结果只随
@@ -18,14 +18,22 @@ worker 领到任务后，把修订按环境签名（平台 kind、运行时版�
 平台适配器按实现声明的 kind 注册到 PlatformRegistry，执行器按 kind 选择，
 不直接依赖 pytest。本地子进程沙箱用于开发和测试；镜像选择与容器资源限额
 收在 Docker 沙箱工厂里，实现在同一端口后面。
+
+每次执行（任务或单条试跑）都把 ``run_id`` 与 ``test_prefix`` 作为内置绑定
+合入修订输入，平台映射成 ``STSD_RUN_ID`` 与 ``STSD_TEST_PREFIX``。项目
+``web_config['hooks']`` 可配置可选的 ``before_run`` / ``after_run`` HTTP
+钩子，只在任务执行时触发；``before_run`` 失败即熔断全部修订，``after_run``
+在 finally 中尽力调用且失败不覆盖执行结果。
 '''
 
+from .adapters.hooks import HttpHookCaller
 from .errors import (
     BindingUnavailable,
     EnvironmentBuildFailed,
     ExecError,
     ExecutionNotFound,
     ExecutionTimeout,
+    HookFailed,
     ImplementationMissing,
     InvalidArgument,
     PlatformNotSupported,
@@ -37,6 +45,7 @@ from .errors import (
 )
 from .executor import Executor
 from .platforms import PlatformRegistry
+from .ports import HookCaller, HookSpec
 from .records import (
     ExecutionStatus,
     PlatformResult,
@@ -57,6 +66,10 @@ __all__ = [
     'ExecutionStore',
     'ExecutionTimeout',
     'Executor',
+    'HookCaller',
+    'HookFailed',
+    'HookSpec',
+    'HttpHookCaller',
     'ImplementationMissing',
     'InvalidArgument',
     'PlatformNotSupported',

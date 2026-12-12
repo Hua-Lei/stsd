@@ -82,6 +82,10 @@ class BindingUnavailable(ExecError):
     '''实现声明的绑定名在当前项目配置里没有可用的值。'''
 
 
+class HookFailed(ExecError):
+    '''任务级钩子配置非法，或调用失败、超时、返回非 2xx。'''
+
+
 class PlatformNotSupported(ExecError):
     '''实现声明的平台没有注册适配器。'''
 

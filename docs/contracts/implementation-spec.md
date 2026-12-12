@@ -27,6 +27,15 @@
 
 执行器把绑定作为环境变量传入容器：绑定名转成大写、非字母数字换成 `_`、加 `STSD_` 前缀，`base_url` 对应 `STSD_BASE_URL`。实现从环境变量取得绑定值，不要把值写进文件。
 
+### 平台内置绑定
+
+执行器每次执行都会自动附加两个内置绑定，不需要在 `inputs` 里声明：
+
+*   `run_id`：本次执行的标识。任务执行取队列行的 `task_run_id`，单条试跑取 `trial-` 加 12 位十六进制
+*   `test_prefix`：由 `run_id` 去除非字母数字字符、转小写后取前 8 位，加 `stsd_` 前缀，例如 `stsd_8f3a1c2d`
+
+两者映射为 `STSD_RUN_ID` 与 `STSD_TEST_PREFIX`。项目 `web_config` 里的同名字段不能覆盖它们；用例用这个前缀拼出本次执行独有的数据标识，避免回归重跑时的唯一键冲突。
+
 ## pytest
 
 pytest 平台的字段是 `python_version`、`pip`、`main_file`：

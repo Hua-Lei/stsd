@@ -7,6 +7,8 @@ Executor 只做三件事：把任务放进队列、领取任务并跑完、同�
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import uuid4
@@ -14,10 +16,12 @@ from uuid import uuid4
 from stsd.shared.events import EventPublisher, TaskExecCompleted
 from stsd.shared.execution import RevisionResult
 
+from .adapters.hooks import HttpHookCaller
 from .errors import (
     BindingUnavailable,
     ExecError,
     ExecutionNotFound,
+    HookFailed,
     ImplementationMissing,
     InvalidArgument,
     RevisionNotFound,
@@ -25,7 +29,8 @@ from .errors import (
     TaskNotExecutable,
     TaskNotFound,
 )
-from .ports import BindingLookup, TaskReader, TestPointReader
+from .hooks import parse_hook
+from .ports import BindingLookup, HookCaller, TaskReader, TestPointReader
 from .records import (
     ExecutionStatus,
     QueueEntry,
@@ -38,6 +43,8 @@ from .records import (
 from .runner import RevisionRunner
 from .store import ExecutionStore, utc_now
 from .worker import Clock, TaskQueueWorker
+
+logger = logging.getLogger(__name__)
 
 _USE_REVISION_PROJECT = object()
 
@@ -52,6 +59,7 @@ class Executor:
         binding_lookup: BindingLookup,
         runner: RevisionRunner,
         publisher: EventPublisher,
+        hook_caller: HookCaller | None = None,
         clock: Clock = utc_now,
         worker_id: str | None = None,
         poll_interval: float = 1.0,
@@ -62,6 +70,7 @@ class Executor:
         self._testpoint_reader = testpoint_reader
         self._binding_lookup = binding_lookup
         self._runner = runner
+        self._hook_caller = hook_caller or HttpHookCaller()
         self._clock = clock
         self._task_queue_worker = TaskQueueWorker(
             store=store,
@@ -111,10 +120,14 @@ class Executor:
         _require_text(actor_id, 'actor_id')
         _require_text(testpoint_id, 'testpoint_id')
         _require_revision_ver(revision_ver)
+        run_id = f'trial-{uuid4().hex[:12]}'
 
         try:
             revision_input = self._prepare_revision_input(
-                testpoint_id, revision_ver, require_frozen=False
+                testpoint_id,
+                revision_ver,
+                require_frozen=False,
+                run_id=run_id,
             )
         except BindingUnavailable as exc:
             return RevisionOutcome(
@@ -144,10 +157,11 @@ class Executor:
         if task.status != 'LOCKED':
             raise TaskNotExecutable(entry.task_id, task.status)
         web_config = self._binding_lookup.get_web_config(task.project_id)
+        outcomes = self._execute_task(task, web_config, entry.task_run_id)
         return _build_event(
             task,
             entry.task_run_id,
-            self._execute_task(task, web_config),
+            outcomes,
             _target_base_url(web_config),
         )
 
@@ -156,6 +170,22 @@ class Executor:
         self,
         task: TaskDetail,
         web_config: Mapping[str, Any] | None,
+        run_id: str,
+    ) -> list[RevisionOutcome]:
+        try:
+            self._invoke_hook('before_run', web_config, run_id, task.task_id)
+        except HookFailed as exc:
+            return [_hook_failed_outcome(item, exc) for item in task.items]
+        try:
+            return self._run_revisions(task, web_config, run_id)
+        finally:
+            self._invoke_after_run(web_config, run_id, task.task_id)
+
+    def _run_revisions(
+        self,
+        task: TaskDetail,
+        web_config: Mapping[str, Any] | None,
+        run_id: str,
     ) -> list[RevisionOutcome]:
         outcomes: dict[RevisionKey, RevisionOutcome] = {}
         inputs: list[RevisionInput] = []
@@ -167,6 +197,7 @@ class Executor:
                     item.revision_ver,
                     require_frozen=True,
                     web_config=web_config,
+                    run_id=run_id,
                 )
             except BindingUnavailable as exc:
                 outcomes[item.key] = _not_run_outcome(item, exc)
@@ -189,12 +220,43 @@ class Executor:
             )
         return [outcomes[item.key] for item in task.items]
 
+    def _invoke_hook(
+        self,
+        name: str,
+        web_config: Mapping[str, Any] | None,
+        run_id: str,
+        task_id: str,
+    ) -> None:
+        hook = parse_hook(web_config, name)
+        if hook is None:
+            return
+        self._hook_caller.invoke(
+            hook,
+            run_id=run_id,
+            test_prefix=_test_prefix(run_id),
+            task_id=task_id,
+        )
+
+    def _invoke_after_run(
+        self,
+        web_config: Mapping[str, Any] | None,
+        run_id: str,
+        task_id: str,
+    ) -> None:
+        try:
+            self._invoke_hook('after_run', web_config, run_id, task_id)
+        except Exception as exc:  # noqa: BLE001 - 清理失败不能覆盖执行结论
+            logger.warning(
+                'after_run hook failed for task %s: %s', task_id, exc
+            )
+
     def _prepare_revision_input(
         self,
         testpoint_id: str,
         revision_ver: int,
         *,
         require_frozen: bool,
+        run_id: str,
         web_config: Mapping[str, Any] | None | object = _USE_REVISION_PROJECT,
     ) -> RevisionInput:
         revision = self._testpoint_reader.get_revision(
@@ -219,9 +281,11 @@ class Executor:
             )
         else:
             resolved_config = web_config  # type: ignore[assignment]
-        bindings = _resolve_bindings(
-            implementation.inputs, resolved_config
-        )
+        bindings = {
+            **_resolve_bindings(implementation.inputs, resolved_config),
+            'run_id': run_id,
+            'test_prefix': _test_prefix(run_id),
+        }
         return RevisionInput(
             testpoint_id=testpoint_id,
             revision_ver=revision_ver,
@@ -281,6 +345,24 @@ def _resolve_bindings(
             )
         bindings[name] = value
     return bindings
+
+
+def _test_prefix(run_id: str) -> str:
+    '''把运行标识收敛成全小写字母数字加下划线的数据前缀。'''
+
+    cleaned = re.sub(r'[^a-zA-Z0-9]', '', run_id).lower()
+    return f'stsd_{cleaned[:8]}'
+
+
+def _hook_failed_outcome(
+    item: TaskItem, error: Exception
+) -> RevisionOutcome:
+    return RevisionOutcome(
+        testpoint_id=item.testpoint_id,
+        revision_ver=item.revision_ver,
+        status='not_run',
+        output=f'before_run hook failed: {error}',
+    )
 
 
 def _not_run_outcome(

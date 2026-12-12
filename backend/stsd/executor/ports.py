@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from stsd.shared.implementation import Implementation
@@ -45,6 +46,29 @@ class TestPointReader(Protocol):
 class BindingLookup(Protocol):
     def get_web_config(self, project_id: str) -> Mapping[str, Any] | None:
         '''读项目上的绑定配置；项目不存在时返回 None。'''
+        ...
+
+
+@dataclass(frozen=True)
+class HookSpec:
+    '''一次任务级钩子调用的配置。'''
+
+    url: str
+    method: str = 'POST'
+    headers: Mapping[str, str] = field(default_factory=dict)
+    timeout: float = 15.0
+
+
+class HookCaller(Protocol):
+    def invoke(
+        self,
+        hook: HookSpec,
+        *,
+        run_id: str,
+        test_prefix: str,
+        task_id: str,
+    ) -> None:
+        '''调用钩子；网络异常、超时或非 2xx 响应时抛 HookFailed。'''
         ...
 
 

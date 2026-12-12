@@ -579,9 +579,10 @@ class ExecutorTest(unittest.TestCase):
         )
 
         self.assertEqual(outcome.status, 'passed')
-        self.assertEqual(
-            self.platform.runs[0][2], {'base_url': 'http://example.test'}
-        )
+        bindings = self.platform.runs[0][2]
+        self.assertEqual(bindings['base_url'], 'http://example.test')
+        self.assertTrue(bindings['run_id'].startswith('trial-'))
+        self.assertTrue(bindings['test_prefix'].startswith('stsd_'))
         self.assertIsNone(self.store.get_latest_for_task('tp1'))
         self.assertEqual(self.publisher.events, [])
         self.assertEqual(len(self.sandbox_factory.created), 1)

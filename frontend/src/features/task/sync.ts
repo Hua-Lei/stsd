@@ -1,20 +1,7 @@
 import type { LocalTask } from '../../types/library'
 import type { DemoRun, RunItem } from '../../types/platform'
-import {
-  getLatestExecution,
-  getRun,
-  getTask,
-  listRuns,
-  listTasks,
-  startTask,
-} from './api'
-import type {
-  ExecutionStatus,
-  RunSummary,
-  RunView,
-  TaskSummary,
-  TaskView,
-} from './types'
+import { getLatestExecution, getRun, getTask, listRuns, listTasks, startTask } from './api'
+import type { ExecutionStatus, RunSummary, RunView, TaskSummary, TaskView } from './types'
 
 /**
  * 从后端读取任务列表与详情，映射成页面使用的形状。
@@ -22,9 +9,7 @@ import type {
  */
 export async function loadProjectTasks(projectId: string): Promise<LocalTask[]> {
   const summaries = await listTasks(projectId)
-  const details = await Promise.all(
-    summaries.map((summary) => getTask(projectId, summary.task_id)),
-  )
+  const details = await Promise.all(summaries.map((summary) => getTask(projectId, summary.task_id)))
   return summaries.map((summary, index) => toLocalTask(summary, details[index]))
 }
 
@@ -73,6 +58,7 @@ export function toDemoRunSummary(summary: RunSummary): DemoRun {
     status: 'done',
     executionStatus: 'done',
     counts: summary.counts,
+    targetBaseUrl: summary.target_base_url ?? '',
     results: [],
   }
 }
@@ -87,6 +73,7 @@ export function toDemoRun(view: RunView): DemoRun {
     status: 'done',
     executionStatus: 'done',
     counts: view.counts,
+    targetBaseUrl: view.target_base_url ?? '',
     results: view.results.map((result) => ({
       id: result.testpoint_id,
       name: result.testpoint_name || result.testpoint_id,
@@ -95,6 +82,13 @@ export function toDemoRun(view: RunView): DemoRun {
       duration: result.duration_ms,
       output: result.output,
       request: {},
+      checks: (result.checks ?? []).map((check) => ({
+        name: check.name,
+        status: check.status,
+        duration: check.duration_ms,
+        message: check.message,
+      })),
+      traceCount: result.trace_count ?? 0,
     })),
   }
 }

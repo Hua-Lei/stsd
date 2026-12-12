@@ -184,7 +184,7 @@ def bootstrap(
         sandbox_factory = _build_sandbox_factory(
             runtime, settings, work_root
         )
-    platform = _build_platform_registry(platform, runtime, settings)
+    platform = _build_platform_registry(platform, runtime)
     runner = RevisionRunner(
         sandbox_factory,
         platform,
@@ -335,6 +335,8 @@ def _create_schema(engine: Engine) -> None:
         agent_store,
     ):
         orm_module.metadata.create_all(engine)
+    # 新增列不会由 create_all 补到已有表上，旧库需要显式升级。
+    results_orm.upgrade_schema(engine)
     # 新增操作类型后，旧 SQLite 库的 CHECK 约束需要重建表才能接受新 kind。
     agent_store.upgrade_operation_kinds(engine)
 
@@ -391,7 +393,10 @@ def _build_sandbox_factory(
     if runtime == "docker":
         from stsd.executor.adapters.sandbox import DockerSandboxFactory
 
-        return DockerSandboxFactory(network=settings.docker_network)
+        return DockerSandboxFactory(
+            network=settings.docker_network,
+            image_prefix=settings.docker_image,
+        )
     return LocalSandboxFactory(
         work_root if work_root is not None else settings.work_root
     )
@@ -400,14 +405,9 @@ def _build_sandbox_factory(
 def _build_platform_registry(
     platform: PlatformAdapter | PlatformRegistry | None,
     runtime: str,
-    settings: ExecutionSettings,
 ) -> PlatformRegistry:
     if platform is None:
-        return PlatformRegistry(
-            default_platforms(
-                runtime=runtime, image_prefix=settings.docker_image
-            )
-        )
+        return PlatformRegistry(default_platforms(runtime=runtime))
     if isinstance(platform, PlatformRegistry):
         return platform
     return PlatformRegistry([platform])

@@ -1,6 +1,7 @@
 '''事件发布端口、进程内消息总线，以及跨模块事件载荷。
 
-模块只依赖 ``EventPublisher``；发布发生在发布方的数据提交之后。
+模块只依赖 ``EventPublisher``；发布发生在发布方的数据提交之后。执行结果与
+留证值对象在 ``stsd.shared.execution``，这里只定义事件本身。
 '''
 
 from __future__ import annotations
@@ -8,30 +9,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
+
+from stsd.shared.execution import RevisionResult
 
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[object], None]
 
-RevisionStatus = Literal['passed', 'failed', 'error', 'not_run']
 
-
-@dataclass(frozen=True)
-class RevisionResult:
-    '''一次任务里某条修订的结果。
-
-    ``output`` 是平台进程的原始输出，``not_run`` 时是没跑起来的原因。
-    执行器不解析它，结果系统原样保存和展示。
-    '''
-
-    testpoint_id: str
-    revision_ver: int
-    status: RevisionStatus
-    output: str
-    duration_ms: float = 0.0
-    
-    
 @dataclass(frozen=True)
 class TaskStarted:
     '''任务已锁定并请求执行。
@@ -51,6 +37,7 @@ class TaskExecCompleted:
     task_id: str
     task_run_id: str
     results: tuple[RevisionResult, ...]
+    target_base_url: str = ''  # 本次执行的被测目标地址快照
 
 
 @runtime_checkable

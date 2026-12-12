@@ -12,7 +12,8 @@ import logging
 import posixpath
 import tarfile
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -71,9 +72,17 @@ class SdkDockerClient:
     '''把 Docker SDK 收敛成沙箱需要的几个操作。'''
 
     def __init__(
-        self, client: docker_sdk.DockerClient | None = None
+        self,
+        client: docker_sdk.DockerClient | None = None,
+        *,
+        mem_limit: str = '512m',
+        nano_cpus: int = 1_000_000_000,
+        pids_limit: int = 128,
     ) -> None:
         self._client = client or docker_sdk.from_env()
+        self._mem_limit = mem_limit
+        self._nano_cpus = nano_cpus
+        self._pids_limit = pids_limit
 
     def create_container(
         self,
@@ -90,6 +99,9 @@ class SdkDockerClient:
             'auto_remove': True,
             'name': name,
             'working_dir': workdir,
+            'mem_limit': self._mem_limit,
+            'nano_cpus': self._nano_cpus,
+            'pids_limit': self._pids_limit,
         }
         if network:
             options['network'] = network
@@ -131,10 +143,15 @@ class SdkDockerClient:
         thread.join(timeout)
         if thread.is_alive():
             # Docker 没有单独终止 exec 的接口；只能删容器让进程退出。
-            # 这里抛 SandboxBroken，Runner 会重建沙箱；最终结论仍是 error，
-            # 与本地沙箱超时归为 ExecutionTimeout 的结论一致。
+            # 返回超时结果而不是抛异常，与本地子进程沙箱的超时契约一致；
+            # DockerSandbox 会因此把自己标记为不健康，Runner 重建沙箱。
             self._discard(container)
-            raise SandboxBroken('docker exec timed out and was discarded')
+            return CommandResult(
+                exit_code=-9,
+                stdout='',
+                stderr='docker exec timed out',
+                timed_out=True,
+            )
         if failure:
             raise SandboxBroken('docker exec failed') from failure[0]
 
@@ -261,6 +278,7 @@ class DockerSandbox:
         self._container = container
         self.image = image
         self._closed = False
+        self._healthy = True
 
     def write_file(self, path: str, content: str) -> None:
         self._write_file(ROOT, path, content)
@@ -282,10 +300,23 @@ class DockerSandbox:
         self._exec(('mkdir', '-p', path), timeout=60)
         return DockerWorkspace(self, path)
 
+    @contextmanager
+    def workspace(self, name: str) -> Iterator[DockerWorkspace]:
+        workspace = self.new_workspace(name)
+        try:
+            yield workspace
+        finally:
+            workspace.cleanup()
+
+    @property
+    def is_healthy(self) -> bool:
+        return self._healthy and not self._closed
+
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
+        self._healthy = False
         self._client.remove(self._container)
 
     # ------------------------------------------------------------------ 文件
@@ -310,24 +341,30 @@ class DockerSandbox:
         env: Mapping[str, str] | None,
         timeout: float | None,
     ) -> CommandResult:
-        return self._client.exec(
-            self._container,
-            argv,
-            workdir=base,
-            env=env,
-            timeout=timeout,
-        )
+        try:
+            result = self._client.exec(
+                self._container,
+                argv,
+                workdir=base,
+                env=env,
+                timeout=timeout,
+            )
+        except SandboxBroken:
+            self._healthy = False
+            raise
+        if result.timed_out:
+            # 容器里的执行进程已经无法单独终止，容器被丢弃后只能重建。
+            self._healthy = False
+            try:
+                self._client.remove(self._container)
+            except Exception:  # 丢弃失败不能掩盖超时结论
+                logger.debug('failed to discard timed out container', exc_info=True)
+        return result
 
     def _exec(
         self, command: Sequence[str], *, timeout: float | None
     ) -> CommandResult:
-        result = self._client.exec(
-            self._container,
-            command,
-            workdir=ROOT,
-            env=None,
-            timeout=timeout,
-        )
+        result = self._run_in(ROOT, command, None, timeout)
         if result.exit_code != 0:
             raise SandboxBroken(
                 f'docker command {command[0]!r} failed: '
@@ -350,12 +387,16 @@ class DockerSandboxFactory:
         *,
         client: DockerClient | None = None,
         network: str | None = None,
+        image_prefix: str = 'python',
+        image_resolver: Callable[[EnvironmentSignature], str] | None = None,
     ) -> None:
         self._client = client or SdkDockerClient()
         self._network = network
+        self._image_prefix = image_prefix
+        self._image_resolver = image_resolver
 
     def create(self, environment: EnvironmentSignature) -> DockerSandbox:
-        image = environment.sandbox_image
+        image = self._image_for(environment)
         if not image:
             raise EnvironmentBuildFailed(
                 'environment has no sandbox image'
@@ -375,6 +416,16 @@ class DockerSandboxFactory:
                 f'failed to start docker image {image}'
             ) from exc
         return DockerSandbox(self._client, container, image)
+
+    def _image_for(self, environment: EnvironmentSignature) -> str:
+        if self._image_resolver is not None:
+            return self._image_resolver(environment)
+        if environment.kind == 'pytest':
+            return f'{self._image_prefix}:{environment.runtime_version}-slim'
+        raise EnvironmentBuildFailed(
+            f'no docker image mapping for environment kind '
+            f'{environment.kind!r}'
+        )
 
 
 def _join(base: str, path: str) -> str:

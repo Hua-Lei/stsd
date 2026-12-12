@@ -12,9 +12,7 @@ from .pytest import PytestPlatform
 __all__ = ['PytestPlatform', 'default_platforms']
 
 
-def default_platforms(
-    *, runtime: str, image_prefix: str = 'python'
-) -> Sequence[PlatformAdapter]:
+def default_platforms(*, runtime: str) -> Sequence[PlatformAdapter]:
     '''按运行时给出默认平台；新增平台在这里注册，不动执行器核心。'''
     if runtime == 'docker':
         return (
@@ -22,7 +20,6 @@ def default_platforms(
                 python='python',
                 install_pytest=True,
                 install_requirements=True,
-                image_prefix=image_prefix,
             ),
         )
     return (
@@ -30,6 +27,5 @@ def default_platforms(
             python=sys.executable,
             install_pytest=False,
             install_requirements=False,
-            image_prefix=image_prefix,
         ),
     )

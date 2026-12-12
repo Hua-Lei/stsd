@@ -3,21 +3,26 @@
 一条实现声明说明它跑在哪个平台、由哪些文件构成、需要什么环境、执行时
 要填入哪些绑定。声明只保存包内路径和内容哈希，文件内容由用例库的
 ``get_implementation_files`` 读取，形状见 docs/contracts/implementation-spec.md。
+
+声明按平台选择一个自校验的数据类；平台特有的运行字段与平台字段放在同一个
+类里，不再拆成独立的形状对象。
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar, Self
 
 PYTEST_KIND = 'pytest'
 PYTEST_BASE_URL = 'base_url'
 
 _HASH_RE = re.compile(r'^sha256:[0-9a-f]{64}$')
 _PYTHON_VERSION_RE = re.compile(r'^\d+\.\d+(?:\.\d+)?$')
+_INPUT_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_]*$')
 
 
 class InvalidImplementation(ValueError):
@@ -61,6 +66,50 @@ def _as_mapping(value: object, field: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise InvalidImplementation(f'{field} must be an object')
     return value
+
+
+def _validate_inputs(value: object) -> tuple[str, ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise InvalidImplementation('inputs must be a list of names')
+    names = tuple(value)
+    if not names:
+        raise InvalidImplementation('inputs must not be empty')
+    for name in names:
+        if not isinstance(name, str) or not _INPUT_NAME_RE.fullmatch(name):
+            raise InvalidImplementation(
+                f'invalid input name {name!r}; expected a variable name'
+            )
+    if len(set(names)) != len(names):
+        raise InvalidImplementation('inputs must not contain duplicates')
+    return names
+
+
+def _validate_python_version(value: object) -> str:
+    if not isinstance(value, str) or not _PYTHON_VERSION_RE.fullmatch(value):
+        raise InvalidImplementation('python_version must look like "3.14"')
+    return value
+
+
+def _normalize_pip(value: object) -> tuple[str, ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise InvalidImplementation('pip must be a list of strings')
+    lines: list[str] = []
+    for line in value:
+        if not isinstance(line, str):
+            raise InvalidImplementation('pip must be a list of strings')
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if '\n' in stripped or '\r' in stripped:
+            raise InvalidImplementation(
+                'each pip requirement must be a single line'
+            )
+        if stripped.startswith('-'):
+            raise InvalidImplementation(
+                'pip requirement lines must not start with "-"'
+            )
+        lines.append(stripped)
+    return tuple(sorted(set(lines)))
 
 
 @dataclass(frozen=True)
@@ -144,165 +193,129 @@ def package_from_files(files: Mapping[str, str]) -> Package:
     return Package.from_files(files)
 
 
-@dataclass(frozen=True)
-class PytestRequirements:
-    """pytest 实现要求的构建环境：python 版本与 pip 依赖行。"""
+class Implementation(ABC):
+    """所有平台实现声明的抽象基类；子类声明 ``kind`` 即自动注册。
 
+    下游模块只依赖这个抽象边界，按 ``kind`` 通过 ``parse_implementation``
+    取到具体平台数据类；新增平台不需要改任何解析分支。
+    """
+
+    kind: ClassVar[str]
+    source: Package
+    inputs: tuple[str, ...]
+
+    _registry: ClassVar[dict[str, type[Implementation]]] = {}
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        kind = cls.__dict__.get('kind')
+        if kind is None:
+            return
+        if not isinstance(kind, str) or not kind:
+            raise ValueError('implementation kind must be a non-empty string')
+        if kind in Implementation._registry:
+            raise ValueError(f'duplicate implementation kind {kind!r}')
+        Implementation._registry[kind] = cls
+
+    def _validate_common(self) -> None:
+        if not isinstance(self.source, Package):
+            raise InvalidImplementation('source must be a Package')
+        object.__setattr__(self, 'inputs', _validate_inputs(self.inputs))
+
+    @abstractmethod
+    def to_dict(self) -> dict[str, Any]: ...
+
+    @classmethod
+    @abstractmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Self: ...
+
+
+@dataclass(frozen=True)
+class PytestImplementation(Implementation):
+    """pytest 平台的实现声明。
+
+    通用字段是 ``kind``、``source``、``inputs``；``python_version``、``pip``
+    与 ``main_file`` 由 pytest 平台自己校验。``to_dict`` 仍输出历史形状
+    （``requirements`` + ``runtime_spec``），已有库记录、HTTP 返回和前端
+    编辑器不必跟着改；``from_dict`` 同时接受历史形状、平铺形状与 ``spec``
+    形状。
+    """
+
+    kind: ClassVar[str] = PYTEST_KIND
+    source: Package
     python_version: str
+    main_file: str
+    inputs: tuple[str, ...] = (PYTEST_BASE_URL,)
     pip: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if not isinstance(self.python_version, str) or not (
-            _PYTHON_VERSION_RE.fullmatch(self.python_version)
-        ):
-            raise InvalidImplementation(
-                'python_version must look like "3.14"'
-            )
-        if isinstance(self.pip, (str, bytes)) or not isinstance(
-            self.pip, Sequence
-        ):
-            raise InvalidImplementation('pip must be a list of strings')
-        lines: list[str] = []
-        for line in self.pip:
-            if not isinstance(line, str):
-                raise InvalidImplementation('pip must be a list of strings')
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if '\n' in stripped or '\r' in stripped:
-                raise InvalidImplementation(
-                    'each pip requirement must be a single line'
-                )
-            if stripped.startswith('-'):
-                raise InvalidImplementation(
-                    'pip requirement lines must not start with "-"'
-                )
-            lines.append(stripped)
-        object.__setattr__(self, 'pip', tuple(sorted(set(lines))))
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            'python_version': self.python_version,
-            'pip': list(self.pip),
-        }
-
-    @classmethod
-    def from_dict(cls, data: object) -> PytestRequirements:
-        raw = _as_mapping(data, 'requirements')
-        python_version = raw.get('python_version')
-        pip = raw.get('pip', [])
-        if not isinstance(pip, Sequence) or isinstance(pip, (str, bytes)):
-            raise InvalidImplementation('requirements.pip must be a list')
-        return cls(python_version=python_version, pip=tuple(pip))
-
-
-@dataclass(frozen=True)
-class PytestRuntimeSpec:
-    """pytest 实现怎么运行：入口文件。"""
-
-    main_file: str
-
-    def __post_init__(self) -> None:
+        self._validate_common()
+        _validate_python_version(self.python_version)
         _validate_path(self.main_file, 'main_file')
-
-    def to_dict(self) -> dict[str, str]:
-        return {'main_file': self.main_file}
-
-    @classmethod
-    def from_dict(cls, data: object) -> PytestRuntimeSpec:
-        raw = _as_mapping(data, 'runtime_spec')
-        try:
-            main_file = raw['main_file']
-        except KeyError as exc:
+        object.__setattr__(self, 'pip', _normalize_pip(self.pip))
+        if self.main_file not in self.source.paths():
             raise InvalidImplementation(
-                'runtime_spec is missing "main_file"'
-            ) from exc
-        return cls(main_file=main_file)
-
-
-@dataclass(frozen=True)
-class Implementation:
-    """一条修订携带的实现声明。
-
-    平台标识当前只接受 pytest；requirements/runtime_spec 的形状随 kind 而定。
-    文件内容不在声明里，``source`` 只保存路径和内容哈希。
-    """
-
-    kind: str
-    source: Package
-    requirements: PytestRequirements
-    runtime_spec: PytestRuntimeSpec
-    inputs: tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.kind, str) or self.kind != PYTEST_KIND:
-            raise InvalidImplementation(
-                f'unsupported implementation kind {self.kind!r}'
-            )
-        if not isinstance(self.source, Package):
-            raise InvalidImplementation('source must be a Package')
-        if not isinstance(self.requirements, PytestRequirements):
-            raise InvalidImplementation(
-                'requirements must be PytestRequirements'
-            )
-        if not isinstance(self.runtime_spec, PytestRuntimeSpec):
-            raise InvalidImplementation(
-                'runtime_spec must be PytestRuntimeSpec'
-            )
-        if isinstance(self.inputs, (str, bytes)) or not isinstance(
-            self.inputs, Sequence
-        ):
-            raise InvalidImplementation('inputs must be a list of names')
-        names = tuple(self.inputs)
-        if not names or any(
-            not isinstance(name, str) or not name.strip() for name in names
-        ):
-            raise InvalidImplementation('inputs must contain non-empty names')
-        if len(set(names)) != len(names):
-            raise InvalidImplementation('inputs must not contain duplicates')
-        object.__setattr__(self, 'inputs', names)
-        if names != (PYTEST_BASE_URL,):
-            raise InvalidImplementation(
-                'pytest implementation inputs must be ("base_url",)'
-            )
-        if self.runtime_spec.main_file not in self.source.paths():
-            raise InvalidImplementation(
-                'runtime_spec.main_file must be one of the source files'
+                'main_file must be one of the source files'
             )
 
     def to_dict(self) -> dict[str, Any]:
         return {
             'kind': self.kind,
             'source': self.source.to_dict(),
-            'requirements': self.requirements.to_dict(),
-            'runtime_spec': self.runtime_spec.to_dict(),
+            'requirements': {
+                'python_version': self.python_version,
+                'pip': list(self.pip),
+            },
+            'runtime_spec': {'main_file': self.main_file},
             'inputs': list(self.inputs),
         }
 
     @classmethod
-    def from_dict(cls, data: object) -> Implementation:
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
         raw = _as_mapping(data, 'implementation')
+        if 'source' not in raw:
+            raise InvalidImplementation('implementation is missing "source"')
+        source = Package.from_dict(raw['source'])
+
+        if 'spec' in raw:
+            platform = _as_mapping(raw['spec'], 'spec')
+        elif 'requirements' in raw or 'runtime_spec' in raw:
+            requirements = _as_mapping(
+                raw.get('requirements', {}), 'requirements'
+            )
+            runtime_spec = _as_mapping(
+                raw.get('runtime_spec', {}), 'runtime_spec'
+            )
+            platform = {**requirements, **runtime_spec}
+        else:
+            platform = raw
         try:
-            kind = raw['kind']
-            source = raw['source']
-            requirements = raw['requirements']
-            runtime_spec = raw['runtime_spec']
-            inputs = raw['inputs']
+            python_version = platform['python_version']
+            main_file = platform['main_file']
         except KeyError as exc:
             raise InvalidImplementation(
                 f'implementation is missing {exc.args[0]!r}'
             ) from exc
-        if not isinstance(inputs, Sequence) or isinstance(
-            inputs, (str, bytes)
-        ):
-            raise InvalidImplementation('inputs must be a list of names')
+
         return cls(
-            kind=kind,
-            source=Package.from_dict(source),
-            requirements=PytestRequirements.from_dict(requirements),
-            runtime_spec=PytestRuntimeSpec.from_dict(runtime_spec),
-            inputs=tuple(inputs),
+            source=source,
+            python_version=python_version,
+            main_file=main_file,
+            inputs=tuple(raw.get('inputs', (PYTEST_BASE_URL,))),
+            pip=tuple(platform.get('pip', ())),
         )
+
+
+def parse_implementation(data: object) -> Implementation:
+    """按 ``kind`` 把 JSON 形状的实现声明分发给已注册的平台数据类。"""
+    raw = _as_mapping(data, 'implementation')
+    kind = raw.get('kind')
+    cls = Implementation._registry.get(kind) if isinstance(kind, str) else None
+    if cls is None:
+        raise InvalidImplementation(
+            f'unsupported implementation kind {kind!r}'
+        )
+    return cls.from_dict(raw)
 
 
 def validate_implementation(value: object) -> Implementation:
@@ -311,14 +324,4 @@ def validate_implementation(value: object) -> Implementation:
         raise InvalidImplementation(
             'implementation must be an Implementation'
         )
-    return Implementation(
-        kind=value.kind,
-        source=Package.from_dict(value.source.to_dict()),
-        requirements=PytestRequirements.from_dict(
-            value.requirements.to_dict()
-        ),
-        runtime_spec=PytestRuntimeSpec.from_dict(
-            value.runtime_spec.to_dict()
-        ),
-        inputs=tuple(value.inputs),
-    )
+    return parse_implementation(value.to_dict())

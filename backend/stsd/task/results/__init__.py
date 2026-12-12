@@ -5,7 +5,7 @@
 """
 
 from .app import ResultsApp, build_results_app
-from .command import GetRun, ListRuns, RecordTaskResults
+from .command import GetRevisionTraces, GetRun, ListRuns, RecordTaskResults
 from .domain.errors import (
     InvalidArgument,
     InvalidEvent,
@@ -14,6 +14,7 @@ from .domain.errors import (
 )
 from .domain.model import ResultStatus, RevisionResultRecord, RunRecord
 from .service_layer.service import (
+    get_revision_traces,
     get_run,
     list_runs,
     record_task_results,
@@ -31,6 +32,7 @@ from .subscriber import ResultRecordingSubscriber
 
 __all__ = [
     "AbstractUnitOfWork",
+    "GetRevisionTraces",
     "GetRun",
     "InvalidArgument",
     "InvalidEvent",
@@ -48,6 +50,7 @@ __all__ = [
     "RunView",
     "SqlAlchemyUnitOfWork",
     "build_results_app",
+    "get_revision_traces",
     "get_run",
     "list_runs",
     "record_task_results",

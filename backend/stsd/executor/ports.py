@@ -8,6 +8,7 @@ Task、用例库、Access 的读取各是一个只读端口，由集成层实现
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from stsd.shared.implementation import Implementation
@@ -77,6 +78,15 @@ class Sandbox(Protocol):
     ) -> CommandResult: ...
 
     def new_workspace(self, name: str) -> Workspace: ...
+
+    def workspace(self, name: str) -> AbstractContextManager[Workspace]:
+        '''创建独立工作目录，退出上下文时自动清理。'''
+        ...
+
+    @property
+    def is_healthy(self) -> bool:
+        '''沙箱是否仍可继续执行；为 False 时调用方应丢弃并重建。'''
+        ...
 
     def close(self) -> None: ...
 

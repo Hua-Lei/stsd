@@ -11,11 +11,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
-from stsd.shared.events import (
-    EventPublisher,
-    RevisionResult,
-    TaskExecCompleted,
-)
+from stsd.shared.events import EventPublisher, TaskExecCompleted
+from stsd.shared.execution import RevisionResult
 
 from .errors import (
     BindingUnavailable,
@@ -146,13 +143,20 @@ class Executor:
             raise TaskNotFound(entry.task_id)
         if task.status != 'LOCKED':
             raise TaskNotExecutable(entry.task_id, task.status)
+        web_config = self._binding_lookup.get_web_config(task.project_id)
         return _build_event(
-            task, entry.task_run_id, self._execute_task(task)
+            task,
+            entry.task_run_id,
+            self._execute_task(task, web_config),
+            _target_base_url(web_config),
         )
 
     # ------------------------------------------------------------------ 执行
-    def _execute_task(self, task: TaskDetail) -> list[RevisionOutcome]:
-        web_config = self._binding_lookup.get_web_config(task.project_id)
+    def _execute_task(
+        self,
+        task: TaskDetail,
+        web_config: Mapping[str, Any] | None,
+    ) -> list[RevisionOutcome]:
         outcomes: dict[RevisionKey, RevisionOutcome] = {}
         inputs: list[RevisionInput] = []
 
@@ -231,6 +235,7 @@ def _build_event(
     task: TaskDetail,
     task_run_id: str,
     outcomes: Sequence[RevisionOutcome],
+    target_base_url: str,
 ) -> TaskExecCompleted:
     return TaskExecCompleted(
         task_id=task.task_id,
@@ -242,10 +247,21 @@ def _build_event(
                 status=outcome.status,
                 output=outcome.output,
                 duration_ms=outcome.duration_ms,
+                checks=outcome.checks,
+                http_traces=outcome.http_traces,
             )
             for outcome in outcomes
         ),
+        target_base_url=target_base_url,
     )
+
+
+def _target_base_url(web_config: Mapping[str, Any] | None) -> str:
+    '''执行目标快照：项目绑定里的 base_url，取不到时为空串。'''
+    if not isinstance(web_config, Mapping):
+        return ''
+    value = web_config.get('base_url')
+    return value if isinstance(value, str) else ''
 
 
 def _resolve_bindings(

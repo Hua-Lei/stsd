@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
+from stsd.shared.execution import CheckResult
+
 from ...common import utc_now
 from .errors import InvalidEvent
 
@@ -35,6 +37,8 @@ class RevisionResultRecord:
     output: str
     duration_ms: float
     testpoint_name: str = ""
+    checks: tuple[CheckResult, ...] = ()
+    trace_count: int = 0
 
     @property
     def key(self) -> tuple[str, int]:
@@ -50,7 +54,9 @@ class RevisionResultRecord:
         output: str,
         duration_ms: float,
         testpoint_name: str = "",
-    ) -> "RevisionResultRecord":
+        checks: Sequence[CheckResult] = (),
+        trace_count: int = 0,
+    ) -> RevisionResultRecord:
         if not isinstance(position, int) or position < 0:
             raise InvalidEvent("result position must be a non-negative integer")
         if not isinstance(testpoint_id, str) or not testpoint_id:
@@ -71,6 +77,20 @@ class RevisionResultRecord:
             raise InvalidEvent("duration_ms must be a non-negative number")
         if not isinstance(testpoint_name, str):
             raise InvalidEvent("testpoint_name must be a string")
+        if isinstance(checks, (str, bytes)) or not isinstance(
+            checks, Sequence
+        ):
+            raise InvalidEvent("checks must be a sequence of CheckResult")
+        if not all(isinstance(check, CheckResult) for check in checks):
+            raise InvalidEvent("checks must be CheckResult objects")
+        if (
+            isinstance(trace_count, bool)
+            or not isinstance(trace_count, int)
+            or trace_count < 0
+        ):
+            raise InvalidEvent(
+                "trace_count must be a non-negative integer"
+            )
         try:
             normalized_status = ResultStatus(status)
         except ValueError as exc:
@@ -85,6 +105,8 @@ class RevisionResultRecord:
             output=output,
             duration_ms=float(duration_ms),
             testpoint_name=testpoint_name,
+            checks=tuple(checks),
+            trace_count=trace_count,
         )
 
 
@@ -97,6 +119,7 @@ class RunRecord:
     task_name: str
     project_version: str
     received_at: datetime
+    target_base_url: str = ""
     results: list[RevisionResultRecord] = field(default_factory=list)
 
     @classmethod
@@ -108,8 +131,9 @@ class RunRecord:
         *,
         task_name: str = "",
         project_version: str = "",
+        target_base_url: str = "",
         received_at: datetime | None = None,
-    ) -> "RunRecord":
+    ) -> RunRecord:
         if not isinstance(run_id, str) or not run_id:
             raise InvalidEvent("run_id must be a non-empty string")
         if not isinstance(task_id, str) or not task_id:
@@ -118,6 +142,8 @@ class RunRecord:
             raise InvalidEvent("task_name must be a string")
         if not isinstance(project_version, str):
             raise InvalidEvent("project_version must be a string")
+        if not isinstance(target_base_url, str):
+            raise InvalidEvent("target_base_url must be a string")
         if not all(isinstance(item, RevisionResultRecord) for item in results):
             raise InvalidEvent("results must be RevisionResultRecord objects")
 
@@ -132,6 +158,7 @@ class RunRecord:
             task_name=task_name,
             project_version=project_version,
             received_at=received_at or utc_now(),
+            target_base_url=target_base_url,
             results=records,
         )
 

@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Query
 
 from stsd.api.deps import ContextDep
 from stsd.api.schemas import ERROR_RESPONSES
-from stsd.task.results import GetRun, ListRuns, RunSummary, RunView
+from stsd.task.results import (
+    GetRevisionTraces,
+    GetRun,
+    ListRuns,
+    RunSummary,
+    RunView,
+)
 
 router = APIRouter(
     prefix='/api', tags=['results'], responses=ERROR_RESPONSES
@@ -27,3 +35,27 @@ def list_runs(
 @router.get('/results/runs/{run_id}')
 def get_run(run_id: str, context: ContextDep) -> RunView:
     return context.task.results.get_run(GetRun(run_id=run_id))
+
+
+@router.get(
+    '/results/runs/{run_id}/results/{testpoint_id}'
+    '/{revision_ver}/traces',
+)
+def get_revision_traces(
+    run_id: str,
+    testpoint_id: str,
+    revision_ver: int,
+    context: ContextDep,
+) -> list[dict[str, Any]]:
+    '''按需读取一条修订的 HTTP 现场证据；列表与详情接口不带正文。'''
+
+    return [
+        trace.to_dict()
+        for trace in context.task.results.get_revision_traces(
+            GetRevisionTraces(
+                run_id=run_id,
+                testpoint_id=testpoint_id,
+                revision_ver=revision_ver,
+            )
+        )
+    ]

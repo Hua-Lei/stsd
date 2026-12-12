@@ -6,7 +6,14 @@
 
 from __future__ import annotations
 
-from ..command import GetRun, ListRuns, RecordTaskResults
+from stsd.shared.execution import HttpTrace
+
+from ..command import (
+    GetRevisionTraces,
+    GetRun,
+    ListRuns,
+    RecordTaskResults,
+)
 from ..domain.errors import InvalidArgument, RunNotFound
 from ..domain.model import RevisionResultRecord, RunRecord
 from . import views
@@ -23,28 +30,46 @@ def record_task_results(
         if existing is not None:
             return views.detail(existing)
 
-        records = [
-            RevisionResultRecord.from_values(
-                position,
-                result.testpoint_id,
-                result.revision_ver,
-                result.status,
-                result.output,
-                result.duration_ms,
-                command.testpoint_names.get(
-                    (result.testpoint_id, result.revision_ver), ""
-                ),
+        records = []
+        evidence = []
+        for position, result in enumerate(command.results):
+            traces = tuple(result.http_traces)
+            records.append(
+                RevisionResultRecord.from_values(
+                    position,
+                    result.testpoint_id,
+                    result.revision_ver,
+                    result.status,
+                    result.output,
+                    result.duration_ms,
+                    command.testpoint_names.get(
+                        (result.testpoint_id, result.revision_ver), ""
+                    ),
+                    checks=tuple(result.checks),
+                    trace_count=len(traces),
+                )
             )
-            for position, result in enumerate(command.results)
-        ]
+            if traces:
+                evidence.append(
+                    (
+                        result.testpoint_id,
+                        result.revision_ver,
+                        traces,
+                    )
+                )
         run = RunRecord.create(
             run_id=command.run_id,
             task_id=command.task_id,
             task_name=command.task_name or command.task_id,
             project_version=command.project_version,
+            target_base_url=command.target_base_url,
             results=records,
         )
         uow.runs.add(run)
+        for testpoint_id, revision_ver, traces in evidence:
+            uow.runs.add_traces(
+                command.run_id, testpoint_id, revision_ver, traces
+            )
         uow.commit()
         return views.detail(run)
 
@@ -69,6 +94,21 @@ def list_runs(
             views.summary(run)
             for run in uow.runs.list_runs(task_id, limit)
         ]
+
+
+def get_revision_traces(
+    uow: AbstractUnitOfWork, command: GetRevisionTraces
+) -> list[HttpTrace]:
+    """按需读取一条修订的 HTTP 现场证据，没有证据时返回空列表。"""
+
+    with uow:
+        if uow.runs.get(command.run_id) is None:
+            raise RunNotFound(command.run_id)
+        return list(
+            uow.runs.get_traces(
+                command.run_id, command.testpoint_id, command.revision_ver
+            )
+        )
 
 
 def _normalize_limit(value: object) -> int:

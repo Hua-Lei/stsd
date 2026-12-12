@@ -979,7 +979,7 @@
   font-size: 10px;
 }
 .task-detail-scroll {
-  padding: 20px;
+  padding: 20px 20px 96px;
   overflow: auto;
   min-height: 0;
   flex: 1;
@@ -1027,12 +1027,19 @@
 .task-detail-scroll .ant-table {
   font-size: 11px;
 }
-.task-detail-scroll .ant-collapse-header {
+.task-detail-scroll .ant-collapse:not(.trace-collapse) .ant-collapse-header {
   padding-left: 0 !important;
   font-weight: 600;
 }
-.task-detail-scroll .ant-collapse-body {
+.task-detail-scroll .ant-collapse:not(.trace-collapse) .ant-collapse-body {
   padding-left: 0 !important;
+}
+.task-detail-scroll .trace-collapse .ant-collapse-header {
+  padding: 10px 18px !important;
+  font-weight: 400;
+}
+.task-detail-scroll .trace-collapse .ant-collapse-body {
+  padding: 4px 18px 18px !important;
 }
 .section-title {
   display: flex;
@@ -1119,6 +1126,102 @@
 }
 .result-parsed {
   margin-top: 12px;
+}
+.result-evidence {
+  margin-top: 22px;
+}
+.result-evidence .section-title {
+  margin-top: 0;
+}
+.result-evidence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.result-evidence-actions > div {
+  display: flex;
+  gap: 6px;
+}
+.result-check-message {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 10px 12px;
+  background: #f3f6fb;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.trace-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.trace-heading code {
+  margin-left: 0;
+}
+.trace-url {
+  max-width: 46ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.trace-detail h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.trace-detail pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+}
+.trace-exchange {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 12px 14px;
+  container-type: inline-size;
+}
+.trace-request-head {
+  grid-column: 1;
+  grid-row: 1;
+}
+.trace-response-head {
+  grid-column: 2;
+  grid-row: 1;
+}
+.trace-request-body {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.trace-response-body {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+/* 详情栏够宽时按「请求 | 响应」两列并排，窄栏时保持头两列、体通栏。 */
+@container (min-width: 760px) {
+  .trace-request-body {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .trace-response-body {
+    grid-column: 2;
+    grid-row: 2;
+  }
 }
 .result-request-box {
   min-height: 54px;
@@ -1808,9 +1911,7 @@
   margin: 18px 0 6px;
   border: 1px solid #dbe4f3;
   border-radius: 18px;
-  background:
-    radial-gradient(120% 100% at 0% 0%, rgba(49, 95, 196, 0.06), transparent 55%),
-    #fff;
+  background: radial-gradient(120% 100% at 0% 0%, rgba(49, 95, 196, 0.06), transparent 55%), #fff;
   box-shadow: 0 18px 36px -30px rgba(35, 56, 100, 0.6);
   overflow: hidden;
 }

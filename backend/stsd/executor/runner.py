@@ -94,11 +94,10 @@ class RevisionRunner:
                             signature, item.implementation
                         )
                     except Exception as exc:  # noqa: BLE001
-                        self._mark_not_run(
-                            group[index:], outcomes, exc
-                        )
+                        self._mark_not_run(group[index:], outcomes, exc)
                         return
-                if not self._run_one(sandbox, item, outcomes):
+                completed = self._run_one(sandbox, item, outcomes)
+                if not completed or not sandbox.is_healthy:
                     self._close(sandbox)
                     sandbox = None
         finally:
@@ -126,27 +125,28 @@ class RevisionRunner:
         item: RevisionInput,
         outcomes: dict[RevisionKey, RevisionOutcome],
     ) -> bool:
-        '''返回沙箱是否还能继续使用。'''
+        '''执行一条修订；返回执行过程本身是否完成（沙箱健康另查）。'''
         started = time.perf_counter()
-        workspace = None
         try:
-            workspace = sandbox.new_workspace(
+            with sandbox.workspace(
                 f'{item.testpoint_id}-{item.revision_ver}'
-            )
-            platform = self._platforms.get(item.implementation.kind)
-            result = platform.run(
-                workspace,
-                item.implementation,
-                item.files,
-                item.bindings,
-                self._revision_timeout,
-            )
+            ) as workspace:
+                platform = self._platforms.get(item.implementation.kind)
+                result = platform.run(
+                    workspace,
+                    item.implementation,
+                    item.files,
+                    item.bindings,
+                    self._revision_timeout,
+                )
             outcomes[item.key] = RevisionOutcome(
                 testpoint_id=item.testpoint_id,
                 revision_ver=item.revision_ver,
                 status=result.status,
                 output=result.output,
                 duration_ms=_elapsed_ms(started),
+                checks=result.checks,
+                http_traces=result.http_traces,
             )
         except SandboxBroken as exc:
             outcomes[item.key] = _error_outcome(item, exc, started)
@@ -155,17 +155,6 @@ class RevisionRunner:
             outcomes[item.key] = _error_outcome(item, exc, started)
         except Exception as exc:  # noqa: BLE001 - 平台错误也要落成结论
             outcomes[item.key] = _error_outcome(item, exc, started)
-        finally:
-            if workspace is not None:
-                try:
-                    workspace.cleanup()
-                except Exception:
-                    logger.warning(
-                        'failed to clean workspace for %s/%s',
-                        item.testpoint_id,
-                        item.revision_ver,
-                        exc_info=True,
-                    )
         return True
 
     def _mark_not_run(

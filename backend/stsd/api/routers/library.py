@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from typing import Any
+
 from fastapi import APIRouter, Query
 
 from stsd.api.deps import ActorDep, ContextDep
@@ -31,11 +34,22 @@ from stsd.library import (
     TestPointTreeNode,
     TreeNode,
 )
-from stsd.shared.implementation import Implementation, InvalidImplementation
+from stsd.shared.implementation import InvalidImplementation, parse_implementation
 
 router = APIRouter(
     prefix='/api', tags=['library'], responses=ERROR_RESPONSES
 )
+
+
+def _detail_payload(detail: TestPointDetail) -> dict[str, Any]:
+    '''把修订读模型转成 HTTP 载荷；实现声明保持历史序列化形状。'''
+
+    payload = asdict(detail)
+    implementation = detail.implementation
+    payload['implementation'] = (
+        None if implementation is None else implementation.to_dict()
+    )
+    return payload
 
 
 @router.post(
@@ -109,15 +123,17 @@ def revise_testpoint(
     payload: ReviseTestPointRequest,
     context: ContextDep,
     actor: ActorDep,
-) -> TestPointDetail:
-    return context.library.revise_testpoint(
-        ReviseTestPoint(
-            actor_id=actor,
-            testpoint_id=testpoint_id,
-            proj_ver=payload.proj_ver,
-            revision_detail=RevisionDetail(
-                name=payload.name, description=payload.description
-            ),
+) -> dict[str, Any]:
+    return _detail_payload(
+        context.library.revise_testpoint(
+            ReviseTestPoint(
+                actor_id=actor,
+                testpoint_id=testpoint_id,
+                proj_ver=payload.proj_ver,
+                revision_detail=RevisionDetail(
+                    name=payload.name, description=payload.description
+                ),
+            )
         )
     )
 
@@ -127,10 +143,13 @@ def revise_testpoint(
 )
 def list_testpoint_revisions(
     testpoint_id: str, context: ContextDep
-) -> list[TestPointDetail]:
-    return context.library.list_testpoint_revisions(
-        ListTestPointRevisions(testpoint_id=testpoint_id)
-    )
+) -> list[dict[str, Any]]:
+    return [
+        _detail_payload(detail)
+        for detail in context.library.list_testpoint_revisions(
+            ListTestPointRevisions(testpoint_id=testpoint_id)
+        )
+    ]
 
 
 @router.get(
@@ -138,9 +157,11 @@ def list_testpoint_revisions(
 )
 def get_latest_testpoint_revision(
     testpoint_id: str, context: ContextDep
-) -> TestPointDetail:
-    return context.library.get_testpoint_latest_revision(
-        GetTestPointLatestRevision(testpoint_id=testpoint_id)
+) -> dict[str, Any]:
+    return _detail_payload(
+        context.library.get_testpoint_latest_revision(
+            GetTestPointLatestRevision(testpoint_id=testpoint_id)
+        )
     )
 
 
@@ -149,10 +170,12 @@ def get_latest_testpoint_revision(
 )
 def get_testpoint_revision(
     testpoint_id: str, revision_ver: int, context: ContextDep
-) -> TestPointDetail:
-    return context.library.get_testpoint_detail(
-        GetTestPointDetail(
-            testpoint_id=testpoint_id, revision_ver=revision_ver
+) -> dict[str, Any]:
+    return _detail_payload(
+        context.library.get_testpoint_detail(
+            GetTestPointDetail(
+                testpoint_id=testpoint_id, revision_ver=revision_ver
+            )
         )
     )
 
@@ -167,20 +190,22 @@ def set_implementation(
     payload: SetImplementationRequest,
     context: ContextDep,
     actor: ActorDep,
-) -> TestPointDetail:
+) -> dict[str, Any]:
     try:
-        implementation = Implementation.from_dict(payload.implementation)
+        implementation = parse_implementation(payload.implementation)
     except InvalidImplementation as exc:
         raise ApiError(
             422, 'INVALID_IMPLEMENTATION', str(exc)
         ) from exc
-    return context.library.set_implementation(
-        SetImplementation(
-            actor_id=actor,
-            testpoint_id=testpoint_id,
-            revision_ver=revision_ver,
-            implementation=implementation,
-            files=payload.files,
+    return _detail_payload(
+        context.library.set_implementation(
+            SetImplementation(
+                actor_id=actor,
+                testpoint_id=testpoint_id,
+                revision_ver=revision_ver,
+                implementation=implementation,
+                files=payload.files,
+            )
         )
     )
 
@@ -206,11 +231,13 @@ def audit_and_freeze(
     revision_ver: int,
     context: ContextDep,
     actor: ActorDep,
-) -> TestPointDetail:
-    return context.library.audit_and_freeze(
-        AuditAndFreeze(
-            actor_id=actor,
-            testpoint_id=testpoint_id,
-            revision_ver=revision_ver,
+) -> dict[str, Any]:
+    return _detail_payload(
+        context.library.audit_and_freeze(
+            AuditAndFreeze(
+                actor_id=actor,
+                testpoint_id=testpoint_id,
+                revision_ver=revision_ver,
+            )
         )
     )

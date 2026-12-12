@@ -104,8 +104,13 @@ export async function prepareImplementation(text: string): Promise<SaveImplement
     throw new Error('pip 依赖每行填写一个包，不能以 - 开头。')
   if (!draft.runtime_spec || !Object.hasOwn(draft.files, draft.runtime_spec.main_file))
     throw new Error('入口文件必须属于当前实现文件。')
-  if (!Array.isArray(draft.inputs) || draft.inputs.length !== 1 || draft.inputs[0] !== 'base_url')
-    throw new Error('当前 pytest 实现的输入必须为 base_url。')
+  if (!Array.isArray(draft.inputs) || !draft.inputs.length)
+    throw new Error('请至少声明一个执行时需要填入的绑定名。')
+  if (
+    draft.inputs.some((name) => typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_]*$/.test(name))
+  )
+    throw new Error('绑定名只能包含字母、数字和下划线，且以字母开头。')
+  if (new Set(draft.inputs).size !== draft.inputs.length) throw new Error('绑定名不能重复。')
   const files: Record<string, string> = {}
   const sourceFiles = []
   for (const path of paths) {

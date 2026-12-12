@@ -8,7 +8,14 @@ from typing import TypeVar
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from .command import GetRun, ListRuns, RecordTaskResults
+from stsd.shared.execution import HttpTrace
+
+from .command import (
+    GetRevisionTraces,
+    GetRun,
+    ListRuns,
+    RecordTaskResults,
+)
 from .service_layer import service
 from .service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -28,6 +35,7 @@ class ResultsApp:
     record_task_results: Callable[[RecordTaskResults], RunView]
     get_run: Callable[[GetRun], RunView]
     list_runs: Callable[[ListRuns], list[RunSummary]]
+    get_revision_traces: Callable[[GetRevisionTraces], list[HttpTrace]]
     task_lookup: TaskLookup | None = None
 
 
@@ -57,6 +65,7 @@ def build_results_app(
         record_task_results=record,
         get_run=bind(service.get_run),
         list_runs=bind(service.list_runs),
+        get_revision_traces=bind(service.get_revision_traces),
         task_lookup=task_lookup,
     )
 

@@ -21,7 +21,7 @@ from stsd.library import (
     RevisionDetail,
     SetImplementation,
 )
-from stsd.shared.implementation import Implementation, InvalidImplementation
+from stsd.shared.implementation import InvalidImplementation, parse_implementation
 
 
 class LibraryWriterAdapter(LibraryWriter):
@@ -112,7 +112,7 @@ class LibraryWriterAdapter(LibraryWriter):
         files: Mapping[str, str],
     ) -> dict[str, Any]:
         try:
-            declaration = Implementation.from_dict(implementation)
+            declaration = parse_implementation(implementation)
         except InvalidImplementation as exc:
             raise ToolFailure('INVALID_IMPLEMENTATION', str(exc)) from exc
         try:

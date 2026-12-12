@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from stsd.shared.execution import CheckResult
+
 from ...common import to_iso
 from ..domain.model import RunRecord
 
@@ -17,6 +19,8 @@ class RevisionResultView:
     status: str
     output: str
     duration_ms: float
+    checks: tuple[CheckResult, ...] = ()
+    trace_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -27,6 +31,7 @@ class RunSummary:
     project_version: str
     received_at: str | None
     counts: dict[str, int]
+    target_base_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,7 @@ def summary(run: RunRecord) -> RunSummary:
         project_version=run.project_version,
         received_at=to_iso(run.received_at),
         counts=run.counts(),
+        target_base_url=run.target_base_url,
     )
 
 
@@ -61,6 +67,8 @@ def detail(run: RunRecord) -> RunView:
                 status=result.status.value,
                 output=result.output,
                 duration_ms=result.duration_ms,
+                checks=result.checks,
+                trace_count=result.trace_count,
             )
             for result in run.results
         ),

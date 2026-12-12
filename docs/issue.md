@@ -12,8 +12,8 @@
 
 # Bug
 
-- [x] task创建时后端处理对应将{version}硬编码成v{version}.0
-- [x] OpenAPI按照字符硬截断  
+- [x] task创建时后端处理对应将{version}硬编码成v{version}.0 @Hua-Lei
+- [x] OpenAPI按照字符硬截断 @Hua-Lei  
 已对access文档管理部分进行重构（通过doc_id做CRUD）  
 另外在agent的TOOL CALL中将openapi读取拆分成两步的读取工具：list概要 —— 展开具体的某项
 
@@ -24,12 +24,13 @@
 
 ## 使用优化
 
-- [] 批量生成后审批疲劳，应提供变更集的分组预览和批量勾选审批
+- [x] 批量生成后审批疲劳，应提供变更集的分组预览和批量勾选审批@Hua-Lei
 
 
 ## 执行结果观测
 
-
+- [x] executor重构，并引入http插桩检测，测试result信息重构 @Hua-Lei   
+例如pytest运行时注入http请求检测脚本，最后result中单开一个httpTrace的结果集合
 
 
 ## 测试环境、鉴权与测试数据
@@ -43,7 +44,7 @@
 - [] 项目Project下配置细化  
 鉴权相关... TODO
 
-- [] ！！可复现相关 ：被测系统状态隔离  
+- [] ！！可复现相关 ：被测系统状态隔离 @Hua-Lei                             
 除了以上的项目级环境配置应该在执行结果处明确，还应该约束被测系统的数据副作用  
 TODO
 

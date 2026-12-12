@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from stsd.shared.execution import CheckResult, HttpTrace
 from stsd.shared.implementation import Implementation
 
 QueueStatus = Literal['pending', 'running', 'done', 'failed']
@@ -23,16 +24,16 @@ RevisionKey = tuple[str, int]
 class EnvironmentSignature:
     '''决定沙箱复用和创建的环境描述。
 
-    ``dependencies`` 是平台自己规范化的依赖签名；``sandbox_image`` 是给
-    沙箱工厂的基础镜像提示，进程沙箱可以忽略。
+    只描述平台声明的运行环境；镜像选择与资源限额属于沙箱工厂的实现细节。
+    ``dependencies`` 是平台自己规范化的依赖签名。
     '''
 
     kind: str
+    runtime_version: str
     dependencies: tuple[str, ...]
-    sandbox_image: str | None = None
 
-    def sort_key(self) -> tuple[str, tuple[str, ...], str]:
-        return (self.kind, self.dependencies, self.sandbox_image or '')
+    def sort_key(self) -> tuple[str, str, tuple[str, ...]]:
+        return (self.kind, self.runtime_version, self.dependencies)
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,8 @@ class PlatformResult:
 
     status: PlatformStatus
     output: str = ''
+    checks: tuple[CheckResult, ...] = ()
+    http_traces: tuple[HttpTrace, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,8 @@ class RevisionOutcome:
     status: RevisionStatus
     output: str
     duration_ms: float = 0.0
+    checks: tuple[CheckResult, ...] = ()
+    http_traces: tuple[HttpTrace, ...] = ()
 
     @property
     def key(self) -> RevisionKey:
@@ -142,7 +147,7 @@ class ExecutionStatus:
     last_error: str | None
 
     @classmethod
-    def from_entry(cls, entry: QueueEntry) -> 'ExecutionStatus':
+    def from_entry(cls, entry: QueueEntry) -> ExecutionStatus:
         return cls(
             task_run_id=entry.task_run_id,
             task_id=entry.task_id,

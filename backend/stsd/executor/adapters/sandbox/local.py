@@ -12,7 +12,8 @@ import shutil
 import signal
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -49,6 +50,7 @@ class LocalSandbox:
     def __init__(self, root: Path, environment: EnvironmentSignature) -> None:
         self.root = root
         self.environment = environment
+        self._closed = False
 
     def write_file(self, path: str, content: str) -> None:
         target = _resolve(self.root, path)
@@ -72,7 +74,20 @@ class LocalSandbox:
         path.mkdir(parents=True, exist_ok=False)
         return LocalWorkspace(path)
 
+    @contextmanager
+    def workspace(self, name: str) -> Iterator[LocalWorkspace]:
+        workspace = self.new_workspace(name)
+        try:
+            yield workspace
+        finally:
+            workspace.cleanup()
+
+    @property
+    def is_healthy(self) -> bool:
+        return not self._closed
+
     def close(self) -> None:
+        self._closed = True
         shutil.rmtree(self.root, ignore_errors=True)
 
 

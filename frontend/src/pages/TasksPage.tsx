@@ -33,10 +33,11 @@ import {
   SearchOutlined,
   SettingOutlined,
 } from '@ant-design/icons'
-import type { DemoRun, ProjectWorkspace, RunItem } from '../types/platform'
+import type { DemoRun, ProjectWorkspace, RunCheck, RunItem } from '../types/platform'
 import { isBackendProject } from '../types/platform'
 import type { LocalTask } from '../types/library'
-import type { TaskLoadState } from '../features/task/types'
+import type { HttpTraceView, TaskLoadState } from '../features/task/types'
+import { getRevisionTraces } from '../features/task/api'
 import { downloadJson } from '../features/library/workspace'
 import {
   loadFrozenCandidates,
@@ -44,8 +45,15 @@ import {
   type FrozenCandidate,
 } from '../features/library/candidates'
 import RevisionPinPicker from '../components/RevisionPinPicker'
-const resultLabels = { passed: '通过', failed: '失败', error: '错误', not_run: '未运行' }
-export function ResultTag({ status }: { status: RunItem['status'] }) {
+type ResultStatus = RunItem['status'] | RunCheck['status']
+const resultLabels: Record<ResultStatus, string> = {
+  passed: '通过',
+  failed: '失败',
+  error: '错误',
+  not_run: '未运行',
+  skipped: '跳过',
+}
+export function ResultTag({ status }: { status: ResultStatus }) {
   return (
     <Tag
       color={
@@ -55,12 +63,28 @@ export function ResultTag({ status }: { status: RunItem['status'] }) {
             ? 'error'
             : status === 'error'
               ? 'orange'
-              : 'default'
+              : status === 'skipped'
+                ? 'purple'
+                : 'default'
       }
     >
       {resultLabels[status]}
     </Tag>
   )
+}
+function checkSummary(checks?: RunCheck[]) {
+  if (!checks?.length) return ''
+  const passed = checks.filter((check) => check.status === 'passed').length
+  return `${passed}/${checks.length}`
+}
+function formatHeaders(headers: Record<string, string>) {
+  const entries = Object.entries(headers)
+  return entries.length ? entries.map(([key, value]) => `${key}: ${value}`).join('\n') : '（无）'
+}
+interface TraceState {
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  items: HttpTraceView[]
+  message?: string
 }
 function runCounts(run: DemoRun) {
   return {
@@ -121,6 +145,7 @@ export default function TasksPage({
     [candidatesLoading, setCandidatesLoading] = useState(false),
     [candidatesError, setCandidatesError] = useState(''),
     [removeIds, setRemoveIds] = useState<React.Key[]>([]),
+    [traceState, setTraceState] = useState<TraceState>({ status: 'idle', items: [] }),
     [form] = Form.useForm(),
     { message, modal } = App.useApp(),
     requestedRuns = useRef(new Set<string>())
@@ -135,6 +160,24 @@ export default function TasksPage({
     requestedRuns.current.add(run.id)
     onLoadRun(run.id)
   }, [run, onLoadRun])
+  function selectItem(next: RunItem) {
+    setItemId(next.id)
+    setTraceState({ status: 'idle', items: [] })
+  }
+  async function loadTraces() {
+    if (!run || !item) return
+    setTraceState({ status: 'loading', items: [] })
+    try {
+      const items = await getRevisionTraces(run.id, item.id, item.revision)
+      setTraceState({ status: 'ready', items })
+    } catch (error) {
+      setTraceState({
+        status: 'error',
+        items: [],
+        message: error instanceof Error ? error.message : '读取 HTTP 流量失败',
+      })
+    }
+  }
   function lock() {
     if (!task) return
     if (!task.snapshots?.length) {
@@ -177,6 +220,7 @@ export default function TasksPage({
   function showRun(id: string) {
     setRunId(id)
     setItemId('')
+    setTraceState({ status: 'idle', items: [] })
     setTab('执行记录')
   }
   const taskColumns = [
@@ -209,7 +253,12 @@ export default function TasksPage({
     },
   ]
   const runColumns = [
-    { title: '执行编号', dataIndex: 'id', width: 115 },
+    {
+      title: '执行编号',
+      dataIndex: 'id',
+      width: 150,
+      render: (id: string) => <code title={id}>{id.length > 14 ? `${id.slice(0, 12)}…` : id}</code>,
+    },
     { title: '所属任务', dataIndex: 'taskName', width: 200 },
     { title: '记录时间', dataIndex: 'createdAt', width: 170 },
     {
@@ -616,6 +665,11 @@ export default function TasksPage({
                                   : '执行中',
                         },
                         { key: 'task', label: '任务编号', children: run.taskId },
+                        {
+                          key: 'target',
+                          label: '执行目标',
+                          children: run.targetBaseUrl || project.baseUrl || '—',
+                        },
                       ]}
                     />
                   )}
@@ -634,9 +688,16 @@ export default function TasksPage({
                     pagination={false}
                     dataSource={run.results}
                     rowClassName={(r) => (r.id === item?.id ? 'selected-table-row' : '')}
-                    onRow={(r) => ({ onClick: () => setItemId(r.id) })}
+                    onRow={(r) => ({ onClick: () => selectItem(r) })}
                     columns={[
-                      { title: '编号', dataIndex: 'id', width: 75 },
+                      {
+                        title: '编号',
+                        dataIndex: 'id',
+                        width: 95,
+                        render: (id: string) => (
+                          <code title={id}>{id.length > 15 ? id.slice(0, 8) : id}</code>
+                        ),
+                      },
                       { title: '名称', dataIndex: 'name' },
                       {
                         title: '修订',
@@ -649,6 +710,20 @@ export default function TasksPage({
                         dataIndex: 'status',
                         width: 75,
                         render: (s: RunItem['status']) => <ResultTag status={s} />,
+                      },
+                      {
+                        title: '检查项',
+                        dataIndex: 'checks',
+                        width: 80,
+                        render: (_: unknown, row: RunItem) =>
+                          row.checks?.length ? checkSummary(row.checks) : '—',
+                      },
+                      {
+                        title: '流量',
+                        dataIndex: 'traceCount',
+                        width: 70,
+                        render: (_: unknown, row: RunItem) =>
+                          row.traceCount ? `${row.traceCount} 条` : '—',
                       },
                     ]}
                   />
@@ -674,30 +749,217 @@ export default function TasksPage({
                           </code>
                         </p>
                         {detailView === 'parsed' ? (
-                          <Descriptions
-                            className="result-parsed"
-                            size="small"
-                            column={1}
-                            items={[
-                              {
-                                key: 'status',
-                                label: '结果状态',
-                                children: <ResultTag status={item.status} />,
-                              },
-                              {
-                                key: 'duration',
-                                label: '执行耗时',
-                                children: `${item.duration} ms`,
-                              },
-                              {
-                                key: 'request',
-                                label: '请求',
-                                children: (
-                                  <pre className="result-request-box" aria-label="请求数据" />
-                                ),
-                              },
-                            ]}
-                          />
+                          <>
+                            <Descriptions
+                              className="result-parsed"
+                              size="small"
+                              column={1}
+                              items={[
+                                {
+                                  key: 'status',
+                                  label: '结果状态',
+                                  children: <ResultTag status={item.status} />,
+                                },
+                                {
+                                  key: 'duration',
+                                  label: '执行耗时',
+                                  children: `${item.duration.toFixed(1)} ms`,
+                                },
+                                {
+                                  key: 'target',
+                                  label: '执行目标',
+                                  children: run.targetBaseUrl || project.baseUrl || '—',
+                                },
+                                {
+                                  key: 'checks',
+                                  label: '检查项',
+                                  children: item.checks?.length
+                                    ? checkSummary(item.checks)
+                                    : '平台未提供',
+                                },
+                              ]}
+                            />
+                            <div className="result-evidence">
+                              <div className="section-title">
+                                <h3>子检查项</h3>
+                                {item.checks?.length ? (
+                                  <span className="muted">{item.checks.length} 项</span>
+                                ) : null}
+                              </div>
+                              {item.checks?.length ? (
+                                <Table<RunCheck>
+                                  rowKey={(record) =>
+                                    `${record.name}:${record.status}:${record.duration}`
+                                  }
+                                  size="small"
+                                  pagination={false}
+                                  dataSource={item.checks}
+                                  columns={[
+                                    { title: '检查项', dataIndex: 'name' },
+                                    {
+                                      title: '结果',
+                                      dataIndex: 'status',
+                                      width: 80,
+                                      render: (status: RunCheck['status']) => (
+                                        <ResultTag status={status} />
+                                      ),
+                                    },
+                                    {
+                                      title: '耗时',
+                                      dataIndex: 'duration',
+                                      width: 95,
+                                      render: (duration: number) => `${duration.toFixed(1)} ms`,
+                                    },
+                                    {
+                                      title: '失败信息',
+                                      dataIndex: 'message',
+                                      render: (text: string) =>
+                                        text ? (
+                                          <pre className="result-check-message">{text}</pre>
+                                        ) : (
+                                          '—'
+                                        ),
+                                    },
+                                  ]}
+                                />
+                              ) : (
+                                <Empty
+                                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                                  description="平台未提供子检查项明细"
+                                />
+                              )}
+                            </div>
+                            <div className="result-evidence">
+                              <div className="section-title">
+                                <h3>HTTP 流量</h3>
+                                <span className="muted">
+                                  {item.traceCount ? `${item.traceCount} 条留证` : '没有留证'}
+                                </span>
+                              </div>
+                              {!item.traceCount ? (
+                                <Empty
+                                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                                  description="本次执行没有 HTTP 留证"
+                                />
+                              ) : traceState.status === 'idle' ? (
+                                <div className="result-evidence-actions">
+                                  <span className="muted">
+                                    流量正文按需读取，不随结果列表返回。
+                                  </span>
+                                  <Button size="small" onClick={() => void loadTraces()}>
+                                    查看 HTTP 流量
+                                  </Button>
+                                </div>
+                              ) : traceState.status === 'loading' ? (
+                                <div className="result-evidence-actions muted">
+                                  <Spin size="small" /> 正在读取 HTTP 流量…
+                                </div>
+                              ) : traceState.status === 'error' ? (
+                                <Alert
+                                  type="error"
+                                  showIcon
+                                  title="读取 HTTP 流量失败"
+                                  description={traceState.message}
+                                  action={
+                                    <Button size="small" onClick={() => void loadTraces()}>
+                                      重试
+                                    </Button>
+                                  }
+                                />
+                              ) : (
+                                <>
+                                  <div className="result-evidence-actions">
+                                    <span className="muted">
+                                      已读取 {traceState.items.length} 条
+                                    </span>
+                                    <div>
+                                      <Button
+                                        size="small"
+                                        icon={<DownloadOutlined aria-hidden="true" />}
+                                        onClick={() =>
+                                          downloadJson(
+                                            `${run.id}-${item.id}-traces`,
+                                            traceState.items,
+                                          )
+                                        }
+                                      >
+                                        下载
+                                      </Button>
+                                      <Button
+                                        size="small"
+                                        type="link"
+                                        onClick={() => void loadTraces()}
+                                      >
+                                        刷新
+                                      </Button>
+                                    </div>
+                                  </div>
+                                  <Collapse
+                                    className="trace-collapse"
+                                    size="small"
+                                    items={traceState.items.map((trace, index) => ({
+                                      key: `${index}`,
+                                      label: (
+                                        <span className="trace-heading">
+                                          <Tag
+                                            color={
+                                              trace.error
+                                                ? 'error'
+                                                : trace.status_code && trace.status_code < 400
+                                                  ? 'success'
+                                                  : 'warning'
+                                            }
+                                          >
+                                            {trace.method}
+                                          </Tag>
+                                          <code>{trace.status_code ?? 'ERR'}</code>
+                                          <span className="trace-url" title={trace.url}>
+                                            {trace.url}
+                                          </span>
+                                          <span className="muted">
+                                            {trace.check_name || '模块级'}
+                                          </span>
+                                          <span className="muted">
+                                            {trace.duration_ms.toFixed(1)} ms
+                                          </span>
+                                        </span>
+                                      ),
+                                      children: (
+                                        <div className="trace-detail">
+                                          {trace.error ? (
+                                            <Alert
+                                              type="error"
+                                              showIcon
+                                              title="请求失败"
+                                              description={trace.error}
+                                            />
+                                          ) : null}
+                                          <div className="trace-exchange">
+                                            <div className="trace-block trace-request-head">
+                                              <h4>请求头</h4>
+                                              <pre>{formatHeaders(trace.request_headers)}</pre>
+                                            </div>
+                                            <div className="trace-block trace-response-head">
+                                              <h4>响应头</h4>
+                                              <pre>{formatHeaders(trace.response_headers)}</pre>
+                                            </div>
+                                            <div className="trace-block trace-request-body">
+                                              <h4>请求体</h4>
+                                              <pre>{trace.request_body || '（空）'}</pre>
+                                            </div>
+                                            <div className="trace-block trace-response-body">
+                                              <h4>响应体</h4>
+                                              <pre>{trace.response_body || '（空）'}</pre>
+                                            </div>
+                                          </div>
+                                        </div>
+                                      ),
+                                    }))}
+                                  />
+                                </>
+                              )}
+                            </div>
+                          </>
                         ) : (
                           <>
                             <div className="result-raw-status">

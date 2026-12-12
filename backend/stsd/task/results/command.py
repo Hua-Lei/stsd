@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from stsd.shared.events import RevisionResult
+from stsd.shared.execution import RevisionResult
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,7 @@ class RecordTaskResults:
     results: tuple[RevisionResult, ...]
     task_name: str = ""
     project_version: str = ""
+    target_base_url: str = ""
     testpoint_names: Mapping[tuple[str, int], str] = field(
         default_factory=dict
     )
@@ -36,3 +37,12 @@ class GetRun:
 class ListRuns:
     task_id: str | None = None
     limit: int = 50
+
+
+@dataclass(frozen=True)
+class GetRevisionTraces:
+    """按需读取一条修订的 HTTP 现场证据。"""
+
+    run_id: str
+    testpoint_id: str
+    revision_ver: int

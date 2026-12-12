@@ -49,6 +49,14 @@ export interface RunItem {
   duration: number
   output: string
   request: JsonObject
+  checks?: RunCheck[]
+  traceCount?: number
+}
+export interface RunCheck {
+  name: string
+  status: 'passed' | 'failed' | 'error' | 'skipped'
+  duration: number
+  message: string
 }
 export interface DemoRun {
   id: string
@@ -58,6 +66,7 @@ export interface DemoRun {
   createdAt: string
   status: 'running' | 'done'
   executionStatus?: 'pending' | 'running' | 'done' | 'failed'
+  targetBaseUrl?: string
   results: RunItem[]
   counts?: {
     total?: number

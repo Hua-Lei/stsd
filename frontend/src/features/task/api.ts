@@ -2,6 +2,7 @@ import { request, type RequestOptions } from '../../api/http'
 import type {
   AddItemsResult,
   CreateTaskResult,
+  HttpTraceView,
   ExecutionStatus,
   LockTaskResult,
   RemoveItemsResult,
@@ -148,4 +149,17 @@ export function getRun(runId: string, options: RequestOptions = {}): Promise<Run
     ...options,
     method: 'GET',
   })
+}
+
+/** 按需读取一条修订的 HTTP 现场证据；列表与详情接口不带正文。 */
+export function getRevisionTraces(
+  runId: string,
+  testpointId: string,
+  revisionVer: number,
+  options: RequestOptions = {},
+): Promise<HttpTraceView[]> {
+  return request<HttpTraceView[]>(
+    `/results/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(testpointId)}/${revisionVer}/traces`,
+    { ...options, method: 'GET' },
+  )
 }

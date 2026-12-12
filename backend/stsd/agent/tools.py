@@ -42,9 +42,9 @@ from stsd.agent.records import (
 from stsd.shared.implementation import (
     PYTEST_BASE_URL,
     PYTEST_KIND,
-    Implementation,
     InvalidImplementation,
     package_from_files,
+    parse_implementation,
 )
 from stsd.shared.openapi import (
     InvalidOpenAPISpec,
@@ -1028,7 +1028,7 @@ def _prepare_set_implementation(
     if not declaration.get('source'):
         declaration['source'] = delivered.to_dict()
     try:
-        implementation = Implementation.from_dict(declaration)
+        implementation = parse_implementation(declaration)
     except InvalidImplementation as exc:
         raise ToolArgumentError(
             f'implementation is invalid: {exc}'

@@ -29,7 +29,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import clear_mappers, registry, relationship
 
 from stsd.library.domain.model import LibNode, Section, TestPoint, TestPointVersion
-from stsd.shared.implementation import Implementation
+from stsd.shared.implementation import Implementation, parse_implementation
 
 metadata = MetaData()
 mapper_registry = registry(metadata=metadata)
@@ -83,7 +83,7 @@ class ImplementationJSON(TypeDecorator):
             raise ValueError(
                 'stored implementation is not valid JSON'
             ) from exc
-        return Implementation.from_dict(data)
+        return parse_implementation(data)
 
 
 lib_nodes = Table(

@@ -82,6 +82,7 @@ export interface ExecutionStatus {
 }
 
 export type RunStatus = 'passed' | 'failed' | 'error' | 'not_run'
+export type CheckStatus = 'passed' | 'failed' | 'error' | 'skipped'
 
 export interface RunCounts {
   total: number
@@ -98,6 +99,29 @@ export interface RunSummary {
   project_version: string
   received_at: string | null
   counts: RunCounts
+  target_base_url?: string
+}
+
+/** 平台无关的子检查项明细（pytest 用例、断言项等）。 */
+export interface CheckResultView {
+  name: string
+  status: CheckStatus
+  duration_ms: number
+  message: string
+}
+
+/** 单次 HTTP 交互现场证据；键名与后端事件/证据表保持一致。 */
+export interface HttpTraceView {
+  check_name: string
+  method: string
+  url: string
+  request_headers: Record<string, string>
+  request_body: string
+  status_code: number | null
+  response_headers: Record<string, string>
+  response_body: string
+  duration_ms: number
+  error: string
 }
 
 export interface RevisionResultView {
@@ -108,6 +132,8 @@ export interface RevisionResultView {
   status: RunStatus
   output: string
   duration_ms: number
+  checks?: CheckResultView[]
+  trace_count?: number
 }
 
 export interface RunView extends RunSummary {

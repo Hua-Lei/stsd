@@ -899,6 +899,7 @@
 }
 /* 任务与执行的列表和详情独立滚动。 */
 .tasks-page {
+  --panel-motion: 0.75s cubic-bezier(0.22, 0.8, 0.26, 1);
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -907,23 +908,45 @@
 }
 .tasks-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0fr) minmax(0, 0fr);
   flex: 1;
   column-gap: 0;
   min-height: 0;
   transition:
-    grid-template-columns 0.75s cubic-bezier(0.22, 0.8, 0.26, 1),
-    column-gap 0.75s cubic-bezier(0.22, 0.8, 0.26, 1);
+    grid-template-columns var(--panel-motion),
+    column-gap var(--panel-motion);
 }
 .tasks-split.has-detail {
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.1fr) minmax(0, 0fr);
   column-gap: 18px;
+}
+.tasks-split.has-detail.is-triaging {
+  grid-template-columns: minmax(0, 0fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+.tasks-split.has-detail.is-triaging.is-list-open {
+  grid-template-columns: minmax(0, 0.75fr) minmax(0, 0.95fr) minmax(0, 0.95fr);
 }
 .task-list-panel {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   overflow: hidden;
   padding: 20px 18px 0;
+  visibility: visible;
+  transition:
+    opacity var(--panel-motion),
+    transform var(--panel-motion),
+    visibility 0s;
+}
+.tasks-split.is-triaging:not(.is-list-open) .task-list-panel {
+  opacity: 0;
+  transform: translateX(-24px);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity var(--panel-motion),
+    transform var(--panel-motion),
+    visibility 0s linear var(--panel-motion);
 }
 .task-list-heading {
   display: flex;
@@ -986,8 +1009,8 @@
   transform: translateX(24px);
   pointer-events: none;
   transition:
-    opacity 0.45s ease,
-    transform 0.75s cubic-bezier(0.22, 0.8, 0.26, 1);
+    opacity var(--panel-motion),
+    transform var(--panel-motion);
   will-change: transform, opacity;
 }
 .task-detail-panel.is-open {
@@ -995,10 +1018,91 @@
   transform: translateX(0);
   pointer-events: auto;
 }
+.analysis-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateX(36px);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity var(--panel-motion),
+    transform var(--panel-motion),
+    visibility 0s linear var(--panel-motion);
+  will-change: transform, opacity;
+}
+.analysis-panel.is-open {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    opacity var(--panel-motion),
+    transform var(--panel-motion),
+    visibility 0s;
+}
+.analysis-panel-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.analysis-panel-heading {
+  flex-shrink: 0;
+}
+.analysis-panel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-bottom: 1px solid #e8edf4;
+}
+.analysis-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px 32px;
+}
+.analysis-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 64px 20px;
+  text-align: center;
+}
+.analysis-assist {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px dashed #cfd9ea;
+  border-radius: 12px;
+  background: #f7faff;
+}
+.analysis-model {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f3f8f8;
+}
+.analysis-model .analysis-pre {
+  max-height: 240px;
+  overflow: auto;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .tasks-split,
-  .task-detail-panel {
+  .task-detail-panel,
+  .task-list-panel,
+  .analysis-panel {
     transition: none;
   }
 }
@@ -1116,7 +1220,7 @@
 }
 .result-summary {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: #f3f6fc;
   border-radius: 13px;
   padding: 16px 10px;
@@ -1285,6 +1389,38 @@
   font-size: 12px;
   line-height: 1.9;
   margin-top: 20px;
+}
+.analysis-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 40px 0;
+}
+.analysis-run-summary {
+  margin-bottom: 12px;
+}
+.analysis-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 14px;
+}
+.analysis-evidence > .ant-checkbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.analysis-evidence-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.analysis-pre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
 }
 /* AI 全页会话：在本栏展示历史，取消猫助手浮窗。 */
 .ai-page {
@@ -1839,6 +1975,18 @@
   border: 0;
   border-top: 1px solid #e2e8f3;
 }
+.run-report-meta {
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.run-report .ant-alert {
+  margin-bottom: 12px;
+}
+.run-report-body {
+  max-height: 60vh;
+  padding-right: 4px;
+  overflow: auto;
+}
 .ai-message-markdown {
   font-size: 13px;
   line-height: 1.9;
@@ -2369,8 +2517,14 @@
     padding-inline: 8px;
   }
   .tasks-split.has-detail {
-    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 0fr);
     column-gap: 12px;
+  }
+  .tasks-split.has-detail.is-triaging {
+    grid-template-columns: minmax(0, 0fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .tasks-split.has-detail.is-triaging.is-list-open {
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 0.95fr) minmax(0, 0.95fr);
   }
   .asset-panel {
     padding: 14px;
@@ -2437,6 +2591,14 @@
     column-gap: 0;
     overflow: auto;
   }
+  .tasks-split.has-detail.is-triaging,
+  .tasks-split.has-detail.is-triaging.is-list-open {
+    grid-template-columns: 1fr;
+  }
+  .tasks-split.is-triaging:not(.is-list-open) .task-list-panel,
+  .tasks-split .analysis-panel:not(.is-open) {
+    display: none;
+  }
   .tasks-split:not(.has-detail) .task-detail-panel {
     display: none;
   }
@@ -2444,6 +2606,9 @@
     min-height: 310px;
   }
   .task-detail-panel {
+    min-height: 520px;
+  }
+  .analysis-panel {
     min-height: 520px;
   }
   .tasks-split.has-detail .task-detail-scroll {

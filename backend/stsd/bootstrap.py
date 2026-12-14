@@ -6,7 +6,7 @@
    补齐。``clear_mappers()`` 作用于整个进程，映射的启停不属于任何单个模块。
 2. 跨模块依赖的选择。把 Access 的读接口适配成用例库的版本端口，把用例库
    的读接口适配成执行器的修订读取端口，把任务规划的读接口适配成执行器的
-   任务读取端口。
+   任务读取端口，把结果与任务的读接口适配成失败研判的结果读取端口。
 3. 组装 ``AppContext``。调用方只看到 ``command -> 读模型`` 和 ``Executor``
    的入口；工作单元由模块的装配函数在内部按次创建，调用方看不到会话和事务。
 
@@ -42,6 +42,7 @@ from stsd.agent.store import recover_interrupted as recover_agent_turns
 from stsd.config import (
     AgentRuntimeSettings,
     ExecutionSettings,
+    ExportSettings,
     LLMSettings,
     StorageSettings,
 )
@@ -55,6 +56,11 @@ from stsd.executor.ports import PlatformAdapter, SandboxFactory
 from stsd.integration.access import (
     AccessProjectConfigLookup,
     AccessProjectVersionLookup,
+)
+from stsd.integration.analysis_assistant import LLMAnalysisAssistant
+from stsd.integration.analysis_reader import (
+    AccessAnalysisProjectNameReader,
+    ResultsAnalysisReader,
 )
 from stsd.integration.agent import (
     AccessProjectContextReader,
@@ -78,6 +84,9 @@ from stsd.shared.events import (
     TaskStarted,
 )
 from stsd.task import TaskApp
+from stsd.task.analysis import build_analysis_app
+from stsd.task.analysis.adapters import orm as analysis_orm
+from stsd.task.analysis.adapters.files import LocalAnalysisExporter
 from stsd.task.planning import PlanningApp, build_planning_app
 from stsd.task.planning.adapters import orm as planning_orm
 from stsd.task.results import (
@@ -115,6 +124,7 @@ def start_mappers() -> None:
     library_orm.start_mappers()
     planning_orm.start_mappers()
     results_orm.start_mappers()
+    analysis_orm.start_mappers()
 
 
 def reset_mappers() -> None:
@@ -144,6 +154,7 @@ def bootstrap(
 
     # ---- 配置与基础设施 ----
     settings, runtime = _load_execution_settings()
+    llm_client, llm_config_store = _build_llm(llm)
     if publisher is None:
         publisher = MessageBus()
     engine = _engine_from_session_factory(session_factory)
@@ -175,7 +186,16 @@ def bootstrap(
     results = build_results_app(
         session_factory, task_lookup=planning.get_task_detail
     )
-    task = TaskApp(planning=planning, results=results)
+    analysis_assistant = LLMAnalysisAssistant(llm_client, results, library)
+    analysis = build_analysis_app(
+        session_factory,
+        ResultsAnalysisReader(results, planning.get_task_detail),
+        analysis_assistant,
+        exporter=LocalAnalysisExporter(ExportSettings().export_root),
+        project_names=AccessAnalysisProjectNameReader(access),
+        run_assistant=analysis_assistant,
+    )
+    task = TaskApp(planning=planning, results=results, analysis=analysis)
 
     # ---- 执行器 ----
     execution_store = ExecutionStore(engine)
@@ -208,7 +228,14 @@ def bootstrap(
 
     # ---- Agent ----
     agent = _build_agent_app(
-        session_factory, access, library, planning, results, executor, llm
+        session_factory,
+        access,
+        library,
+        planning,
+        results,
+        executor,
+        llm_client,
+        llm_config_store,
     )
 
     return AppContext(
@@ -252,10 +279,20 @@ def _purge_project_data(engine: Engine, project_id: str) -> None:
     '''删除其他模块按 ``project_id`` 保存的数据。
 
     Access 的项目行、版本和成员关系由 ``DeleteProject`` 自己删除；这里只
-    清理用例库、任务、执行结果、Agent 会话和执行队列，避免项目删除后留下
-    无法访问的孤儿数据。实现在一个事务内完成。
+    清理用例库、任务、执行结果、失败研判、Agent 会话和执行队列，避免项目
+    删除后留下无法访问的孤儿数据。实现在一个事务内完成。
     '''
     with engine.begin() as connection:
+        connection.execute(
+            delete(analysis_orm.failure_analyses).where(
+                analysis_orm.failure_analyses.c.project_id == project_id
+            )
+        )
+        connection.execute(
+            delete(analysis_orm.run_analysis_reports).where(
+                analysis_orm.run_analysis_reports.c.project_id == project_id
+            )
+        )
         task_ids = list(
             connection.scalars(
                 select(planning_orm.tasks.c.task_id).where(
@@ -334,6 +371,7 @@ def _create_schema(engine: Engine) -> None:
         library_orm,
         planning_orm,
         results_orm,
+        analysis_orm,
         agent_store,
     ):
         orm_module.metadata.create_all(engine)
@@ -415,6 +453,26 @@ def _build_platform_registry(
     return PlatformRegistry([platform])
 
 
+def _build_llm(
+    llm: LLMClient | None,
+) -> tuple[LLMClient, LLMConfigStore]:
+    '''构造进程内共享的模型客户端与配置存储。'''
+
+    settings = LLMSettings()
+    config_store = LLMConfigStore(
+        settings.llm_config_path,
+        defaults=LLMConnectionConfig(
+            protocol=settings.llm_protocol,
+            model=settings.llm_model,
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key,
+            timeout=settings.llm_timeout,
+            max_tokens=settings.llm_max_tokens,
+        ),
+    )
+    return (llm or ConfigurableLLMClient(config_store), config_store)
+
+
 def _build_agent_app(
     session_factory: sessionmaker[Session],
     access: AccessApp,
@@ -422,30 +480,12 @@ def _build_agent_app(
     planning: PlanningApp,
     results: ResultsApp,
     executor: Executor,
-    llm: LLMClient | None,
+    llm: LLMClient,
+    config_store: LLMConfigStore,
 ) -> AgentApp:
-    '''装配 Agent：跨模块端口走集成层，模型连接配置可运行时更新。
+    '''装配 Agent：跨模块端口走集成层，模型连接配置可运行时更新。'''
 
-    默认模型客户端按当前配置选择 OpenAI 或 Anthropic 协议，并在首次调用时
-    才构造底层连接；没有模型配置也能完成装配，真正的调用会在那时报
-    ``LLM_PROVIDER_ERROR``。
-    '''
-
-    llm_settings = LLMSettings()
-    config_store = LLMConfigStore(
-        llm_settings.llm_config_path,
-        defaults=LLMConnectionConfig(
-            protocol=llm_settings.llm_protocol,
-            model=llm_settings.llm_model,
-            base_url=llm_settings.llm_base_url,
-            api_key=llm_settings.llm_api_key,
-            timeout=llm_settings.llm_timeout,
-            max_tokens=llm_settings.llm_max_tokens,
-        ),
-    )
     runtime = AgentRuntimeSettings()
-    if llm is None:
-        llm = ConfigurableLLMClient(config_store)
     deps = AgentDeps(
         projects=AccessProjectContextReader(access),
         library=LibraryAgentReader(library),

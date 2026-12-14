@@ -12,6 +12,7 @@ import {
   Modal,
   Select,
   Segmented,
+  Space,
   Spin,
   Table,
   Tag,
@@ -32,12 +33,24 @@ import {
   RobotOutlined,
   SearchOutlined,
   SettingOutlined,
+  UnorderedListOutlined,
 } from '@ant-design/icons'
 import type { DemoRun, ProjectWorkspace, RunCheck, RunItem } from '../types/platform'
 import { isBackendProject } from '../types/platform'
 import type { LocalTask } from '../types/library'
 import type { HttpTraceView, TaskLoadState } from '../features/task/types'
 import { getRevisionTraces } from '../features/task/api'
+import {
+  generateRunReport,
+  getRunReport,
+  getRunReportStatus,
+  listAnalyses,
+} from '../features/analysis/api'
+import { CategoryTag } from '../features/analysis/presentation'
+import { statusLabel } from '../features/analysis/labels'
+import type { AnalysisSummary, AnalysisView, RunReportStatusView, RunReportView } from '../features/analysis/types'
+import AnalysisPanel from '../components/AnalysisPanel'
+import MarkdownText from '../components/MarkdownText'
 import { downloadJson } from '../features/library/workspace'
 import {
   loadFrozenCandidates,
@@ -94,8 +107,17 @@ function runCounts(run: DemoRun) {
     not_run: run.counts?.not_run ?? run.results.filter((r) => r.status === 'not_run').length,
   }
 }
+function downloadMarkdown(fileName: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 interface Props {
   project: ProjectWorkspace
+  actorId: string
   targetId?: string
   loadState: TaskLoadState
   runsError?: string
@@ -112,6 +134,7 @@ interface Props {
 }
 export default function TasksPage({
   project,
+  actorId,
   targetId,
   loadState,
   runsError,
@@ -146,6 +169,13 @@ export default function TasksPage({
     [candidatesError, setCandidatesError] = useState(''),
     [removeIds, setRemoveIds] = useState<React.Key[]>([]),
     [traceState, setTraceState] = useState<TraceState>({ status: 'idle', items: [] }),
+    [analyses, setAnalyses] = useState<AnalysisSummary[]>([]),
+    [triageItem, setTriageItem] = useState<RunItem | null>(null),
+    [triageVisible, setTriageVisible] = useState(false),
+    [listOpen, setListOpen] = useState(false),
+    [reportBusy, setReportBusy] = useState(false),
+    [report, setReport] = useState<RunReportView | null>(null),
+    [reportOpen, setReportOpen] = useState(false),
     [form] = Form.useForm(),
     { message, modal } = App.useApp(),
     requestedRuns = useRef(new Set<string>())
@@ -153,16 +183,67 @@ export default function TasksPage({
     task = project.library.tasks.find((t) => t.id === taskId),
     run = project.runs.find((r) => r.id === runId),
     detail = tab === '任务' ? !!task : !!run,
-    item = run?.results.find((r) => r.id === itemId) ?? run?.results[0]
+    item = run?.results.find((r) => r.id === itemId) ?? run?.results[0],
+    triageable = run?.results.filter((result) => result.status !== 'passed') ?? [],
+    triaged = triageable.filter((result) => analysisFor(result)).length
   useEffect(() => {
     if (!run || run.status !== 'done' || run.results.length) return
     if (requestedRuns.current.has(run.id)) return
     requestedRuns.current.add(run.id)
     onLoadRun(run.id)
   }, [run, onLoadRun])
+  useEffect(() => {
+    if (!backend || !run?.id) {
+      setAnalyses([])
+      return
+    }
+    let cancelled = false
+    listAnalyses(project.id, { run_id: run.id, limit: 200 })
+      .then((items) => {
+        if (!cancelled) setAnalyses(items)
+      })
+      .catch(() => {
+        if (!cancelled) setAnalyses([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [backend, project.id, run?.id])
+  useEffect(() => {
+    setTriageVisible(false)
+    setListOpen(false)
+    setReportOpen(false)
+    setReport(null)
+  }, [run?.id, taskId, tab])
+  function analysisFor(row: RunItem) {
+    return analyses.find(
+      (item) =>
+        item.run_id === run?.id &&
+        item.testpoint_id === row.id &&
+        item.revision_ver === row.revision,
+    )
+  }
+  function openTriage(row: RunItem) {
+    setItemId(row.id)
+    setTraceState({ status: 'idle', items: [] })
+    setTriageItem(row)
+    setListOpen(false)
+    setTriageVisible(true)
+  }
+  function closeTriage() {
+    setTriageVisible(false)
+    setListOpen(false)
+  }
+  function upsertAnalysis(view: AnalysisView) {
+    setAnalyses((previous) => [
+      view,
+      ...previous.filter((item) => item.analysis_id !== view.analysis_id),
+    ])
+  }
   function selectItem(next: RunItem) {
     setItemId(next.id)
     setTraceState({ status: 'idle', items: [] })
+    if (triageVisible) setTriageItem(next)
   }
   async function loadTraces() {
     if (!run || !item) return
@@ -176,6 +257,148 @@ export default function TasksPage({
         items: [],
         message: error instanceof Error ? error.message : '读取 HTTP 流量失败',
       })
+    }
+  }
+  function reportError(error: unknown) {
+    void message.error(error instanceof Error ? error.message : 'AI 分析报告处理失败')
+  }
+  async function downloadExistingReport() {
+    if (!run) return
+    setReportBusy(true)
+    try {
+      const report = await getRunReport(project.id, run.id)
+      downloadMarkdown(report.file_name, report.content)
+      if (report.stale) {
+        void message.warning('研判已变化，已导出并标注为过期的旧报告')
+      } else {
+        void message.success('已导出 AI 分析报告')
+      }
+    } catch (error) {
+      reportError(error)
+    } finally {
+      setReportBusy(false)
+    }
+  }
+  async function generateReport() {
+    if (!run) return
+    setReportBusy(true)
+    try {
+      const report = await generateRunReport(project.id, run.id, actorId)
+      downloadMarkdown(report.file_name, report.content)
+      void message.success('已生成并下载 AI 分析报告')
+    } catch (error) {
+      reportError(error)
+    } finally {
+      setReportBusy(false)
+    }
+  }
+  function showPendingModal(status: RunReportStatusView) {
+    modal.info({
+      title: '还有用例未完成研判',
+      width: 520,
+      content: (
+        <div>
+          <p>生成 AI 分析报告前，需要确认全部未通过用例的研判。</p>
+          <p className="muted">
+            已确认 {status.confirmed_count}/{status.required_count}。
+          </p>
+          <ul>
+            {status.pending.map((item) => (
+              <li key={`${item.testpoint_id}-${item.revision_ver}`}>
+                {item.testpoint_name || item.testpoint_id}
+                <span className="muted">
+                  {' '}· r{item.revision_ver} ·{' '}
+                  {resultLabels[item.result_status as ResultStatus] ?? item.result_status}
+                  {item.reason === 'draft' ? ' · 研判未确认' : ' · 未研判'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ),
+    })
+  }
+  async function showAiAnalysis() {
+    if (!run) return
+    setReportBusy(true)
+    try {
+      const status = await getRunReportStatus(project.id, run.id)
+      if (status.has_report) {
+        const existing = await getRunReport(project.id, run.id)
+        setReport(existing)
+        setReportOpen(true)
+        return
+      }
+      if (status.pending.length) {
+        showPendingModal(status)
+        return
+      }
+      const generated = await generateRunReport(project.id, run.id, actorId)
+      setReport(generated)
+      setReportOpen(true)
+    } catch (error) {
+      reportError(error)
+    } finally {
+      setReportBusy(false)
+    }
+  }
+  async function regenerateReport() {
+    if (!run) return
+    setReportBusy(true)
+    try {
+      const status = await getRunReportStatus(project.id, run.id)
+      if (status.pending.length) {
+        showPendingModal(status)
+        return
+      }
+      const next = await generateRunReport(project.id, run.id, actorId)
+      setReport(next)
+      void message.success('已重新生成 AI 分析报告')
+    } catch (error) {
+      reportError(error)
+    } finally {
+      setReportBusy(false)
+    }
+  }
+  async function requestRunReport() {
+    if (!run) return
+    setReportBusy(true)
+    try {
+      const status = await getRunReportStatus(project.id, run.id)
+      if (status.has_report && status.pending.length) {
+        modal.confirm({
+          title: '仍有用例未确认研判',
+          content: `还有 ${status.pending.length} 条未通过用例未确认研判，不能重新生成报告。可以导出之前生成的旧报告，旧报告会标注为过期。`,
+          okText: '导出旧报告',
+          cancelText: '关闭',
+          onOk: () => downloadExistingReport(),
+        })
+        return
+      }
+      if (status.pending.length) {
+        showPendingModal(status)
+        return
+      }
+      if (!status.has_report) {
+        await generateReport()
+        return
+      }
+      modal.confirm({
+        title: '已有 AI 分析报告',
+        content: status.stale
+          ? '报告生成后研判已发生变化，旧报告会标注为过期。可以导出旧报告，或按当前研判重新生成。'
+          : '这次运行已生成过 AI 分析报告。可以导出旧报告，或重新生成。',
+        okText: '重新生成',
+        cancelText: '导出旧报告',
+        onOk: () => generateReport(),
+        onCancel: () => {
+          void downloadExistingReport()
+        },
+      })
+    } catch (error) {
+      reportError(error)
+    } finally {
+      setReportBusy(false)
     }
   }
   function lock() {
@@ -309,8 +532,15 @@ export default function TasksPage({
           }}
         />
       </div>
-      <div className={`tasks-split ${detail ? 'has-detail' : ''}`}>
-        <section className="glass-card task-list-panel">
+      <div
+        className={`tasks-split ${detail ? 'has-detail' : ''} ${
+          triageVisible ? 'is-triaging' : ''
+        } ${triageVisible && listOpen ? 'is-list-open' : ''}`}
+      >
+        <section
+          className="glass-card task-list-panel"
+          aria-hidden={triageVisible && !listOpen}
+        >
           <header className="task-list-heading">
             <h2>
               {tab === '任务' ? '任务' : '执行记录'}{' '}
@@ -436,12 +666,27 @@ export default function TasksPage({
                   <h2>{tab === '任务' ? task?.name : run?.taskName}</h2>
                   <span className="muted">{tab === '任务' ? task?.id : run?.id}</span>
                 </div>
-                <Button
-                  aria-label="收起详情"
-                  type="text"
-                  icon={<CloseOutlined aria-hidden="true" />}
-                  onClick={() => (tab === '任务' ? setTaskId('') : setRunId(''))}
-                />
+                <Space>
+                  {triageVisible ? (
+                    <Button
+                      size="small"
+                      icon={<UnorderedListOutlined aria-hidden="true" />}
+                      onClick={() => setListOpen((value) => !value)}
+                    >
+                      {listOpen ? '收起记录' : '执行记录'}
+                    </Button>
+                  ) : null}
+                  <Button
+                    aria-label="收起详情"
+                    type="text"
+                    icon={<CloseOutlined aria-hidden="true" />}
+                    onClick={() => {
+                      if (tab === '任务') setTaskId('')
+                      else setRunId('')
+                      closeTriage()
+                    }}
+                  />
+                </Space>
               </header>
               {tab === '任务' && task ? (
                 <div className="task-detail-scroll">
@@ -620,16 +865,31 @@ export default function TasksPage({
                       menu={{
                         items: [
                           { key: 'raw', label: '原始报告' },
-                          { key: 'ai', label: 'AI分析报告', disabled: !run.analysis },
+                          {
+                            key: 'ai',
+                            label: 'AI分析报告',
+                            disabled: backend
+                              ? run.status !== 'done' || !run.results.length
+                              : !run.analysis,
+                          },
                         ],
-                        onClick: ({ key }) =>
-                          downloadJson(
-                            `${run.id}-${key}`,
-                            key === 'raw' ? run : { runId: run.id, analysis: run.analysis },
-                          ),
+                        onClick: ({ key }) => {
+                          if (key === 'raw') {
+                            downloadJson(`${run.id}-raw`, run)
+                          } else if (backend) {
+                            void requestRunReport()
+                          } else {
+                            downloadJson(`${run.id}-ai`, { runId: run.id, analysis: run.analysis })
+                          }
+                        },
                       }}
                     >
-                      <Button icon={<DownloadOutlined aria-hidden="true" />}>下载</Button>
+                      <Button
+                        icon={<DownloadOutlined aria-hidden="true" />}
+                        loading={reportBusy}
+                      >
+                        下载
+                      </Button>
                     </Dropdown>
                     <Button
                       icon={<SettingOutlined aria-hidden="true" />}
@@ -639,9 +899,17 @@ export default function TasksPage({
                     </Button>
                     <Button
                       icon={<RobotOutlined aria-hidden="true" />}
-                      onClick={() => onAnalyze(run)}
+                      loading={reportBusy}
+                      disabled={backend && (run.status !== 'done' || !run.results.length)}
+                      onClick={() => (backend ? void showAiAnalysis() : onAnalyze(run))}
                     >
                       AI分析
+                    </Button>
+                    <Button
+                      disabled={!item}
+                      onClick={() => item && openTriage(item)}
+                    >
+                      研判
                     </Button>
                   </div>
                   {config && (
@@ -680,6 +948,12 @@ export default function TasksPage({
                         <span>{resultLabels[s]}</span>
                       </div>
                     ))}
+                    <div>
+                      <strong>
+                        {triaged}/{triageable.length}
+                      </strong>
+                      <span>已研判</span>
+                    </div>
                   </div>
                   <h3>本次执行的用例</h3>
                   <Table<RunItem>
@@ -724,6 +998,35 @@ export default function TasksPage({
                         width: 70,
                         render: (_: unknown, row: RunItem) =>
                           row.traceCount ? `${row.traceCount} 条` : '—',
+                      },
+                      {
+                        title: '研判',
+                        width: 120,
+                        render: (_: unknown, row: RunItem) => {
+                          if (row.status === 'passed') {
+                            return <span className="muted">无需研判</span>
+                          }
+                          const analysis = analysisFor(row)
+                          return (
+                            <Button
+                              size="small"
+                              type="text"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                openTriage(row)
+                              }}
+                            >
+                              {analysis ? (
+                                <>
+                                  <CategoryTag category={analysis.category} />
+                                  <span className="muted">{statusLabel(analysis.status)}</span>
+                                </>
+                              ) : (
+                                <Tag>未研判</Tag>
+                              )}
+                            </Button>
+                          )
+                        },
                       },
                     ]}
                   />
@@ -987,6 +1290,24 @@ export default function TasksPage({
             </>
           )}
         </section>
+        <section
+          className={`glass-card analysis-panel ${triageVisible ? 'is-open' : ''}`}
+          aria-hidden={!triageVisible}
+          aria-label="失败研判"
+        >
+          {run && triageItem ? (
+            <AnalysisPanel
+              open={triageVisible}
+              projectId={project.id}
+              actorId={actorId}
+              run={run}
+              item={triageItem}
+              summary={analysisFor(triageItem)}
+              onClose={closeTriage}
+              onChanged={upsertAnalysis}
+            />
+          ) : null}
+        </section>
       </div>
       <Modal
         title="编辑任务名称"
@@ -1074,6 +1395,55 @@ export default function TasksPage({
             onChange={setAddPins}
             disabled={candidatesLoading}
           />
+        )}
+      </Modal>
+      <Modal
+        title="AI 分析报告"
+        open={reportOpen}
+        onCancel={() => setReportOpen(false)}
+        width={760}
+        destroyOnHidden
+        footer={
+          <Space>
+            <Button
+              icon={<ReloadOutlined aria-hidden="true" />}
+              loading={reportBusy}
+              onClick={() => void regenerateReport()}
+            >
+              重新生成
+            </Button>
+            <Button
+              icon={<DownloadOutlined aria-hidden="true" />}
+              disabled={!report}
+              onClick={() => {
+                if (report) downloadMarkdown(report.file_name, report.content)
+              }}
+            >
+              下载 Markdown
+            </Button>
+            <Button type="primary" onClick={() => setReportOpen(false)}>
+              关闭
+            </Button>
+          </Space>
+        }
+      >
+        {report && (
+          <div className="run-report">
+            <div className="run-report-meta muted">
+              生成于 {report.generated_at || '—'} · 操作者 {report.generated_by}
+            </div>
+            {report.stale && (
+              <Alert
+                type="warning"
+                showIcon
+                title="报告基于旧研判"
+                description="生成后相关研判已被撤回或修改，以下内容可能已过期。"
+              />
+            )}
+            <div className="run-report-body">
+              <MarkdownText text={report.content} />
+            </div>
+          </div>
         )}
       </Modal>
     </div>

@@ -1,0 +1,363 @@
+"""用 Agent 的模型端口执行一次失败研判建议。
+
+这里只组装证据、发一次无工具调用和解析结果；分析结论不落库，最终分类仍由
+人确认。模型或连接未配置时由 ``LLMClient`` 抛出的错误原样向上传递。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from stsd.agent.ports import (
+    LLMClient,
+    LLMCompleted,
+    LLMMessage,
+    LLMRequest,
+    LLMTextDelta,
+)
+from stsd.library import GetTestPointDetail, LibraryApp, LibraryError
+from stsd.task.analysis import (
+    AnalysisAssistRequest,
+    AnalysisAssistant,
+    AnalysisSuggestion,
+    ModelAssistFailed,
+    ResultSnapshot,
+    RunReportRequest,
+)
+from stsd.task.results import (
+    GetRevisionTraces,
+    ResultError,
+    ResultsApp,
+)
+
+_SYSTEM_PROMPT = """你是 Web API 测试失败研判助手。根据给定的执行证据判断失败原因。
+分类只能是：
+- product_defect：被测产品本身的行为不符合预期
+- case_error：测试用例或测试实现写错了
+- environment_issue：测试环境、网络、依赖或数据准备问题
+只有证据支持时才选择分类；无法判断时 category 为 null。
+只输出一个 JSON 对象，不要 Markdown 代码围栏，不要额外说明。字段：
+category：上述三个值之一或 null
+basis：判定依据，引用具体的检查项、输出或 HTTP 响应
+model_analysis：对失败原因的分析
+expected：预期结果
+actual：实际结果
+repro_steps：重现步骤
+environment：环境说明
+没有把握的字段输出空字符串。"""
+
+_CATEGORY_ALIASES = {
+    "product_defect": "product_defect",
+    "产品缺陷": "product_defect",
+    "case_error": "case_error",
+    "用例错误": "case_error",
+    "environment_issue": "environment_issue",
+    "环境问题": "environment_issue",
+}
+
+_SYSTEM_REPORT_PROMPT = """你是 Web API 测试报告撰写助手。根据给定的运行信息、全部执行结果和已确认的人工研判，生成一份 Markdown 格式的运行分析报告。
+报告使用中文，依次包含：标题与概览（任务、项目版本、执行目标、执行时间、结果统计）、通过情况概述、未通过用例分析（逐条列出结果状态和人工确认的研判分类、判定依据、缺陷报告要点）、问题归类汇总（产品缺陷、用例错误、环境问题各自的数量与清单）、结论与建议。
+只输出 Markdown 正文，不要用代码围栏包裹整份报告。只依据给定材料，不要编造未出现的信息。"""
+
+_OUTPUT_LIMIT = 6000
+_DESCRIPTION_LIMIT = 4000
+_MESSAGE_LIMIT = 1000
+_BODY_LIMIT = 2000
+_REPORT_OUTPUT_LIMIT = 1500
+_REPORT_EVIDENCE_LIMIT = 800
+_MAX_CHECKS = 20
+_MAX_TRACES = 5
+
+
+class LLMAnalysisAssistant(AnalysisAssistant):
+    def __init__(
+        self,
+        llm: LLMClient,
+        results: ResultsApp,
+        library: LibraryApp,
+    ) -> None:
+        self._llm = llm
+        self._results = results
+        self._library = library
+
+    def suggest(
+        self, request: AnalysisAssistRequest
+    ) -> AnalysisSuggestion:
+        result = request.result
+        evidence = {
+            "task_name": result.task_name,
+            "project_version": result.project_version,
+            "target_base_url": result.target_base_url,
+            "testpoint_name": result.testpoint_name,
+            "testpoint_description": _head(
+                self._description(result.testpoint_id, result.revision_ver),
+                _DESCRIPTION_LIMIT,
+            ),
+            "result_status": result.status,
+            "output": _limit(result.output, _OUTPUT_LIMIT),
+            "checks": [
+                {
+                    "name": check.name,
+                    "status": check.status,
+                    "message": _limit(check.message, _MESSAGE_LIMIT),
+                }
+                for check in result.checks[:_MAX_CHECKS]
+            ],
+            "http_traces": self._traces(result),
+        }
+        text = self._complete(
+            request.project_id,
+            request.actor_id,
+            (
+                LLMMessage(role="system", content=_SYSTEM_PROMPT),
+                LLMMessage(
+                    role="user",
+                    content=(
+                        "以下是一次执行的结果证据（JSON）：\n"
+                        + json.dumps(evidence, ensure_ascii=False)
+                        + "\n请按系统要求输出 JSON。"
+                    ),
+                ),
+            ),
+        )
+        if not text.strip():
+            raise ModelAssistFailed("model returned an empty analysis")
+        return _parse(text)
+
+    def generate(self, request: RunReportRequest) -> str:
+        payload = self._report_payload(request)
+        text = self._complete(
+            request.project_id,
+            request.actor_id,
+            (
+                LLMMessage(role="system", content=_SYSTEM_REPORT_PROMPT),
+                LLMMessage(
+                    role="user",
+                    content=(
+                        "以下是本次运行的全部结果与已确认研判（JSON）：\n"
+                        + json.dumps(payload, ensure_ascii=False)
+                        + "\n请按系统要求生成 Markdown 分析报告。"
+                    ),
+                ),
+            ),
+        )
+        body = text.strip()
+        if body.startswith("```"):
+            body = re.sub(r"^```(?:markdown|md)?\s*", "", body)
+            body = re.sub(r"\s*```$", "", body)
+        body = body.strip()
+        if not body:
+            raise ModelAssistFailed("model returned an empty run report")
+        return body
+
+    def _report_payload(self, request: RunReportRequest) -> dict[str, Any]:
+        analyses = {
+            (view.testpoint_id, view.revision_ver): view
+            for view in request.analyses
+        }
+        counts: dict[str, int] = {
+            "total": len(request.results),
+            "passed": 0,
+            "failed": 0,
+            "error": 0,
+            "not_run": 0,
+        }
+        results: list[dict[str, Any]] = []
+        for item in request.results:
+            status = item.status if item.status in counts else "other"
+            counts[status] = counts.get(status, 0) + 1
+            row: dict[str, Any] = {
+                "testpoint_id": item.testpoint_id,
+                "revision_ver": item.revision_ver,
+                "testpoint_name": item.testpoint_name,
+                "status": item.status,
+                "duration_ms": item.duration_ms,
+                "trace_count": item.trace_count,
+                "output_excerpt": _limit(
+                    item.output, _REPORT_OUTPUT_LIMIT
+                ),
+                "checks": [
+                    {
+                        "name": check.name,
+                        "status": check.status,
+                        "message": _limit(
+                            check.message, _MESSAGE_LIMIT
+                        ),
+                    }
+                    for check in item.checks[:_MAX_CHECKS]
+                ],
+            }
+            analysis = analyses.get(
+                (item.testpoint_id, item.revision_ver)
+            )
+            if analysis is not None:
+                row["analysis"] = self._analysis_payload(analysis)
+            results.append(row)
+        return {
+            "project_id": request.project_id,
+            "project_name": request.project_name,
+            "task_id": request.task_id,
+            "task_name": request.task_name,
+            "project_version": request.project_version,
+            "target_base_url": request.target_base_url,
+            "received_at": request.received_at,
+            "run_id": request.run_id,
+            "counts": counts,
+            "results": results,
+        }
+
+    def _analysis_payload(self, view: Any) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "analysis_id": view.analysis_id,
+            "category": view.category,
+            "basis": view.basis,
+            "model_analysis": _limit(
+                view.model_analysis, _DESCRIPTION_LIMIT
+            ),
+            "confirmed_by": view.confirmed_by,
+            "confirmed_at": view.confirmed_at,
+            "evidence": [
+                {
+                    "kind": ref.kind,
+                    "label": ref.label,
+                    "check_name": ref.check_name,
+                    "trace_index": ref.trace_index,
+                    "note": ref.note,
+                    "excerpt": _limit(
+                        ref.excerpt, _REPORT_EVIDENCE_LIMIT
+                    ),
+                }
+                for ref in view.evidence
+            ],
+        }
+        defect = view.defect
+        if defect is not None:
+            payload["defect_report"] = {
+                "expected": defect.expected,
+                "actual": defect.actual,
+                "repro_steps": defect.repro_steps,
+                "environment": defect.environment,
+                "version": defect.version,
+            }
+        return payload
+
+    def _description(self, testpoint_id: str, revision_ver: int) -> str:
+        try:
+            detail = self._library.get_testpoint_detail(
+                GetTestPointDetail(
+                    testpoint_id=testpoint_id,
+                    revision_ver=revision_ver,
+                )
+            )
+        except LibraryError:
+            return ""
+        return detail.description if detail is not None else ""
+
+    def _traces(self, result: ResultSnapshot) -> list[dict[str, Any]]:
+        if not result.trace_count:
+            return []
+        try:
+            traces = self._results.get_revision_traces(
+                GetRevisionTraces(
+                    run_id=result.run_id,
+                    testpoint_id=result.testpoint_id,
+                    revision_ver=result.revision_ver,
+                )
+            )
+        except ResultError:
+            return []
+        return [
+            {
+                "check_name": trace.check_name,
+                "method": trace.method,
+                "url": trace.url,
+                "status_code": trace.status_code,
+                "error": trace.error,
+                "request_body": _limit(trace.request_body, _BODY_LIMIT),
+                "response_body": _limit(trace.response_body, _BODY_LIMIT),
+            }
+            for trace in traces[:_MAX_TRACES]
+        ]
+
+    def _complete(
+        self,
+        project_id: str,
+        actor_id: str,
+        messages: tuple[LLMMessage, ...],
+    ) -> str:
+        completed: LLMCompleted | None = None
+        parts: list[str] = []
+        for event in self._llm.stream(
+            LLMRequest(
+                messages=messages,
+                tools=(),
+                project_id=project_id,
+                actor_id=actor_id,
+            )
+        ):
+            if isinstance(event, LLMTextDelta):
+                parts.append(event.delta)
+            elif isinstance(event, LLMCompleted):
+                completed = event
+        if completed is None:
+            raise ModelAssistFailed(
+                "model stream ended without a completion event"
+            )
+        return completed.text or "".join(parts)
+
+
+def _parse(text: str) -> AnalysisSuggestion:
+    data = _json_object(text)
+    if data is None:
+        return AnalysisSuggestion(
+            category=None,
+            basis="",
+            model_analysis=text.strip(),
+        )
+    return AnalysisSuggestion(
+        category=_category(data.get("category")),
+        basis=_text(data.get("basis")),
+        model_analysis=_text(data.get("model_analysis")) or text.strip(),
+        expected=_text(data.get("expected")),
+        actual=_text(data.get("actual")),
+        repro_steps=_text(data.get("repro_steps")),
+        environment=_text(data.get("environment")),
+    )
+
+
+def _json_object(text: str) -> Mapping[str, Any] | None:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        value = json.loads(cleaned[start : end + 1])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _category(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return _CATEGORY_ALIASES.get(text.lower()) or _CATEGORY_ALIASES.get(text)
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _limit(value: str, limit: int) -> str:
+    return value[-limit:] if len(value) > limit else value
+
+
+def _head(value: str, limit: int) -> str:
+    return value[:limit] if len(value) > limit else value

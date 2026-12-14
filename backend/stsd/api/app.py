@@ -23,6 +23,7 @@ from stsd.api.errors import install_error_handlers
 from stsd.api.routers import (
     access,
     agent,
+    analysis,
     execution,
     library,
     llm_config,
@@ -91,6 +92,7 @@ def create_app(
         tasks.router,
         execution.router,
         results.router,
+        analysis.router,
         agent.router,
     ):
         app.include_router(router)

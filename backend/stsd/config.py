@@ -24,6 +24,13 @@ class StorageSettings(BaseSettings):
     file_root: str = '.stsd/files'
 
 
+class ExportSettings(BaseSettings):
+    '''从环境变量读取：STSD_EXPORT_ROOT，研判导出文件的根目录。'''
+    model_config = SettingsConfigDict(env_prefix='STSD_')
+
+    export_root: str = '.stsd/exports'
+
+
 class ApiSettings(BaseSettings):
     '''HTTP 服务监听配置：STSD_API_HOST / STSD_API_PORT。'''
     model_config = SettingsConfigDict(env_prefix='STSD_')

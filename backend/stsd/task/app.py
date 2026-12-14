@@ -1,7 +1,8 @@
 """任务上下文的应用入口。
 
-``TaskApp`` 只是把 planning 与 results 两个独立子应用放在同一个对象上，
-不转发方法、不共享事务：计划与结果各有自己的聚合、仓储与工作单元。
+``TaskApp`` 只是把 planning、results 与 analysis 三个独立子应用放在同一个
+对象上，不转发方法、不共享事务：计划、结果与研判各有自己的聚合、仓储和
+工作单元。
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.shared.events import EventPublisher
 
+from .analysis import AnalysisApp, RunEvidenceReader, build_analysis_app
 from .planning import (
     PlanningApp,
     ProjectVersionLookup,
@@ -25,6 +27,7 @@ from .results import ResultsApp, build_results_app
 class TaskApp:
     planning: PlanningApp
     results: ResultsApp
+    analysis: AnalysisApp
 
 
 def build_task_app(
@@ -32,6 +35,8 @@ def build_task_app(
     testpoints: TestPointCatalog,
     project_versions: ProjectVersionLookup,
     publisher: EventPublisher | None = None,
+    *,
+    analysis_reader: RunEvidenceReader,
 ) -> TaskApp:
     planning = build_planning_app(
         session_factory,
@@ -39,9 +44,11 @@ def build_task_app(
         project_versions,
         publisher,
     )
+    results = build_results_app(
+        session_factory, task_lookup=planning.get_task_detail
+    )
     return TaskApp(
         planning=planning,
-        results=build_results_app(
-            session_factory, task_lookup=planning.get_task_detail
-        ),
+        results=results,
+        analysis=build_analysis_app(session_factory, analysis_reader),
     )

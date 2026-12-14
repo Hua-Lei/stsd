@@ -98,3 +98,22 @@ class ExportAnalysis:
     project_id: str
     actor_id: str
     analysis_id: str
+
+
+@dataclass(frozen=True)
+class GetRunReportStatus:
+    project_id: str
+    run_id: str
+
+
+@dataclass(frozen=True)
+class GetRunReport:
+    project_id: str
+    run_id: str
+
+
+@dataclass(frozen=True)
+class GenerateRunReport:
+    project_id: str
+    actor_id: str
+    run_id: str

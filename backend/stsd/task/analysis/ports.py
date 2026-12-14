@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from stsd.shared.execution import CheckResult, HttpTrace
+
+if TYPE_CHECKING:
+    from .service_layer.views import AnalysisView
 
 
 @dataclass(frozen=True)
@@ -95,4 +98,27 @@ class AnalysisSuggestion:
 class AnalysisAssistant(Protocol):
     def suggest(self, request: AnalysisAssistRequest) -> AnalysisSuggestion:
         """根据结果证据给出一次建议；模型错误向上抛出。"""
+        ...
+
+
+@dataclass(frozen=True)
+class RunReportRequest:
+    """生成一次运行级 AI 分析报告所需的全部已确认材料。"""
+
+    project_id: str
+    actor_id: str
+    run_id: str
+    task_id: str
+    task_name: str
+    project_version: str
+    target_base_url: str
+    received_at: str | None
+    project_name: str
+    results: tuple[ResultSnapshot, ...]
+    analyses: tuple[AnalysisView, ...]
+
+
+class RunReportAssistant(Protocol):
+    def generate(self, request: RunReportRequest) -> str:
+        """返回 Markdown 报告正文；模型错误向上抛出。"""
         ...

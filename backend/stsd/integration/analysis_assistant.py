@@ -25,6 +25,7 @@ from stsd.task.analysis import (
     AnalysisSuggestion,
     ModelAssistFailed,
     ResultSnapshot,
+    RunReportRequest,
 )
 from stsd.task.results import (
     GetRevisionTraces,
@@ -57,10 +58,16 @@ _CATEGORY_ALIASES = {
     "环境问题": "environment_issue",
 }
 
+_SYSTEM_REPORT_PROMPT = """你是 Web API 测试报告撰写助手。根据给定的运行信息、全部执行结果和已确认的人工研判，生成一份 Markdown 格式的运行分析报告。
+报告使用中文，依次包含：标题与概览（任务、项目版本、执行目标、执行时间、结果统计）、通过情况概述、未通过用例分析（逐条列出结果状态和人工确认的研判分类、判定依据、缺陷报告要点）、问题归类汇总（产品缺陷、用例错误、环境问题各自的数量与清单）、结论与建议。
+只输出 Markdown 正文，不要用代码围栏包裹整份报告。只依据给定材料，不要编造未出现的信息。"""
+
 _OUTPUT_LIMIT = 6000
 _DESCRIPTION_LIMIT = 4000
 _MESSAGE_LIMIT = 1000
 _BODY_LIMIT = 2000
+_REPORT_OUTPUT_LIMIT = 1500
+_REPORT_EVIDENCE_LIMIT = 800
 _MAX_CHECKS = 20
 _MAX_TRACES = 5
 
@@ -102,7 +109,8 @@ class LLMAnalysisAssistant(AnalysisAssistant):
             "http_traces": self._traces(result),
         }
         text = self._complete(
-            request,
+            request.project_id,
+            request.actor_id,
             (
                 LLMMessage(role="system", content=_SYSTEM_PROMPT),
                 LLMMessage(
@@ -118,6 +126,123 @@ class LLMAnalysisAssistant(AnalysisAssistant):
         if not text.strip():
             raise ModelAssistFailed("model returned an empty analysis")
         return _parse(text)
+
+    def generate(self, request: RunReportRequest) -> str:
+        payload = self._report_payload(request)
+        text = self._complete(
+            request.project_id,
+            request.actor_id,
+            (
+                LLMMessage(role="system", content=_SYSTEM_REPORT_PROMPT),
+                LLMMessage(
+                    role="user",
+                    content=(
+                        "以下是本次运行的全部结果与已确认研判（JSON）：\n"
+                        + json.dumps(payload, ensure_ascii=False)
+                        + "\n请按系统要求生成 Markdown 分析报告。"
+                    ),
+                ),
+            ),
+        )
+        body = text.strip()
+        if body.startswith("```"):
+            body = re.sub(r"^```(?:markdown|md)?\s*", "", body)
+            body = re.sub(r"\s*```$", "", body)
+        body = body.strip()
+        if not body:
+            raise ModelAssistFailed("model returned an empty run report")
+        return body
+
+    def _report_payload(self, request: RunReportRequest) -> dict[str, Any]:
+        analyses = {
+            (view.testpoint_id, view.revision_ver): view
+            for view in request.analyses
+        }
+        counts: dict[str, int] = {
+            "total": len(request.results),
+            "passed": 0,
+            "failed": 0,
+            "error": 0,
+            "not_run": 0,
+        }
+        results: list[dict[str, Any]] = []
+        for item in request.results:
+            status = item.status if item.status in counts else "other"
+            counts[status] = counts.get(status, 0) + 1
+            row: dict[str, Any] = {
+                "testpoint_id": item.testpoint_id,
+                "revision_ver": item.revision_ver,
+                "testpoint_name": item.testpoint_name,
+                "status": item.status,
+                "duration_ms": item.duration_ms,
+                "trace_count": item.trace_count,
+                "output_excerpt": _limit(
+                    item.output, _REPORT_OUTPUT_LIMIT
+                ),
+                "checks": [
+                    {
+                        "name": check.name,
+                        "status": check.status,
+                        "message": _limit(
+                            check.message, _MESSAGE_LIMIT
+                        ),
+                    }
+                    for check in item.checks[:_MAX_CHECKS]
+                ],
+            }
+            analysis = analyses.get(
+                (item.testpoint_id, item.revision_ver)
+            )
+            if analysis is not None:
+                row["analysis"] = self._analysis_payload(analysis)
+            results.append(row)
+        return {
+            "project_id": request.project_id,
+            "project_name": request.project_name,
+            "task_id": request.task_id,
+            "task_name": request.task_name,
+            "project_version": request.project_version,
+            "target_base_url": request.target_base_url,
+            "received_at": request.received_at,
+            "run_id": request.run_id,
+            "counts": counts,
+            "results": results,
+        }
+
+    def _analysis_payload(self, view: Any) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "analysis_id": view.analysis_id,
+            "category": view.category,
+            "basis": view.basis,
+            "model_analysis": _limit(
+                view.model_analysis, _DESCRIPTION_LIMIT
+            ),
+            "confirmed_by": view.confirmed_by,
+            "confirmed_at": view.confirmed_at,
+            "evidence": [
+                {
+                    "kind": ref.kind,
+                    "label": ref.label,
+                    "check_name": ref.check_name,
+                    "trace_index": ref.trace_index,
+                    "note": ref.note,
+                    "excerpt": _limit(
+                        ref.excerpt, _REPORT_EVIDENCE_LIMIT
+                    ),
+                }
+                for ref in view.evidence
+            ],
+        }
+        defect = view.defect
+        if defect is not None:
+            payload["defect_report"] = {
+                "expected": defect.expected,
+                "actual": defect.actual,
+                "repro_steps": defect.repro_steps,
+                "environment": defect.environment,
+                "version": defect.version,
+            }
+        return payload
 
     def _description(self, testpoint_id: str, revision_ver: int) -> str:
         try:
@@ -159,7 +284,8 @@ class LLMAnalysisAssistant(AnalysisAssistant):
 
     def _complete(
         self,
-        request: AnalysisAssistRequest,
+        project_id: str,
+        actor_id: str,
         messages: tuple[LLMMessage, ...],
     ) -> str:
         completed: LLMCompleted | None = None
@@ -168,8 +294,8 @@ class LLMAnalysisAssistant(AnalysisAssistant):
             LLMRequest(
                 messages=messages,
                 tools=(),
-                project_id=request.project_id,
-                actor_id=request.actor_id,
+                project_id=project_id,
+                actor_id=actor_id,
             )
         ):
             if isinstance(event, LLMTextDelta):

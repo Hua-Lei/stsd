@@ -7,6 +7,8 @@ import type {
   CreateAnalysisPayload,
   DefectReportView,
   ExportResultView,
+  RunReportStatusView,
+  RunReportView,
 } from './types'
 
 function analysesPath(projectId: string): string {
@@ -15,6 +17,10 @@ function analysesPath(projectId: string): string {
 
 function analysisPath(projectId: string, analysisId: string): string {
   return `${analysesPath(projectId)}/${encodeURIComponent(analysisId)}`
+}
+
+function runReportPath(projectId: string, runId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/analysis-report`
 }
 
 export function listAnalyses(
@@ -139,5 +145,40 @@ export function getDefectReport(
   return request<DefectReportView>(`${analysisPath(projectId, analysisId)}/report`, {
     ...options,
     method: 'GET',
+  })
+}
+
+export function getRunReportStatus(
+  projectId: string,
+  runId: string,
+  options: RequestOptions = {},
+): Promise<RunReportStatusView> {
+  return request<RunReportStatusView>(`${runReportPath(projectId, runId)}/status`, {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export function getRunReport(
+  projectId: string,
+  runId: string,
+  options: RequestOptions = {},
+): Promise<RunReportView> {
+  return request<RunReportView>(runReportPath(projectId, runId), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export function generateRunReport(
+  projectId: string,
+  runId: string,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<RunReportView> {
+  return request<RunReportView>(runReportPath(projectId, runId), {
+    ...options,
+    method: 'POST',
+    actorId,
   })
 }

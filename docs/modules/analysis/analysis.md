@@ -60,6 +60,16 @@
 
 Markdown 包含 YAML front matter、概览、研判结论、可选的模型分析、产品缺陷报告、选中的执行证据和导出信息。证据只包含研判时选中的条目及对应正文，不复制整次运行的其他结果。
 
+## 运行级 AI 分析报告
+
+运行级报告以一次执行为单位，每个 `run_id` 保留最近生成的一份 Markdown 报告及其引用的研判指纹。
+
+* `GetRunReportStatus(project_id, run_id)`：返回需要研判的结果数、已确认数、未完成清单（`reason` 为 `missing` 或 `draft`）、是否有报告以及报告是否过期。
+* `GenerateRunReport(project_id, actor_id, run_id)`：要求全部 `failed`、`error`、`not_run` 结果都有已确认研判，否则报 `TRIAGE_INCOMPLETE` 且不调用模型；结合执行结果与已确认研判调用模型生成 Markdown 并保存，覆盖该运行已有的报告。
+* `GetRunReport(project_id, run_id)`：返回保存的报告内容和文件名；没有报告报 `RUN_REPORT_NOT_FOUND`。
+
+研判被撤回或修改后仍允许读取和导出旧报告；此时报告判定为过期，返回内容前附过期标注。前端下载的 AI 分析报告文件为 `.md`。
+
 ## 规则
 
 1. 只有 `failed`、`error`、`not_run` 的结果允许研判；`passed` 报 `RESULT_NOT_TRIAGEABLE`。
@@ -72,4 +82,4 @@ Markdown 包含 YAML front matter、概览、研判结论、可选的模型分�
 
 ## 错误
 
-错误码定义在 `domain/errors.py`。入口层依赖的区分只有三类：不存在的资源码以 `_NOT_FOUND` 结尾；`DUPLICATE_ANALYSIS`、`RESULT_NOT_TRIAGEABLE`、`ANALYSIS_CONFIRMED` 表示状态冲突；`DEFECT_REPORT_INCOMPLETE`、`NOT_A_DEFECT` 表示入参不满足研判规则。模型或文件导出失败归为服务端错误。
+错误码定义在 `domain/errors.py`。入口层依赖的区分只有三类：不存在的资源码以 `_NOT_FOUND` 结尾；`DUPLICATE_ANALYSIS`、`RESULT_NOT_TRIAGEABLE`、`ANALYSIS_CONFIRMED`、`TRIAGE_INCOMPLETE` 表示状态冲突；`DEFECT_REPORT_INCOMPLETE`、`NOT_A_DEFECT` 表示入参不满足研判规则。模型或文件导出失败归为服务端错误。

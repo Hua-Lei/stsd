@@ -186,12 +186,14 @@ def bootstrap(
     results = build_results_app(
         session_factory, task_lookup=planning.get_task_detail
     )
+    analysis_assistant = LLMAnalysisAssistant(llm_client, results, library)
     analysis = build_analysis_app(
         session_factory,
         ResultsAnalysisReader(results, planning.get_task_detail),
-        LLMAnalysisAssistant(llm_client, results, library),
+        analysis_assistant,
         exporter=LocalAnalysisExporter(ExportSettings().export_root),
         project_names=AccessAnalysisProjectNameReader(access),
+        run_assistant=analysis_assistant,
     )
     task = TaskApp(planning=planning, results=results, analysis=analysis)
 
@@ -284,6 +286,11 @@ def _purge_project_data(engine: Engine, project_id: str) -> None:
         connection.execute(
             delete(analysis_orm.failure_analyses).where(
                 analysis_orm.failure_analyses.c.project_id == project_id
+            )
+        )
+        connection.execute(
+            delete(analysis_orm.run_analysis_reports).where(
+                analysis_orm.run_analysis_reports.c.project_id == project_id
             )
         )
         task_ids = list(

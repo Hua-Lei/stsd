@@ -23,10 +23,15 @@ from stsd.task.analysis import (
     EvidenceRef,
     ExportAnalysis,
     ExportResultView,
+    GenerateRunReport,
     GetAnalysis,
     GetDefectReport,
+    GetRunReport,
+    GetRunReportStatus,
     ListAnalyses,
     ReopenAnalysis,
+    RunReportStatusView,
+    RunReportView,
     UpdateAnalysis,
 )
 
@@ -208,6 +213,46 @@ def get_defect_report(
     return context.task.analysis.get_defect_report(
         GetDefectReport(
             project_id=project_id, analysis_id=analysis_id
+        )
+    )
+
+
+@router.get(
+    '/projects/{project_id}/runs/{run_id}/analysis-report/status'
+)
+def get_run_report_status(
+    project_id: str, run_id: str, context: ContextDep
+) -> RunReportStatusView:
+    return context.task.analysis.get_run_report_status(
+        GetRunReportStatus(project_id=project_id, run_id=run_id)
+    )
+
+
+@router.get(
+    '/projects/{project_id}/runs/{run_id}/analysis-report'
+)
+def get_run_report(
+    project_id: str, run_id: str, context: ContextDep
+) -> RunReportView:
+    return context.task.analysis.get_run_report(
+        GetRunReport(project_id=project_id, run_id=run_id)
+    )
+
+
+@router.post(
+    '/projects/{project_id}/runs/{run_id}/analysis-report'
+)
+def generate_run_report(
+    project_id: str,
+    run_id: str,
+    context: ContextDep,
+    actor: ActorDep,
+) -> RunReportView:
+    return context.task.analysis.generate_run_report(
+        GenerateRunReport(
+            project_id=project_id,
+            actor_id=actor,
+            run_id=run_id,
         )
     )
 

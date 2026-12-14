@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -273,6 +275,44 @@ class FailureAnalysis:
         self.updated_by = actor_id
         self.updated_at = now or utc_now()
 
+    def fingerprint(self) -> str:
+        """研判内容的稳定指纹，用来判断运行级报告是否过期。"""
+
+        payload = {
+            "analysis_id": self.analysis_id,
+            "testpoint_id": self.testpoint_id,
+            "revision_ver": self.revision_ver,
+            "result_status": self.result_status,
+            "status": self.status.value,
+            "category": (
+                self.category.value if self.category is not None else None
+            ),
+            "basis": self.basis,
+            "suggested_category": (
+                self.suggested_category.value
+                if self.suggested_category is not None
+                else None
+            ),
+            "model_analysis": self.model_analysis,
+            "evidence": [item.to_dict() for item in self.evidence],
+            "expected": self.expected,
+            "actual": self.actual,
+            "repro_steps": self.repro_steps,
+            "environment": self.environment,
+            "confirmed_by": self.confirmed_by,
+            "confirmed_at": (
+                self.confirmed_at.isoformat()
+                if self.confirmed_at is not None
+                else None
+            ),
+            "updated_by": self.updated_by,
+            "updated_at": self.updated_at.isoformat(),
+        }
+        encoded = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
 
 @dataclass(frozen=True)
 class DefectReport:
@@ -283,6 +323,81 @@ class DefectReport:
     repro_steps: str
     environment: str
     evidence: tuple[EvidenceRef, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class ReportBasisItem:
+    """生成运行级报告时引用的一条研判及其内容指纹。"""
+
+    testpoint_id: str
+    revision_ver: int
+    analysis_id: str
+    fingerprint: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "testpoint_id": self.testpoint_id,
+            "revision_ver": self.revision_ver,
+            "analysis_id": self.analysis_id,
+            "fingerprint": self.fingerprint,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ReportBasisItem:
+        return cls(
+            testpoint_id=str(data["testpoint_id"]),
+            revision_ver=int(data["revision_ver"]),
+            analysis_id=str(data["analysis_id"]),
+            fingerprint=str(data["fingerprint"]),
+        )
+
+
+@dataclass
+class RunAnalysisReport:
+    """一次运行最近一次生成的 AI 分析报告。"""
+
+    run_id: str
+    project_id: str
+    task_id: str
+    content: str
+    generated_by: str
+    generated_at: datetime
+    based_on: tuple[ReportBasisItem, ...] = ()
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        run_id: str,
+        project_id: str,
+        task_id: str,
+        content: str,
+        generated_by: str,
+        generated_at: datetime | None = None,
+        based_on: Sequence[ReportBasisItem] = (),
+    ) -> RunAnalysisReport:
+        _require_text(run_id, "run_id")
+        _require_text(project_id, "project_id")
+        _require_text(task_id, "task_id")
+        _require_text(content, "content")
+        _require_text(generated_by, "generated_by")
+        if isinstance(based_on, (str, bytes)) or not isinstance(
+            based_on, Sequence
+        ):
+            raise InvalidArgument("based_on must be a sequence")
+        if not all(isinstance(item, ReportBasisItem) for item in based_on):
+            raise InvalidArgument(
+                "based_on must contain ReportBasisItem objects"
+            )
+        return cls(
+            run_id=run_id,
+            project_id=project_id,
+            task_id=task_id,
+            content=content,
+            generated_by=generated_by,
+            generated_at=generated_at or utc_now(),
+            based_on=tuple(based_on),
+        )
 
 
 def _require_defect_report(analysis: FailureAnalysis) -> None:

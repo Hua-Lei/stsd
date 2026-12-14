@@ -96,3 +96,35 @@ export interface AnalysisAssistView {
   repro_steps: string
   environment: string
 }
+
+/** 运行级报告生成前仍缺少确认研判的用例。 */
+export interface PendingTriageView {
+  testpoint_id: string
+  revision_ver: number
+  testpoint_name: string
+  result_status: string
+  reason: 'missing' | 'draft'
+}
+
+export interface RunReportStatusView {
+  project_id: string
+  run_id: string
+  required_count: number
+  confirmed_count: number
+  pending: PendingTriageView[]
+  has_report: boolean
+  generated_by: string | null
+  generated_at: string | null
+  stale: boolean
+}
+
+export interface RunReportView {
+  project_id: string
+  run_id: string
+  task_id: string
+  file_name: string
+  content: string
+  generated_by: string
+  generated_at: string | null
+  stale: boolean
+}

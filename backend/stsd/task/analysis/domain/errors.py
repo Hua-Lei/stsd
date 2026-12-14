@@ -107,3 +107,32 @@ class ExportFailed(AnalysisError):
     """研判 Markdown 写入失败或导出器未装配。"""
 
     code = "EXPORT_FAILED"
+
+
+class RunNotFound(AnalysisError):
+    """运行记录不存在，或不属于当前项目。"""
+
+    code = "RUN_NOT_FOUND"
+
+    def __init__(self, run_id: str) -> None:
+        self.run_id = run_id
+        super().__init__(f"run {run_id!r} not found")
+
+
+class RunReportNotFound(AnalysisError):
+    """该运行还没有生成 AI 分析报告。"""
+
+    code = "RUN_REPORT_NOT_FOUND"
+
+    def __init__(self, run_id: str) -> None:
+        self.run_id = run_id
+        super().__init__(f"analysis report for run {run_id!r} not found")
+
+
+class TriageIncomplete(AnalysisError):
+    """仍有需要研判的执行结果没有确认。"""
+
+    code = "TRIAGE_INCOMPLETE"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)

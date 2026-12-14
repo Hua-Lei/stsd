@@ -11,8 +11,9 @@ from ..domain.model import (
     AnalysisCategory,
     AnalysisStatus,
     FailureAnalysis,
+    RunAnalysisReport,
 )
-from .orm import failure_analyses
+from .orm import failure_analyses, run_analysis_reports
 
 
 class AnalysisRepository(Protocol):
@@ -36,6 +37,16 @@ class AnalysisRepository(Protocol):
         status: AnalysisStatus | None,
         limit: int,
     ) -> list[FailureAnalysis]: ...
+
+    def list_for_run(
+        self, project_id: str, run_id: str
+    ) -> list[FailureAnalysis]: ...
+
+    def get_report(
+        self, project_id: str, run_id: str
+    ) -> RunAnalysisReport | None: ...
+
+    def save_report(self, report: RunAnalysisReport) -> None: ...
 
 
 class SqlAlchemyAnalysisRepository:
@@ -97,3 +108,34 @@ class SqlAlchemyAnalysisRepository:
         if status is not None:
             statement = statement.where(failure_analyses.c.status == status)
         return list(self._session.scalars(statement))
+
+    def list_for_run(
+        self, project_id: str, run_id: str
+    ) -> list[FailureAnalysis]:
+        return list(
+            self._session.scalars(
+                select(FailureAnalysis)
+                .where(
+                    failure_analyses.c.project_id == project_id,
+                    failure_analyses.c.run_id == run_id,
+                )
+                .order_by(
+                    failure_analyses.c.testpoint_id,
+                    failure_analyses.c.revision_ver,
+                )
+            )
+        )
+
+    def get_report(
+        self, project_id: str, run_id: str
+    ) -> RunAnalysisReport | None:
+        return self._session.scalars(
+            select(RunAnalysisReport).where(
+                run_analysis_reports.c.project_id == project_id,
+                run_analysis_reports.c.run_id == run_id,
+            )
+        ).one_or_none()
+
+    def save_report(self, report: RunAnalysisReport) -> None:
+        self._session.merge(report)
+        self._session.flush()

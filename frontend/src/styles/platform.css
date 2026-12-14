@@ -1975,6 +1975,18 @@
   border: 0;
   border-top: 1px solid #e2e8f3;
 }
+.run-report-meta {
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.run-report .ant-alert {
+  margin-bottom: 12px;
+}
+.run-report-body {
+  max-height: 60vh;
+  padding-right: 4px;
+  overflow: auto;
+}
 .ai-message-markdown {
   font-size: 13px;
   line-height: 1.9;

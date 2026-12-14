@@ -1091,7 +1091,7 @@ export default function App() {
         onRemoveItems={removeProjectTaskItems}
         onLoadRun={(runId) => void loadRunDetail(runId)}
         onAnalyze={() => {
-          void message.info('任务 AI 分析入口尚未接入，后续将使用真实会话接口。')
+          void message.info('示例项目暂不支持生成 AI 分析报告。')
         }}
         onCase={(id) => {
           setActiveId(id)

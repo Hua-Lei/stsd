@@ -1,7 +1,7 @@
-"""SQLAlchemy 映射：failure_analyses。
+"""SQLAlchemy 映射：failure_analyses 与 run_analysis_reports。
 
 一条执行结果一行研判；证据只保存引用与人工补充的短文本，HTTP 正文仍按需
-从结果模块读取。
+从结果模块读取。一次运行只保留最近生成的一份 AI 分析报告及其研判指纹。
 """
 
 from __future__ import annotations
@@ -28,6 +28,8 @@ from ..domain.model import (
     AnalysisStatus,
     EvidenceRef,
     FailureAnalysis,
+    ReportBasisItem,
+    RunAnalysisReport,
 )
 
 metadata = MetaData()
@@ -133,6 +135,42 @@ failure_analyses = Table(
 )
 
 
+class ReportBasisJSON(TypeDecorator):
+    """把报告引用的研判指纹列表序列化成 TEXT。"""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        items = () if value is None else value
+        return json.dumps(
+            [item.to_dict() for item in items],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return ()
+        return tuple(
+            ReportBasisItem.from_dict(item)
+            for item in json.loads(value)
+        )
+
+
+run_analysis_reports = Table(
+    "run_analysis_reports",
+    metadata,
+    Column("run_id", String, primary_key=True),
+    Column("project_id", String, nullable=False, index=True),
+    Column("task_id", String, nullable=False),
+    Column("content", Text, nullable=False),
+    Column("generated_by", String, nullable=False),
+    Column("generated_at", UTCDateTime, nullable=False),
+    Column("based_on_json", ReportBasisJSON, nullable=False, default=()),
+)
+
+
 def start_mappers() -> None:
     """装配映射。重复调用安全：已装配时直接返回。"""
 
@@ -142,4 +180,9 @@ def start_mappers() -> None:
         FailureAnalysis,
         failure_analyses,
         properties={"evidence": failure_analyses.c.evidence_json},
+    )
+    mapper_registry.map_imperatively(
+        RunAnalysisReport,
+        run_analysis_reports,
+        properties={"based_on": run_analysis_reports.c.based_on_json},
     )

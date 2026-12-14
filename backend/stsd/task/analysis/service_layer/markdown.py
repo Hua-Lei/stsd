@@ -76,6 +76,34 @@ def file_name(view: AnalysisView) -> str:
     return f"{name}.md"
 
 
+def report_file_name(
+    task_name: str, project_version: str, run_id: str
+) -> str:
+    parts = [
+        _safe_part(project_version or "unknown-version"),
+        _safe_part(task_name or "task"),
+        _safe_part(f"run-{run_id[-8:]}"),
+        "ai-analysis-report",
+    ]
+    prefix = "-".join(part for part in parts if part)
+    max_prefix = 180 - len(".md")
+    if len(prefix) > max_prefix:
+        prefix = prefix[:max_prefix].rstrip("-._")
+    return f"{prefix or 'ai-analysis-report'}.md"
+
+
+def with_stale_notice(
+    content: str, *, generated_at: str, generated_by: str
+) -> str:
+    notice = (
+        "> **标注：报告基于旧研判**\n"
+        f"> 本报告生成于 {generated_at or '—'}"
+        f"（{generated_by or '—'}）。生成后相关研判已被撤回或修改，"
+        "以下内容可能已过期，仅供历史参考。"
+    )
+    return f"{notice}\n\n{content}"
+
+
 def _front_matter(view: AnalysisView, exported_at: datetime) -> str:
     fields: tuple[tuple[str, object], ...] = (
         ("document", "failure-triage"),

@@ -13,8 +13,11 @@ from .command import (
     ConfirmAnalysis,
     CreateAnalysis,
     ExportAnalysis,
+    GenerateRunReport,
     GetAnalysis,
     GetDefectReport,
+    GetRunReport,
+    GetRunReportStatus,
     ListAnalyses,
     ReopenAnalysis,
     UpdateAnalysis,
@@ -24,6 +27,7 @@ from .ports import (
     AnalysisExporter,
     ProjectNameReader,
     RunEvidenceReader,
+    RunReportAssistant,
 )
 from .service_layer import service
 from .service_layer.unit_of_work import (
@@ -36,6 +40,8 @@ from .service_layer.views import (
     AnalysisView,
     DefectReportView,
     ExportResultView,
+    RunReportStatusView,
+    RunReportView,
 )
 
 CommandT = TypeVar("CommandT")
@@ -55,6 +61,9 @@ class AnalysisApp:
     get_defect_report: Callable[[GetDefectReport], DefectReportView]
     assist_analysis: Callable[[AssistAnalysis], AnalysisAssistView]
     export_analysis: Callable[[ExportAnalysis], ExportResultView]
+    get_run_report_status: Callable[[GetRunReportStatus], RunReportStatusView]
+    get_run_report: Callable[[GetRunReport], RunReportView]
+    generate_run_report: Callable[[GenerateRunReport], RunReportView]
 
 
 def build_analysis_app(
@@ -63,6 +72,7 @@ def build_analysis_app(
     assistant: AnalysisAssistant | None = None,
     exporter: AnalysisExporter | None = None,
     project_names: ProjectNameReader | None = None,
+    run_assistant: RunReportAssistant | None = None,
 ) -> AnalysisApp:
     def new_uow() -> SqlAlchemyUnitOfWork:
         return SqlAlchemyUnitOfWork(session_factory)
@@ -95,6 +105,11 @@ def build_analysis_app(
             new_uow(), evidence, exporter, project_names, command
         )
 
+    def generate_run_report(command: GenerateRunReport) -> RunReportView:
+        return service.generate_run_report(
+            new_uow(), evidence, run_assistant, project_names, command
+        )
+
     return AnalysisApp(
         create_analysis=bind_with_evidence(service.create_analysis),
         update_analysis=bind(service.update_analysis),
@@ -107,4 +122,9 @@ def build_analysis_app(
             evidence, assistant, command
         ),
         export_analysis=export,
+        get_run_report_status=bind_with_evidence(
+            service.get_run_report_status
+        ),
+        get_run_report=bind_with_evidence(service.get_run_report),
+        generate_run_report=generate_run_report,
     )

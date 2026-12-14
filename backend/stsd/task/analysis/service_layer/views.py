@@ -88,6 +88,44 @@ class AnalysisView(AnalysisSummary):
     export_error: str | None = None
 
 
+@dataclass(frozen=True)
+class PendingTriageView:
+    """一条尚未确认研判的未通过结果。"""
+
+    testpoint_id: str
+    revision_ver: int
+    testpoint_name: str
+    result_status: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class RunReportStatusView:
+    """运行级 AI 报告的可用状态；用于前端决定提示或生成。"""
+
+    project_id: str
+    run_id: str
+    required_count: int
+    confirmed_count: int
+    pending: tuple[PendingTriageView, ...]
+    has_report: bool
+    generated_by: str | None
+    generated_at: str | None
+    stale: bool
+
+
+@dataclass(frozen=True)
+class RunReportView:
+    project_id: str
+    run_id: str
+    task_id: str
+    file_name: str
+    content: str
+    generated_by: str
+    generated_at: str | None
+    stale: bool
+
+
 def summary(analysis: FailureAnalysis) -> AnalysisSummary:
     return AnalysisSummary(
         analysis_id=analysis.analysis_id,

@@ -42,6 +42,7 @@ _ERROR_CODE_CONFLICT = frozenset(
         'TASK_LOCKED',
         'TASK_NOT_EXECUTABLE',
         'TASK_NOT_LOCKED',
+        'TRIAGE_INCOMPLETE',
     }
 )
 _ERROR_CODE_INVALID = frozenset(

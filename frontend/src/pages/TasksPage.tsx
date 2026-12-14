@@ -224,6 +224,7 @@ export default function TasksPage({
   function selectItem(next: RunItem) {
     setItemId(next.id)
     setTraceState({ status: 'idle', items: [] })
+    if (triageVisible) setTriageItem(next)
   }
   async function loadTraces() {
     if (!run || !item) return
@@ -727,7 +728,7 @@ export default function TasksPage({
                       AI分析
                     </Button>
                     <Button
-                      disabled={!item || item.status === 'passed'}
+                      disabled={!item}
                       onClick={() => item && openTriage(item)}
                     >
                       研判
@@ -825,7 +826,7 @@ export default function TasksPage({
                         width: 120,
                         render: (_: unknown, row: RunItem) => {
                           if (row.status === 'passed') {
-                            return <span className="muted">—</span>
+                            return <span className="muted">无需研判</span>
                           }
                           const analysis = analysisFor(row)
                           return (

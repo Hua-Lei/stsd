@@ -151,6 +151,14 @@ export default function AnalysisPanel({
       setReportOpen(false)
       return
     }
+    setReportOpen(false)
+    if (item.status === 'passed') {
+      setLoading(false)
+      setDetail(null)
+      setLoadError('')
+      setReport(null)
+      return
+    }
     let cancelled = false
     setLoading(true)
     setDetail(null)
@@ -428,8 +436,16 @@ export default function AnalysisPanel({
           </span>
         </div>
         <Space>
-          {detail ? <Tag>{statusLabel(detail.status)}</Tag> : <Tag>未保存</Tag>}
-          {detail ? <CategoryTag category={detail.category} /> : null}
+          {item.status === 'passed' ? (
+            <Tag>无需研判</Tag>
+          ) : detail ? (
+            <Tag>{statusLabel(detail.status)}</Tag>
+          ) : (
+            <Tag>未保存</Tag>
+          )}
+          {item.status !== 'passed' && detail ? (
+            <CategoryTag category={detail.category} />
+          ) : null}
           <Button
             aria-label="关闭研判"
             type="text"
@@ -438,8 +454,9 @@ export default function AnalysisPanel({
           />
         </Space>
       </header>
-      <div className="analysis-panel-actions">
-        <Space wrap>
+      {item.status !== 'passed' ? (
+        <div className="analysis-panel-actions">
+          <Space wrap>
           {detail?.category === 'product_defect' ? (
             <Button size="small" onClick={() => void openReport()}>
               预览报告
@@ -469,10 +486,19 @@ export default function AnalysisPanel({
               </Button>
             </>
           )}
-        </Space>
-      </div>
+          </Space>
+        </div>
+      ) : null}
       <div className="analysis-panel-scroll">
-        {loading ? (
+        {item.status === 'passed' ? (
+          <div className="analysis-empty">
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="该用例已通过，无需研判"
+            />
+            <p className="muted">从执行记录中选择一条未通过的用例进行研判。</p>
+          </div>
+        ) : loading ? (
           <div className="analysis-loading">
             <Spin />
             <span className="muted">正在读取研判…</span>

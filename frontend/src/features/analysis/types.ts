@@ -1,0 +1,78 @@
+/** 失败研判读模型与写请求，字段与 stsd.task.analysis 对齐。 */
+
+export type AnalysisCategory = 'product_defect' | 'case_error' | 'environment_issue'
+export type AnalysisStatus = 'draft' | 'confirmed'
+export type EvidenceKind = 'check' | 'http_trace' | 'output' | 'manual'
+
+export interface EvidenceRefView {
+  kind: EvidenceKind
+  label: string
+  check_name: string
+  trace_index: number | null
+  excerpt: string
+  note: string
+}
+
+export interface DefectReportView {
+  analysis_id: string
+  run_id: string
+  task_id: string
+  testpoint_id: string
+  revision_ver: number
+  testpoint_name: string
+  expected: string
+  actual: string
+  repro_steps: string
+  version: string
+  environment: string
+  evidence: EvidenceRefView[]
+}
+
+export interface AnalysisSummary {
+  analysis_id: string
+  project_id: string
+  run_id: string
+  task_id: string
+  testpoint_id: string
+  revision_ver: number
+  testpoint_name: string
+  result_status: string
+  category: AnalysisCategory | null
+  status: AnalysisStatus
+  updated_by: string
+  updated_at: string | null
+  confirmed_by: string | null
+  confirmed_at: string | null
+}
+
+export interface AnalysisView extends AnalysisSummary {
+  task_name: string
+  project_version: string
+  target_base_url: string
+  basis: string
+  suggested_category: AnalysisCategory | null
+  model_analysis: string
+  evidence: EvidenceRefView[]
+  defect: DefectReportView | null
+  created_by: string
+  created_at: string | null
+}
+
+/** 创建或整包更新研判时提交的内容。 */
+export interface AnalysisContent {
+  category: AnalysisCategory | null
+  basis: string
+  suggested_category: AnalysisCategory | null
+  model_analysis: string
+  evidence: EvidenceRefView[]
+  expected: string
+  actual: string
+  repro_steps: string
+  environment: string
+}
+
+export interface CreateAnalysisPayload extends AnalysisContent {
+  run_id: string
+  testpoint_id: string
+  revision_ver: number
+}

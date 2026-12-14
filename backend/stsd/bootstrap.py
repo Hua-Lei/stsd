@@ -6,7 +6,7 @@
    补齐。``clear_mappers()`` 作用于整个进程，映射的启停不属于任何单个模块。
 2. 跨模块依赖的选择。把 Access 的读接口适配成用例库的版本端口，把用例库
    的读接口适配成执行器的修订读取端口，把任务规划的读接口适配成执行器的
-   任务读取端口。
+   任务读取端口，把结果与任务的读接口适配成失败研判的结果读取端口。
 3. 组装 ``AppContext``。调用方只看到 ``command -> 读模型`` 和 ``Executor``
    的入口；工作单元由模块的装配函数在内部按次创建，调用方看不到会话和事务。
 
@@ -56,6 +56,7 @@ from stsd.integration.access import (
     AccessProjectConfigLookup,
     AccessProjectVersionLookup,
 )
+from stsd.integration.analysis_reader import ResultsAnalysisReader
 from stsd.integration.agent import (
     AccessProjectContextReader,
     LibraryAgentReader,
@@ -78,6 +79,8 @@ from stsd.shared.events import (
     TaskStarted,
 )
 from stsd.task import TaskApp
+from stsd.task.analysis import build_analysis_app
+from stsd.task.analysis.adapters import orm as analysis_orm
 from stsd.task.planning import PlanningApp, build_planning_app
 from stsd.task.planning.adapters import orm as planning_orm
 from stsd.task.results import (
@@ -115,6 +118,7 @@ def start_mappers() -> None:
     library_orm.start_mappers()
     planning_orm.start_mappers()
     results_orm.start_mappers()
+    analysis_orm.start_mappers()
 
 
 def reset_mappers() -> None:
@@ -175,7 +179,11 @@ def bootstrap(
     results = build_results_app(
         session_factory, task_lookup=planning.get_task_detail
     )
-    task = TaskApp(planning=planning, results=results)
+    analysis = build_analysis_app(
+        session_factory,
+        ResultsAnalysisReader(results, planning.get_task_detail),
+    )
+    task = TaskApp(planning=planning, results=results, analysis=analysis)
 
     # ---- 执行器 ----
     execution_store = ExecutionStore(engine)
@@ -252,10 +260,15 @@ def _purge_project_data(engine: Engine, project_id: str) -> None:
     '''删除其他模块按 ``project_id`` 保存的数据。
 
     Access 的项目行、版本和成员关系由 ``DeleteProject`` 自己删除；这里只
-    清理用例库、任务、执行结果、Agent 会话和执行队列，避免项目删除后留下
-    无法访问的孤儿数据。实现在一个事务内完成。
+    清理用例库、任务、执行结果、失败研判、Agent 会话和执行队列，避免项目
+    删除后留下无法访问的孤儿数据。实现在一个事务内完成。
     '''
     with engine.begin() as connection:
+        connection.execute(
+            delete(analysis_orm.failure_analyses).where(
+                analysis_orm.failure_analyses.c.project_id == project_id
+            )
+        )
         task_ids = list(
             connection.scalars(
                 select(planning_orm.tasks.c.task_id).where(
@@ -334,6 +347,7 @@ def _create_schema(engine: Engine) -> None:
         library_orm,
         planning_orm,
         results_orm,
+        analysis_orm,
         agent_store,
     ):
         orm_module.metadata.create_all(engine)

@@ -19,6 +19,7 @@ from stsd.agent.errors import AgentError
 from stsd.executor import ExecError
 from stsd.executor import errors as exec_errors
 from stsd.library import LibraryError
+from stsd.task.analysis import AnalysisError
 from stsd.task.planning import PlanningError
 from stsd.task.results import ResultError
 
@@ -26,7 +27,9 @@ logger = logging.getLogger(__name__)
 
 _ERROR_CODE_CONFLICT = frozenset(
     {
+        'ANALYSIS_CONFIRMED',
         'DUPLICATE',
+        'DUPLICATE_ANALYSIS',
         'DUPLICATE_PROJECT_VERSION',
         'DUPLICATE_USER_EMAIL',
         'EMPTY_TASK',
@@ -34,6 +37,7 @@ _ERROR_CODE_CONFLICT = frozenset(
         'OPERATION_NOT_PENDING',
         'REVISION_CONFLICT',
         'REVISION_FROZEN',
+        'RESULT_NOT_TRIAGEABLE',
         'SESSION_BUSY',
         'TASK_LOCKED',
         'TASK_NOT_EXECUTABLE',
@@ -43,9 +47,11 @@ _ERROR_CODE_CONFLICT = frozenset(
 _ERROR_CODE_INVALID = frozenset(
     {
         'ACTOR_REQUIRED',
+        'DEFECT_REPORT_INCOMPLETE',
         'INVALID_ARGUMENT',
         'INVALID_EVENT',
         'INVALID_IMPLEMENTATION',
+        'NOT_A_DEFECT',
         'NOT_A_SECTION',
         'NOT_A_TESTPOINT',
     }
@@ -91,6 +97,7 @@ def install_error_handlers(app: FastAPI) -> None:
     for error_type in (
         AccessError,
         AgentError,
+        AnalysisError,
         LibraryError,
         PlanningError,
         ResultError,

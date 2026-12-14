@@ -12,6 +12,7 @@ import {
   Modal,
   Select,
   Segmented,
+  Space,
   Spin,
   Table,
   Tag,
@@ -32,12 +33,18 @@ import {
   RobotOutlined,
   SearchOutlined,
   SettingOutlined,
+  UnorderedListOutlined,
 } from '@ant-design/icons'
 import type { DemoRun, ProjectWorkspace, RunCheck, RunItem } from '../types/platform'
 import { isBackendProject } from '../types/platform'
 import type { LocalTask } from '../types/library'
 import type { HttpTraceView, TaskLoadState } from '../features/task/types'
 import { getRevisionTraces } from '../features/task/api'
+import { listAnalyses } from '../features/analysis/api'
+import { CategoryTag } from '../features/analysis/presentation'
+import { statusLabel } from '../features/analysis/labels'
+import type { AnalysisSummary, AnalysisView } from '../features/analysis/types'
+import AnalysisPanel from '../components/AnalysisPanel'
 import { downloadJson } from '../features/library/workspace'
 import {
   loadFrozenCandidates,
@@ -96,6 +103,7 @@ function runCounts(run: DemoRun) {
 }
 interface Props {
   project: ProjectWorkspace
+  actorId: string
   targetId?: string
   loadState: TaskLoadState
   runsError?: string
@@ -112,6 +120,7 @@ interface Props {
 }
 export default function TasksPage({
   project,
+  actorId,
   targetId,
   loadState,
   runsError,
@@ -146,6 +155,10 @@ export default function TasksPage({
     [candidatesError, setCandidatesError] = useState(''),
     [removeIds, setRemoveIds] = useState<React.Key[]>([]),
     [traceState, setTraceState] = useState<TraceState>({ status: 'idle', items: [] }),
+    [analyses, setAnalyses] = useState<AnalysisSummary[]>([]),
+    [triageItem, setTriageItem] = useState<RunItem | null>(null),
+    [triageVisible, setTriageVisible] = useState(false),
+    [listOpen, setListOpen] = useState(false),
     [form] = Form.useForm(),
     { message, modal } = App.useApp(),
     requestedRuns = useRef(new Set<string>())
@@ -153,13 +166,61 @@ export default function TasksPage({
     task = project.library.tasks.find((t) => t.id === taskId),
     run = project.runs.find((r) => r.id === runId),
     detail = tab === '任务' ? !!task : !!run,
-    item = run?.results.find((r) => r.id === itemId) ?? run?.results[0]
+    item = run?.results.find((r) => r.id === itemId) ?? run?.results[0],
+    triageable = run?.results.filter((result) => result.status !== 'passed') ?? [],
+    triaged = triageable.filter((result) => analysisFor(result)).length
   useEffect(() => {
     if (!run || run.status !== 'done' || run.results.length) return
     if (requestedRuns.current.has(run.id)) return
     requestedRuns.current.add(run.id)
     onLoadRun(run.id)
   }, [run, onLoadRun])
+  useEffect(() => {
+    if (!backend || !run?.id) {
+      setAnalyses([])
+      return
+    }
+    let cancelled = false
+    listAnalyses(project.id, { run_id: run.id, limit: 200 })
+      .then((items) => {
+        if (!cancelled) setAnalyses(items)
+      })
+      .catch(() => {
+        if (!cancelled) setAnalyses([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [backend, project.id, run?.id])
+  useEffect(() => {
+    setTriageVisible(false)
+    setListOpen(false)
+  }, [run?.id, taskId, tab])
+  function analysisFor(row: RunItem) {
+    return analyses.find(
+      (item) =>
+        item.run_id === run?.id &&
+        item.testpoint_id === row.id &&
+        item.revision_ver === row.revision,
+    )
+  }
+  function openTriage(row: RunItem) {
+    setItemId(row.id)
+    setTraceState({ status: 'idle', items: [] })
+    setTriageItem(row)
+    setListOpen(false)
+    setTriageVisible(true)
+  }
+  function closeTriage() {
+    setTriageVisible(false)
+    setListOpen(false)
+  }
+  function upsertAnalysis(view: AnalysisView) {
+    setAnalyses((previous) => [
+      view,
+      ...previous.filter((item) => item.analysis_id !== view.analysis_id),
+    ])
+  }
   function selectItem(next: RunItem) {
     setItemId(next.id)
     setTraceState({ status: 'idle', items: [] })
@@ -309,8 +370,15 @@ export default function TasksPage({
           }}
         />
       </div>
-      <div className={`tasks-split ${detail ? 'has-detail' : ''}`}>
-        <section className="glass-card task-list-panel">
+      <div
+        className={`tasks-split ${detail ? 'has-detail' : ''} ${
+          triageVisible ? 'is-triaging' : ''
+        } ${triageVisible && listOpen ? 'is-list-open' : ''}`}
+      >
+        <section
+          className="glass-card task-list-panel"
+          aria-hidden={triageVisible && !listOpen}
+        >
           <header className="task-list-heading">
             <h2>
               {tab === '任务' ? '任务' : '执行记录'}{' '}
@@ -436,12 +504,27 @@ export default function TasksPage({
                   <h2>{tab === '任务' ? task?.name : run?.taskName}</h2>
                   <span className="muted">{tab === '任务' ? task?.id : run?.id}</span>
                 </div>
-                <Button
-                  aria-label="收起详情"
-                  type="text"
-                  icon={<CloseOutlined aria-hidden="true" />}
-                  onClick={() => (tab === '任务' ? setTaskId('') : setRunId(''))}
-                />
+                <Space>
+                  {triageVisible ? (
+                    <Button
+                      size="small"
+                      icon={<UnorderedListOutlined aria-hidden="true" />}
+                      onClick={() => setListOpen((value) => !value)}
+                    >
+                      {listOpen ? '收起记录' : '执行记录'}
+                    </Button>
+                  ) : null}
+                  <Button
+                    aria-label="收起详情"
+                    type="text"
+                    icon={<CloseOutlined aria-hidden="true" />}
+                    onClick={() => {
+                      if (tab === '任务') setTaskId('')
+                      else setRunId('')
+                      closeTriage()
+                    }}
+                  />
+                </Space>
               </header>
               {tab === '任务' && task ? (
                 <div className="task-detail-scroll">
@@ -643,6 +726,12 @@ export default function TasksPage({
                     >
                       AI分析
                     </Button>
+                    <Button
+                      disabled={!item || item.status === 'passed'}
+                      onClick={() => item && openTriage(item)}
+                    >
+                      研判
+                    </Button>
                   </div>
                   {config && (
                     <Descriptions
@@ -680,6 +769,12 @@ export default function TasksPage({
                         <span>{resultLabels[s]}</span>
                       </div>
                     ))}
+                    <div>
+                      <strong>
+                        {triaged}/{triageable.length}
+                      </strong>
+                      <span>已研判</span>
+                    </div>
                   </div>
                   <h3>本次执行的用例</h3>
                   <Table<RunItem>
@@ -724,6 +819,35 @@ export default function TasksPage({
                         width: 70,
                         render: (_: unknown, row: RunItem) =>
                           row.traceCount ? `${row.traceCount} 条` : '—',
+                      },
+                      {
+                        title: '研判',
+                        width: 120,
+                        render: (_: unknown, row: RunItem) => {
+                          if (row.status === 'passed') {
+                            return <span className="muted">—</span>
+                          }
+                          const analysis = analysisFor(row)
+                          return (
+                            <Button
+                              size="small"
+                              type="text"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                openTriage(row)
+                              }}
+                            >
+                              {analysis ? (
+                                <>
+                                  <CategoryTag category={analysis.category} />
+                                  <span className="muted">{statusLabel(analysis.status)}</span>
+                                </>
+                              ) : (
+                                <Tag>未研判</Tag>
+                              )}
+                            </Button>
+                          )
+                        },
                       },
                     ]}
                   />
@@ -986,6 +1110,24 @@ export default function TasksPage({
               ) : null}
             </>
           )}
+        </section>
+        <section
+          className={`glass-card analysis-panel ${triageVisible ? 'is-open' : ''}`}
+          aria-hidden={!triageVisible}
+          aria-label="失败研判"
+        >
+          {run && triageItem ? (
+            <AnalysisPanel
+              open={triageVisible}
+              projectId={project.id}
+              actorId={actorId}
+              run={run}
+              item={triageItem}
+              summary={analysisFor(triageItem)}
+              onClose={closeTriage}
+              onChanged={upsertAnalysis}
+            />
+          ) : null}
         </section>
       </div>
       <Modal

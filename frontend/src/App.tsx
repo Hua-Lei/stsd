@@ -1078,6 +1078,7 @@ export default function App() {
       <TasksPage
         key={`${project.id}:${targetId}`}
         project={project}
+        actorId={state.account?.id || 'web-console'}
         targetId={targetId}
         loadState={taskLoad}
         runsError={runsError}

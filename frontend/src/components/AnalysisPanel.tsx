@@ -1,0 +1,645 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Alert,
+  App,
+  Button,
+  Checkbox,
+  Descriptions,
+  Divider,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Spin,
+  Tag,
+} from 'antd'
+import {
+  CloseOutlined,
+  CopyOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+} from '@ant-design/icons'
+import type { DemoRun, RunItem } from '../types/platform'
+import type { HttpTraceView } from '../features/task/types'
+import { getRevisionTraces } from '../features/task/api'
+import { getTestPointRevision } from '../features/library/api'
+import {
+  confirmAnalysis,
+  createAnalysis,
+  getAnalysis,
+  getDefectReport,
+  reopenAnalysis,
+  updateAnalysis,
+} from '../features/analysis/api'
+import { CategoryTag } from '../features/analysis/presentation'
+import { categoryLabels, statusLabel } from '../features/analysis/labels'
+import type {
+  AnalysisCategory,
+  AnalysisContent,
+  AnalysisSummary,
+  AnalysisView,
+  DefectReportView,
+  EvidenceRefView,
+} from '../features/analysis/types'
+
+interface Props {
+  open: boolean
+  projectId: string
+  actorId: string
+  run: DemoRun
+  item: RunItem
+  summary?: AnalysisSummary
+  onClose: () => void
+  onChanged: (view: AnalysisView) => void
+}
+
+interface FormValues {
+  category?: AnalysisCategory
+  suggested_category?: AnalysisCategory
+  basis: string
+  model_analysis: string
+  expected: string
+  actual: string
+  repro_steps: string
+  environment: string
+}
+
+interface TraceState {
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  items: HttpTraceView[]
+  message?: string
+}
+
+const categoryOptions = (Object.keys(categoryLabels) as AnalysisCategory[]).map((value) => ({
+  value,
+  label: categoryLabels[value],
+}))
+
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : '请求失败，请重试。'
+
+function failedChecks(item: RunItem) {
+  return (item.checks ?? []).filter(
+    (check) => check.status === 'failed' || check.status === 'error',
+  )
+}
+
+function actualText(item: RunItem) {
+  const failed = failedChecks(item)[0]
+  return failed?.message || item.output.slice(-1000)
+}
+
+function reproText(run: DemoRun, item: RunItem) {
+  return [
+    `1. 项目版本 ${run.projectVersion || '未标注'}`,
+    `2. 执行任务 ${run.taskName}（${run.taskId}）`,
+    `3. 运行 ${run.id}`,
+    `4. 测试点 ${item.name}（${item.id} r${item.revision}）`,
+  ].join('\n')
+}
+
+function defaultValues(
+  run: DemoRun,
+  item: RunItem,
+): { values: Partial<FormValues>; evidenceChecks: string[] } {
+  const failed = failedChecks(item)
+  return {
+    values: {
+      category: undefined,
+      suggested_category: undefined,
+      basis: '',
+      model_analysis: '',
+      expected: '',
+      actual: actualText(item),
+      repro_steps: reproText(run, item),
+      environment: run.targetBaseUrl || '',
+    },
+    evidenceChecks: failed.map((check) => check.name),
+  }
+}
+
+export default function AnalysisPanel({
+  open,
+  projectId,
+  actorId,
+  run,
+  item,
+  summary,
+  onClose,
+  onChanged,
+}: Props) {
+  const [form] = Form.useForm<FormValues>()
+  const { message } = App.useApp()
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [detail, setDetail] = useState<AnalysisView | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [checkNames, setCheckNames] = useState<string[]>([])
+  const [traceIndexes, setTraceIndexes] = useState<number[]>([])
+  const [includeOutput, setIncludeOutput] = useState(false)
+  const [manualNote, setManualNote] = useState('')
+  const [traces, setTraces] = useState<TraceState>({ status: 'idle', items: [] })
+  const [report, setReport] = useState<DefectReportView | null>(null)
+  const [reportOpen, setReportOpen] = useState(false)
+  const category = Form.useWatch('category', form) as AnalysisCategory | undefined
+  const confirmed = detail?.status === 'confirmed'
+
+  useEffect(() => {
+    if (!open) {
+      setReportOpen(false)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    setDetail(null)
+    setLoadError('')
+    setTraces({ status: 'idle', items: [] })
+    setReport(null)
+    const initial = defaultValues(run, item)
+    form.resetFields()
+    form.setFieldsValue(initial.values)
+    setCheckNames(initial.evidenceChecks)
+    setTraceIndexes([])
+    setIncludeOutput(false)
+    setManualNote('')
+
+    if (!summary) {
+      setLoading(false)
+      getTestPointRevision(item.id, item.revision)
+        .then((revision) => {
+          if (!cancelled && revision.description && !form.getFieldValue('expected')) {
+            form.setFieldsValue({ expected: revision.description })
+          }
+        })
+        .catch(() => undefined)
+      return
+    }
+    getAnalysis(projectId, summary.analysis_id)
+      .then((view) => {
+        if (cancelled) return
+        setDetail(view)
+        form.setFieldsValue({
+          category: view.category ?? undefined,
+          suggested_category: view.suggested_category ?? undefined,
+          basis: view.basis,
+          model_analysis: view.model_analysis,
+          expected: view.defect?.expected ?? '',
+          actual: view.defect?.actual ?? '',
+          repro_steps: view.defect?.repro_steps ?? '',
+          environment: view.defect?.environment ?? view.target_base_url,
+        })
+        applyEvidence(view.evidence)
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError(errorText(error))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, summary, projectId, run, item, form])
+
+  function applyEvidence(evidence: EvidenceRefView[]) {
+    setCheckNames(
+      evidence
+        .filter((ref) => ref.kind === 'check')
+        .map((ref) => ref.check_name || ref.label)
+        .filter(Boolean),
+    )
+    setTraceIndexes(
+      evidence
+        .filter((ref) => ref.kind === 'http_trace' && ref.trace_index !== null)
+        .map((ref) => ref.trace_index as number),
+    )
+    setIncludeOutput(evidence.some((ref) => ref.kind === 'output'))
+    setManualNote(
+      evidence
+        .filter((ref) => ref.kind === 'manual')
+        .map((ref) => ref.note || ref.excerpt)
+        .filter(Boolean)
+        .join('\n'),
+    )
+  }
+
+  function buildEvidence(): EvidenceRefView[] {
+    const refs: EvidenceRefView[] = []
+    for (const name of checkNames) {
+      const check = (item.checks ?? []).find((candidate) => candidate.name === name)
+      refs.push({
+        kind: 'check',
+        label: name,
+        check_name: name,
+        trace_index: null,
+        excerpt: check?.message ?? '',
+        note: '',
+      })
+    }
+    for (const index of traceIndexes) {
+      const trace = traces.items[index]
+      refs.push({
+        kind: 'http_trace',
+        label: trace ? `${trace.method} ${trace.url}` : `HTTP #${index + 1}`,
+        check_name: trace?.check_name ?? '',
+        trace_index: index,
+        excerpt: '',
+        note: '',
+      })
+    }
+    if (includeOutput && item.output) {
+      refs.push({
+        kind: 'output',
+        label: '原始输出',
+        check_name: '',
+        trace_index: null,
+        excerpt: item.output.slice(-1000),
+        note: '',
+      })
+    }
+    if (manualNote.trim()) {
+      refs.push({
+        kind: 'manual',
+        label: '人工补充',
+        check_name: '',
+        trace_index: null,
+        excerpt: '',
+        note: manualNote.trim(),
+      })
+    }
+    return refs
+  }
+
+  function contentFrom(values: FormValues): AnalysisContent {
+    const defect = values.category === 'product_defect'
+    return {
+      category: values.category ?? null,
+      basis: values.basis ?? '',
+      suggested_category: values.suggested_category ?? null,
+      model_analysis: values.model_analysis ?? '',
+      evidence: buildEvidence(),
+      expected: defect ? values.expected ?? '' : '',
+      actual: defect ? values.actual ?? '' : '',
+      repro_steps: defect ? values.repro_steps ?? '' : '',
+      environment: defect ? values.environment ?? '' : '',
+    }
+  }
+
+  async function persist(): Promise<AnalysisView> {
+    const values = await form.validateFields()
+    const content = contentFrom(values)
+    if (detail) {
+      return updateAnalysis(projectId, detail.analysis_id, content, actorId)
+    }
+    return createAnalysis(
+      projectId,
+      {
+        ...content,
+        run_id: run.id,
+        testpoint_id: item.id,
+        revision_ver: item.revision,
+      },
+      actorId,
+    )
+  }
+
+  function waitingForDetail() {
+    if (summary && !detail) {
+      void message.warning('研判尚未读取完成，请关闭后重试')
+      return true
+    }
+    return false
+  }
+
+  async function save() {
+    if (waitingForDetail()) return
+    setSaving(true)
+    try {
+      const view = await persist()
+      setDetail(view)
+      onChanged(view)
+      await message.success('研判草稿已保存')
+    } catch (error) {
+      await message.error(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function confirm() {
+    if (waitingForDetail()) return
+    setSaving(true)
+    try {
+      const view = await persist()
+      const next = await confirmAnalysis(projectId, view.analysis_id, actorId)
+      setDetail(next)
+      onChanged(next)
+      await message.success('研判已确认')
+    } catch (error) {
+      await message.error(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function reopen() {
+    if (!detail) return
+    setSaving(true)
+    try {
+      const next = await reopenAnalysis(projectId, detail.analysis_id, actorId)
+      setDetail(next)
+      onChanged(next)
+      await message.success('已撤回确认，可以继续修改')
+    } catch (error) {
+      await message.error(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function openReport() {
+    if (!detail) {
+      await message.warning('请先保存研判')
+      return
+    }
+    try {
+      const next = await getDefectReport(projectId, detail.analysis_id)
+      setReport(next)
+      setReportOpen(true)
+    } catch (error) {
+      await message.error(errorText(error))
+    }
+  }
+
+  async function loadTraces() {
+    setTraces({ status: 'loading', items: [] })
+    try {
+      const items = await getRevisionTraces(run.id, item.id, item.revision)
+      setTraces({ status: 'ready', items })
+    } catch (error) {
+      setTraces({ status: 'error', items: [], message: errorText(error) })
+    }
+  }
+
+  const checkOptions = useMemo(
+    () =>
+      (item.checks ?? []).map((check) => ({
+        value: check.name,
+        label: `${check.name} · ${check.status}`,
+      })),
+    [item.checks],
+  )
+
+  function copyReport() {
+    if (!report) return
+    const lines = [
+      `# 缺陷报告：${report.testpoint_name || report.testpoint_id}`,
+      '',
+      `- 运行：${report.run_id}`,
+      `- 测试点：${report.testpoint_id} r${report.revision_ver}`,
+      `- 版本：${report.version}`,
+      `- 环境：${report.environment}`,
+      '',
+      `## 预期\n${report.expected}`,
+      '',
+      `## 实际\n${report.actual}`,
+      '',
+      `## 重现步骤\n${report.repro_steps}`,
+      '',
+      `## 证据\n${report.evidence.map((item) => `- ${item.label || item.kind}${item.note ? `：${item.note}` : ''}`).join('\n') || '（无）'}`,
+    ]
+    void navigator.clipboard.writeText(lines.join('\n')).then(
+      () => message.success('缺陷报告已复制'),
+      () => message.error('复制失败，请手动选择内容'),
+    )
+  }
+
+  return (
+    <div className="analysis-panel-content">
+
+      <header className="detail-panel-heading analysis-panel-heading">
+        <div>
+          <span className="eyebrow">TRIAGE</span>
+          <h2>失败研判</h2>
+          <span className="muted">
+            {run.taskName} · {item.name} · r{item.revision}
+          </span>
+        </div>
+        <Space>
+          {detail ? <Tag>{statusLabel(detail.status)}</Tag> : <Tag>未保存</Tag>}
+          {detail ? <CategoryTag category={detail.category} /> : null}
+          <Button
+            aria-label="关闭研判"
+            type="text"
+            icon={<CloseOutlined aria-hidden="true" />}
+            onClick={onClose}
+          />
+        </Space>
+      </header>
+      <div className="analysis-panel-actions">
+        <Space wrap>
+          {detail?.category === 'product_defect' ? (
+            <Button size="small" onClick={() => void openReport()}>
+              预览报告
+            </Button>
+          ) : null}
+          {confirmed ? (
+            <Button size="small" loading={saving} onClick={() => void reopen()}>
+              撤回确认
+            </Button>
+          ) : (
+            <>
+              <Button
+                size="small"
+                icon={<SaveOutlined aria-hidden="true" />}
+                loading={saving}
+                onClick={() => void save()}
+              >
+                保存草稿
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                loading={saving}
+                onClick={() => void confirm()}
+              >
+                确认研判
+              </Button>
+            </>
+          )}
+        </Space>
+      </div>
+      <div className="analysis-panel-scroll">
+        {loading ? (
+          <div className="analysis-loading">
+            <Spin />
+            <span className="muted">正在读取研判…</span>
+          </div>
+        ) : (
+          <Form form={form} layout="vertical" disabled={confirmed}>
+            {loadError ? <Alert type="error" showIcon title="读取研判失败" description={loadError} /> : null}
+            <Descriptions size="small" column={2} className="analysis-run-summary">
+              <Descriptions.Item label="运行">{run.id}</Descriptions.Item>
+              <Descriptions.Item label="任务">{run.taskName}</Descriptions.Item>
+              <Descriptions.Item label="测试点">
+                {item.name} <code>{item.id} · r{item.revision}</code>
+              </Descriptions.Item>
+              <Descriptions.Item label="执行结果">{item.status}</Descriptions.Item>
+              <Descriptions.Item label="项目版本">{run.projectVersion || '—'}</Descriptions.Item>
+              <Descriptions.Item label="执行目标">{run.targetBaseUrl || '—'}</Descriptions.Item>
+            </Descriptions>
+
+            <Divider titlePlacement="start">判定</Divider>
+            <Form.Item name="category" label="分类">
+              <Select
+                allowClear
+                placeholder="选择失败原因分类"
+                options={categoryOptions}
+                onChange={(value) => {
+                  if (value !== 'product_defect') {
+                    form.setFieldsValue({
+                      expected: '',
+                      actual: actualText(item),
+                      repro_steps: '',
+                      environment: '',
+                    })
+                  }
+                }}
+              />
+            </Form.Item>
+            <Form.Item name="basis" label="判定依据">
+              <Input.TextArea rows={3} placeholder="说明为什么归到这一类" />
+            </Form.Item>
+            <Form.Item name="suggested_category" label="模型建议分类（可选）">
+              <Select allowClear options={categoryOptions} placeholder="模型给出的建议" />
+            </Form.Item>
+            <Form.Item name="model_analysis" label="模型分析（可选）">
+              <Input.TextArea rows={3} placeholder="粘贴或记录模型的分析结论" />
+            </Form.Item>
+
+            {category === 'product_defect' ? (
+              <>
+                <Divider titlePlacement="start">缺陷报告</Divider>
+                <Form.Item name="expected" label="预期结果">
+                  <Input.TextArea rows={2} placeholder="被测系统本应返回什么" />
+                </Form.Item>
+                <Form.Item name="actual" label="实际结果">
+                  <Input.TextArea rows={2} placeholder="实际观察到了什么" />
+                </Form.Item>
+                <Form.Item name="repro_steps" label="重现步骤">
+                  <Input.TextArea rows={4} />
+                </Form.Item>
+                <Form.Item name="environment" label="环境">
+                  <Input.TextArea rows={2} placeholder="目标地址、运行时、依赖等" />
+                </Form.Item>
+              </>
+            ) : null}
+
+            <Divider titlePlacement="start">执行证据</Divider>
+            <div className="analysis-evidence">
+              {checkOptions.length ? (
+                <>
+                  <strong>子检查项</strong>
+                  <Checkbox.Group
+                    value={checkNames}
+                    options={checkOptions}
+                    disabled={confirmed}
+                    onChange={(values) => setCheckNames(values as string[])}
+                  />
+                </>
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本次执行没有子检查项" />
+              )}
+              <Checkbox
+                checked={includeOutput}
+                disabled={confirmed}
+                onChange={(event) => setIncludeOutput(event.target.checked)}
+              >
+                将原始输出尾部作为证据
+              </Checkbox>
+              <Space>
+                <Button
+                  size="small"
+                  icon={<ReloadOutlined aria-hidden="true" />}
+                  loading={traces.status === 'loading'}
+                  onClick={() => void loadTraces()}
+                >
+                  读取 HTTP 流量
+                </Button>
+                {traces.status === 'error' ? <span className="muted">{traces.message}</span> : null}
+                {traces.status === 'ready' && !traces.items.length ? (
+                  <span className="muted">没有 HTTP 流量</span>
+                ) : null}
+              </Space>
+              {traces.items.length ? (
+                <Checkbox.Group
+                  value={traceIndexes}
+                  disabled={confirmed}
+                  onChange={(values) => setTraceIndexes(values as number[])}
+                  options={traces.items.map((trace, index) => ({
+                    value: index,
+                    label: `#${index + 1} ${trace.method} ${trace.url}${trace.status_code ? ` · ${trace.status_code}` : ''}`,
+                  }))}
+                />
+              ) : null}
+              <Input.TextArea
+                rows={2}
+                value={manualNote}
+                disabled={confirmed}
+                onChange={(event) => setManualNote(event.target.value)}
+                placeholder="人工补充的证据说明（可选）"
+              />
+            </div>
+          </Form>
+        )}
+      </div>
+
+      <Modal
+        open={reportOpen}
+        onCancel={() => setReportOpen(false)}
+        title="缺陷报告"
+        width={680}
+        footer={[
+          <Button key="copy" icon={<CopyOutlined aria-hidden="true" />} onClick={copyReport}>
+            复制为 Markdown
+          </Button>,
+          <Button key="close" type="primary" onClick={() => setReportOpen(false)}>
+            关闭
+          </Button>,
+        ]}
+      >
+        {report ? (
+          <Descriptions column={1} size="small" bordered>
+            <Descriptions.Item label="测试点">
+              {report.testpoint_name || report.testpoint_id} · r{report.revision_ver}
+            </Descriptions.Item>
+            <Descriptions.Item label="预期">{report.expected || '—'}</Descriptions.Item>
+            <Descriptions.Item label="实际">{report.actual || '—'}</Descriptions.Item>
+            <Descriptions.Item label="重现步骤">
+              <pre className="analysis-pre">{report.repro_steps || '—'}</pre>
+            </Descriptions.Item>
+            <Descriptions.Item label="版本">{report.version || '—'}</Descriptions.Item>
+            <Descriptions.Item label="环境">{report.environment || '—'}</Descriptions.Item>
+            <Descriptions.Item label="证据">
+              {report.evidence.length ? (
+                <ul className="analysis-evidence-list">
+                  {report.evidence.map((ref, index) => (
+                    <li key={`${ref.kind}:${index}`}>
+                      {ref.label || ref.check_name || ref.kind}
+                      {ref.note ? `：${ref.note}` : ''}
+                      {ref.excerpt ? <pre className="analysis-pre">{ref.excerpt}</pre> : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                '—'
+              )}
+            </Descriptions.Item>
+          </Descriptions>
+        ) : null}
+      </Modal>
+    </div>
+  )
+}

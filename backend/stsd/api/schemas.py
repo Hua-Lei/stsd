@@ -162,6 +162,56 @@ class AddTaskItemsRequest(TaskItemsRequest):
 
 
 # ---------------------------------------------------------------------------
+# 失败研判
+# ---------------------------------------------------------------------------
+AnalysisCategoryValue = Literal[
+    'product_defect', 'case_error', 'environment_issue'
+]
+
+
+class EvidenceRefRequest(RequestBody):
+    '''一条判据引用；HTTP 现场只记下标，正文仍由结果接口按需读取。'''
+
+    kind: Literal['check', 'http_trace', 'output', 'manual']
+    label: str = ''
+    check_name: str = ''
+    trace_index: int | None = None
+    excerpt: str = ''
+    note: str = ''
+
+
+class CreateAnalysisRequest(RequestBody):
+    '''为一条未通过的执行结果创建研判记录。'''
+
+    run_id: str
+    testpoint_id: str
+    revision_ver: int
+    category: AnalysisCategoryValue | None = None
+    basis: str = ''
+    suggested_category: AnalysisCategoryValue | None = None
+    model_analysis: str = ''
+    evidence: list[EvidenceRefRequest] = Field(default_factory=list)
+    expected: str = ''
+    actual: str = ''
+    repro_steps: str = ''
+    environment: str = ''
+
+
+class UpdateAnalysisRequest(RequestBody):
+    '''整包替换草稿研判的内容；身份字段不可改。'''
+
+    category: AnalysisCategoryValue | None = None
+    basis: str = ''
+    suggested_category: AnalysisCategoryValue | None = None
+    model_analysis: str = ''
+    evidence: list[EvidenceRefRequest] = Field(default_factory=list)
+    expected: str = ''
+    actual: str = ''
+    repro_steps: str = ''
+    environment: str = ''
+
+
+# ---------------------------------------------------------------------------
 # Agent
 # ---------------------------------------------------------------------------
 class ContextReferenceRequest(RequestBody):

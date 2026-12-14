@@ -89,3 +89,12 @@ class AssistAnalysis:
     run_id: str
     testpoint_id: str
     revision_ver: int
+
+
+@dataclass(frozen=True)
+class ExportAnalysis:
+    """把一条研判记录导出为 Markdown 文件。"""
+
+    project_id: str
+    actor_id: str
+    analysis_id: str

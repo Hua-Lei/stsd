@@ -8,9 +8,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from stsd.access import AccessApp, AccessError, GetProject
+from stsd.shared.execution import HttpTrace
 from stsd.task.analysis import ResultSnapshot, RunEvidenceReader
 from stsd.task.planning import TaskView
-from stsd.task.results import GetRun, ResultError, ResultsApp
+from stsd.task.results import (
+    GetRevisionTraces,
+    GetRun,
+    ResultError,
+    ResultsApp,
+)
 
 
 class ResultsAnalysisReader(RunEvidenceReader):
@@ -61,6 +68,48 @@ class ResultsAnalysisReader(RunEvidenceReader):
                 output=result.output,
                 checks=tuple(result.checks),
                 trace_count=result.trace_count,
+                duration_ms=result.duration_ms,
+                received_at=run.received_at,
             )
             for result in run.results
         )
+
+    def get_traces(
+        self,
+        project_id: str,
+        run_id: str,
+        testpoint_id: str,
+        revision_ver: int,
+    ) -> tuple[HttpTrace, ...]:
+        if (
+            self.get_result(
+                project_id, run_id, testpoint_id, revision_ver
+            )
+            is None
+        ):
+            return ()
+        try:
+            traces = self._results.get_revision_traces(
+                GetRevisionTraces(
+                    run_id=run_id,
+                    testpoint_id=testpoint_id,
+                    revision_ver=revision_ver,
+                )
+            )
+        except ResultError:
+            return ()
+        return tuple(traces)
+
+
+class AccessAnalysisProjectNameReader:
+    def __init__(self, access: AccessApp) -> None:
+        self._access = access
+
+    def get_name(self, project_id: str) -> str | None:
+        try:
+            project = self._access.get_project(
+                GetProject(project_id=project_id)
+            )
+        except AccessError:
+            return None
+        return project.name

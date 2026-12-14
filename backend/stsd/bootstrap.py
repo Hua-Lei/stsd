@@ -42,6 +42,7 @@ from stsd.agent.store import recover_interrupted as recover_agent_turns
 from stsd.config import (
     AgentRuntimeSettings,
     ExecutionSettings,
+    ExportSettings,
     LLMSettings,
     StorageSettings,
 )
@@ -57,7 +58,10 @@ from stsd.integration.access import (
     AccessProjectVersionLookup,
 )
 from stsd.integration.analysis_assistant import LLMAnalysisAssistant
-from stsd.integration.analysis_reader import ResultsAnalysisReader
+from stsd.integration.analysis_reader import (
+    AccessAnalysisProjectNameReader,
+    ResultsAnalysisReader,
+)
 from stsd.integration.agent import (
     AccessProjectContextReader,
     LibraryAgentReader,
@@ -82,6 +86,7 @@ from stsd.shared.events import (
 from stsd.task import TaskApp
 from stsd.task.analysis import build_analysis_app
 from stsd.task.analysis.adapters import orm as analysis_orm
+from stsd.task.analysis.adapters.files import LocalAnalysisExporter
 from stsd.task.planning import PlanningApp, build_planning_app
 from stsd.task.planning.adapters import orm as planning_orm
 from stsd.task.results import (
@@ -185,6 +190,8 @@ def bootstrap(
         session_factory,
         ResultsAnalysisReader(results, planning.get_task_detail),
         LLMAnalysisAssistant(llm_client, results, library),
+        exporter=LocalAnalysisExporter(ExportSettings().export_root),
+        project_names=AccessAnalysisProjectNameReader(access),
     )
     task = TaskApp(planning=planning, results=results, analysis=analysis)
 

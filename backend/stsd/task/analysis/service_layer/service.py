@@ -7,13 +7,16 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from sqlalchemy.exc import IntegrityError
 
-from ...common import new_id
+from ...common import new_id, to_iso, utc_now
 from ..command import (
     AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
+    ExportAnalysis,
     GetAnalysis,
     GetDefectReport,
     ListAnalyses,
@@ -23,6 +26,7 @@ from ..command import (
 from ..domain.errors import (
     AnalysisNotFound,
     DuplicateAnalysis,
+    ExportFailed,
     InvalidArgument,
     ModelAssistFailed,
     NotADefect,
@@ -38,9 +42,11 @@ from ..domain.model import (
 from ..ports import (
     AnalysisAssistRequest,
     AnalysisAssistant,
+    AnalysisExporter,
+    ProjectNameReader,
     RunEvidenceReader,
 )
-from . import views
+from . import markdown, views
 from .unit_of_work import AbstractUnitOfWork
 
 
@@ -177,7 +183,11 @@ def update_analysis(
 
 
 def confirm_analysis(
-    uow: AbstractUnitOfWork, command: ConfirmAnalysis
+    uow: AbstractUnitOfWork,
+    evidence: RunEvidenceReader,
+    exporter: AnalysisExporter | None,
+    project_names: ProjectNameReader | None,
+    command: ConfirmAnalysis,
 ) -> views.AnalysisView:
     _require_text(command.project_id, "project_id")
     _require_text(command.actor_id, "actor_id")
@@ -186,7 +196,33 @@ def confirm_analysis(
         analysis = _get(uow, command.analysis_id, command.project_id)
         analysis.confirm(command.actor_id)
         uow.commit()
-        return views.detail(analysis)
+        view = views.detail(analysis)
+    try:
+        exported = _export_view(
+            view, evidence, exporter, project_names, mode="auto"
+        )
+    except ExportFailed as exc:
+        return replace(view, export_error=exc.message)
+    return replace(view, export=exported)
+
+
+def export_analysis(
+    uow: AbstractUnitOfWork,
+    evidence: RunEvidenceReader,
+    exporter: AnalysisExporter | None,
+    project_names: ProjectNameReader | None,
+    command: ExportAnalysis,
+) -> views.ExportResultView:
+    _require_text(command.project_id, "project_id")
+    _require_text(command.actor_id, "actor_id")
+    _require_text(command.analysis_id, "analysis_id")
+    with uow:
+        view = views.detail(
+            _get(uow, command.analysis_id, command.project_id)
+        )
+    return _export_view(
+        view, evidence, exporter, project_names, mode="manual"
+    )
 
 
 def reopen_analysis(
@@ -242,6 +278,60 @@ def get_defect_report(
         if analysis.category is not AnalysisCategory.PRODUCT_DEFECT:
             raise NotADefect()
         return views.defect_report(analysis)
+
+
+def _export_view(
+    view: views.AnalysisView,
+    evidence: RunEvidenceReader,
+    exporter: AnalysisExporter | None,
+    project_names: ProjectNameReader | None,
+    *,
+    mode: str,
+) -> views.ExportResultView:
+    if exporter is None:
+        raise ExportFailed("analysis exporter is not configured")
+    try:
+        snapshot = evidence.get_result(
+            view.project_id,
+            view.run_id,
+            view.testpoint_id,
+            view.revision_ver,
+        )
+        traces = (
+            evidence.get_traces(
+                view.project_id,
+                view.run_id,
+                view.testpoint_id,
+                view.revision_ver,
+            )
+            if snapshot is not None
+            else ()
+        )
+        project_name = ""
+        if project_names is not None:
+            project_name = project_names.get_name(view.project_id) or ""
+        exported_at = utc_now()
+        content = markdown.render(
+            view,
+            snapshot,
+            traces,
+            project_name=project_name,
+            exported_at=exported_at,
+            mode=mode,
+        )
+        saved = exporter.save(
+            view.project_id, markdown.file_name(view), content
+        )
+    except ExportFailed:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 导出失败统一折叠为业务错误
+        raise ExportFailed(f"markdown export failed: {exc}") from exc
+    return views.ExportResultView(
+        file_name=saved.file_name,
+        file_path=saved.file_path,
+        exported_at=to_iso(saved.saved_at) or "",
+        content=content,
+    )
 
 
 def _get(

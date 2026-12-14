@@ -47,6 +47,14 @@ class AnalysisAssistView:
 
 
 @dataclass(frozen=True)
+class ExportResultView:
+    file_name: str
+    file_path: str
+    exported_at: str
+    content: str
+
+
+@dataclass(frozen=True)
 class AnalysisSummary:
     analysis_id: str
     project_id: str
@@ -76,6 +84,8 @@ class AnalysisView(AnalysisSummary):
     defect: DefectReportView | None
     created_by: str
     created_at: str | None
+    export: ExportResultView | None = None
+    export_error: str | None = None
 
 
 def summary(analysis: FailureAnalysis) -> AnalysisSummary:

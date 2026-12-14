@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
-from stsd.shared.execution import CheckResult
+from stsd.shared.execution import CheckResult, HttpTrace
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,8 @@ class ResultSnapshot:
     output: str = ""
     checks: tuple[CheckResult, ...] = ()
     trace_count: int = 0
+    duration_ms: float = 0.0
+    received_at: str | None = None
 
 
 class RunEvidenceReader(Protocol):
@@ -40,6 +43,31 @@ class RunEvidenceReader(Protocol):
     def get_results(
         self, project_id: str, run_id: str
     ) -> tuple[ResultSnapshot, ...] | None: ...
+
+    def get_traces(
+        self,
+        project_id: str,
+        run_id: str,
+        testpoint_id: str,
+        revision_ver: int,
+    ) -> tuple[HttpTrace, ...]: ...
+
+
+@dataclass(frozen=True)
+class ExportedFile:
+    file_name: str
+    file_path: str
+    saved_at: datetime
+
+
+class AnalysisExporter(Protocol):
+    def save(
+        self, project_id: str, file_name: str, content: str
+    ) -> ExportedFile: ...
+
+
+class ProjectNameReader(Protocol):
+    def get_name(self, project_id: str) -> str | None: ...
 
 
 @dataclass(frozen=True)

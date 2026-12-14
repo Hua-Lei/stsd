@@ -6,6 +6,7 @@ import type {
   AnalysisView,
   CreateAnalysisPayload,
   DefectReportView,
+  ExportResultView,
 } from './types'
 
 function analysesPath(projectId: string): string {
@@ -46,6 +47,22 @@ export function assistAnalysis(
     actorId,
     body: payload,
   })
+}
+
+export function exportAnalysis(
+  projectId: string,
+  analysisId: string,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ExportResultView> {
+  return request<ExportResultView>(
+    `${analysisPath(projectId, analysisId)}/export`,
+    {
+      ...options,
+      method: 'POST',
+      actorId,
+    },
+  )
 }
 
 export function getAnalysis(

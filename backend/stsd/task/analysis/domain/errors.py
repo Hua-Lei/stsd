@@ -101,3 +101,9 @@ class ModelAssistFailed(AnalysisError):
     """模型辅助研判没有可用结果或未装配。"""
 
     code = "MODEL_ASSIST_FAILED"
+
+
+class ExportFailed(AnalysisError):
+    """研判 Markdown 写入失败或导出器未装配。"""
+
+    code = "EXPORT_FAILED"

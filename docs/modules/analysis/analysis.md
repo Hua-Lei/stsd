@@ -52,6 +52,14 @@
 
 模型只在用户显式请求时调用。未配置模型或模型返回不可用时，按模型错误处理，不产生研判记录。
 
+## 导出
+
+`ExportAnalysis(project_id, actor_id, analysis_id)` 把一条研判渲染为 Markdown 写入 `STSD_EXPORT_ROOT/triage/{project_id}/`。一条研判对应一个文件，重复导出覆盖同一文件。
+
+`ConfirmAnalysis` 成功后自动执行一次导出；导出失败不回滚确认，确认结果通过 `export` 或 `export_error` 告知调用方。手动导出失败报 `EXPORT_FAILED`。
+
+Markdown 包含 YAML front matter、概览、研判结论、可选的模型分析、产品缺陷报告、选中的执行证据和导出信息。证据只包含研判时选中的条目及对应正文，不复制整次运行的其他结果。
+
 ## 规则
 
 1. 只有 `failed`、`error`、`not_run` 的结果允许研判；`passed` 报 `RESULT_NOT_TRIAGEABLE`。
@@ -64,4 +72,4 @@
 
 ## 错误
 
-错误码定义在 `domain/errors.py`。入口层依赖的区分只有三类：不存在的资源码以 `_NOT_FOUND` 结尾；`DUPLICATE_ANALYSIS`、`RESULT_NOT_TRIAGEABLE`、`ANALYSIS_CONFIRMED` 表示状态冲突；`DEFECT_REPORT_INCOMPLETE`、`NOT_A_DEFECT` 表示入参不满足研判规则。
+错误码定义在 `domain/errors.py`。入口层依赖的区分只有三类：不存在的资源码以 `_NOT_FOUND` 结尾；`DUPLICATE_ANALYSIS`、`RESULT_NOT_TRIAGEABLE`、`ANALYSIS_CONFIRMED` 表示状态冲突；`DEFECT_REPORT_INCOMPLETE`、`NOT_A_DEFECT` 表示入参不满足研判规则。模型或文件导出失败归为服务端错误。

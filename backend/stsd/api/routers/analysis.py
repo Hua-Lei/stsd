@@ -21,6 +21,8 @@ from stsd.task.analysis import (
     CreateAnalysis,
     DefectReportView,
     EvidenceRef,
+    ExportAnalysis,
+    ExportResultView,
     GetAnalysis,
     GetDefectReport,
     ListAnalyses,
@@ -172,6 +174,24 @@ def reopen_analysis(
 ) -> AnalysisView:
     return context.task.analysis.reopen_analysis(
         ReopenAnalysis(
+            project_id=project_id,
+            actor_id=actor,
+            analysis_id=analysis_id,
+        )
+    )
+
+
+@router.post(
+    '/projects/{project_id}/analyses/{analysis_id}/export'
+)
+def export_analysis(
+    project_id: str,
+    analysis_id: str,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ExportResultView:
+    return context.task.analysis.export_analysis(
+        ExportAnalysis(
             project_id=project_id,
             actor_id=actor,
             analysis_id=analysis_id,

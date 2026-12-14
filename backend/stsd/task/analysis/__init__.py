@@ -11,6 +11,7 @@ from .command import (
     AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
+    ExportAnalysis,
     GetAnalysis,
     GetDefectReport,
     ListAnalyses,
@@ -23,6 +24,7 @@ from .domain.errors import (
     AnalysisNotFound,
     DefectReportIncomplete,
     DuplicateAnalysis,
+    ExportFailed,
     InvalidArgument,
     ModelAssistFailed,
     NotADefect,
@@ -38,7 +40,10 @@ from .domain.model import (
 from .ports import (
     AnalysisAssistRequest,
     AnalysisAssistant,
+    AnalysisExporter,
     AnalysisSuggestion,
+    ExportedFile,
+    ProjectNameReader,
     ResultSnapshot,
     RunEvidenceReader,
 )
@@ -48,6 +53,7 @@ from .service_layer.views import (
     AnalysisView,
     DefectReportView,
     EvidenceRefView,
+    ExportResultView,
 )
 
 __all__ = [
@@ -56,6 +62,7 @@ __all__ = [
     "AnalysisAssistView",
     "AnalysisAssistant",
     "AnalysisCategory",
+    "AnalysisExporter",
     "AnalysisConfirmed",
     "AnalysisError",
     "AnalysisNotFound",
@@ -71,6 +78,10 @@ __all__ = [
     "DuplicateAnalysis",
     "EvidenceRef",
     "EvidenceRefView",
+    "ExportAnalysis",
+    "ExportFailed",
+    "ExportResultView",
+    "ExportedFile",
     "FailureAnalysis",
     "GetAnalysis",
     "GetDefectReport",
@@ -78,6 +89,7 @@ __all__ = [
     "ListAnalyses",
     "ModelAssistFailed",
     "NotADefect",
+    "ProjectNameReader",
     "ReopenAnalysis",
     "ResultNotFound",
     "ResultNotTriageable",

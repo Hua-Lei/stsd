@@ -18,6 +18,7 @@ import {
 import {
   CloseOutlined,
   CopyOutlined,
+  DownloadOutlined,
   ReloadOutlined,
   RobotOutlined,
   SaveOutlined,
@@ -30,6 +31,7 @@ import {
   assistAnalysis,
   confirmAnalysis,
   createAnalysis,
+  exportAnalysis,
   getAnalysis,
   getDefectReport,
   reopenAnalysis,
@@ -44,6 +46,7 @@ import type {
   AnalysisView,
   DefectReportView,
   EvidenceRefView,
+  ExportResultView,
 } from '../features/analysis/types'
 
 interface Props {
@@ -133,6 +136,7 @@ export default function AnalysisPanel({
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [assisting, setAssisting] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [detail, setDetail] = useState<AnalysisView | null>(null)
   const [loadError, setLoadError] = useState('')
   const [checkNames, setCheckNames] = useState<string[]>([])
@@ -330,7 +334,17 @@ export default function AnalysisPanel({
       const next = await confirmAnalysis(projectId, view.analysis_id, actorId)
       setDetail(next)
       onChanged(next)
-      await message.success('研判已确认')
+      if (next.export) {
+        await message.success(
+          `研判已确认，已自动保存 Markdown：${next.export.file_name}`,
+        )
+      } else if (next.export_error) {
+        await message.warning(
+          `研判已确认，但 Markdown 自动保存失败：${next.export_error}`,
+        )
+      } else {
+        await message.success('研判已确认')
+      }
     } catch (error) {
       await message.error(errorText(error))
     } finally {
@@ -350,6 +364,45 @@ export default function AnalysisPanel({
       await message.error(errorText(error))
     } finally {
       setSaving(false)
+    }
+  }
+
+  function triggerDownload(exported: ExportResultView) {
+    const blob = new Blob([exported.content], {
+      type: 'text/markdown;charset=utf-8',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = exported.file_name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  }
+
+  async function exportMarkdown() {
+    if (item.status === 'passed' || exporting) return
+    setExporting(true)
+    try {
+      let current = detail
+      if (!confirmed) {
+        current = await persist()
+        setDetail(current)
+        onChanged(current)
+      }
+      if (!current) return
+      const exported = await exportAnalysis(
+        projectId,
+        current.analysis_id,
+        actorId,
+      )
+      triggerDownload(exported)
+      await message.success(`已导出：${exported.file_name}`)
+    } catch (error) {
+      await message.error(errorText(error))
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -500,6 +553,15 @@ export default function AnalysisPanel({
               </Button>
             </>
           )}
+          <Button
+            size="small"
+            icon={<DownloadOutlined aria-hidden="true" />}
+            loading={exporting}
+            disabled={saving || assisting}
+            onClick={() => void exportMarkdown()}
+          >
+            导出 Markdown
+          </Button>
           </Space>
         </div>
       ) : null}

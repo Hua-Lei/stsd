@@ -45,6 +45,13 @@ export interface AnalysisSummary {
   confirmed_at: string | null
 }
 
+export interface ExportResultView {
+  file_name: string
+  file_path: string
+  exported_at: string
+  content: string
+}
+
 export interface AnalysisView extends AnalysisSummary {
   task_name: string
   project_version: string
@@ -56,6 +63,8 @@ export interface AnalysisView extends AnalysisSummary {
   defect: DefectReportView | null
   created_by: string
   created_at: string | null
+  export?: ExportResultView | null
+  export_error?: string | null
 }
 
 /** 创建或整包更新研判时提交的内容。 */

@@ -12,13 +12,19 @@ from .command import (
     AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
+    ExportAnalysis,
     GetAnalysis,
     GetDefectReport,
     ListAnalyses,
     ReopenAnalysis,
     UpdateAnalysis,
 )
-from .ports import AnalysisAssistant, RunEvidenceReader
+from .ports import (
+    AnalysisAssistant,
+    AnalysisExporter,
+    ProjectNameReader,
+    RunEvidenceReader,
+)
 from .service_layer import service
 from .service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -29,6 +35,7 @@ from .service_layer.views import (
     AnalysisSummary,
     AnalysisView,
     DefectReportView,
+    ExportResultView,
 )
 
 CommandT = TypeVar("CommandT")
@@ -47,12 +54,15 @@ class AnalysisApp:
     list_analyses: Callable[[ListAnalyses], list[AnalysisSummary]]
     get_defect_report: Callable[[GetDefectReport], DefectReportView]
     assist_analysis: Callable[[AssistAnalysis], AnalysisAssistView]
+    export_analysis: Callable[[ExportAnalysis], ExportResultView]
 
 
 def build_analysis_app(
     session_factory: sessionmaker[Session],
     evidence: RunEvidenceReader,
     assistant: AnalysisAssistant | None = None,
+    exporter: AnalysisExporter | None = None,
+    project_names: ProjectNameReader | None = None,
 ) -> AnalysisApp:
     def new_uow() -> SqlAlchemyUnitOfWork:
         return SqlAlchemyUnitOfWork(session_factory)
@@ -75,10 +85,20 @@ def build_analysis_app(
 
         return bound
 
+    def confirm(command: ConfirmAnalysis) -> AnalysisView:
+        return service.confirm_analysis(
+            new_uow(), evidence, exporter, project_names, command
+        )
+
+    def export(command: ExportAnalysis) -> ExportResultView:
+        return service.export_analysis(
+            new_uow(), evidence, exporter, project_names, command
+        )
+
     return AnalysisApp(
         create_analysis=bind_with_evidence(service.create_analysis),
         update_analysis=bind(service.update_analysis),
-        confirm_analysis=bind(service.confirm_analysis),
+        confirm_analysis=confirm,
         reopen_analysis=bind(service.reopen_analysis),
         get_analysis=bind(service.get_analysis),
         list_analyses=bind(service.list_analyses),
@@ -86,4 +106,5 @@ def build_analysis_app(
         assist_analysis=lambda command: service.assist_analysis(
             evidence, assistant, command
         ),
+        export_analysis=export,
     )

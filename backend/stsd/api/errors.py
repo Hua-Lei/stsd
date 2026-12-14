@@ -58,6 +58,7 @@ _ERROR_CODE_INVALID = frozenset(
 )
 _ERROR_CODE_SERVER = frozenset(
     {
+        'EXPORT_FAILED',
         'IMPLEMENTATION_FILE_MISSING',
         'IMPLEMENTATION_STORAGE_ERROR',
         'LLM_PROVIDER_ERROR',

@@ -19,6 +19,7 @@ import {
   CloseOutlined,
   CopyOutlined,
   ReloadOutlined,
+  RobotOutlined,
   SaveOutlined,
 } from '@ant-design/icons'
 import type { DemoRun, RunItem } from '../types/platform'
@@ -26,6 +27,7 @@ import type { HttpTraceView } from '../features/task/types'
 import { getRevisionTraces } from '../features/task/api'
 import { getTestPointRevision } from '../features/library/api'
 import {
+  assistAnalysis,
   confirmAnalysis,
   createAnalysis,
   getAnalysis,
@@ -57,9 +59,7 @@ interface Props {
 
 interface FormValues {
   category?: AnalysisCategory
-  suggested_category?: AnalysisCategory
   basis: string
-  model_analysis: string
   expected: string
   actual: string
   repro_steps: string
@@ -108,9 +108,7 @@ function defaultValues(
   return {
     values: {
       category: undefined,
-      suggested_category: undefined,
       basis: '',
-      model_analysis: '',
       expected: '',
       actual: actualText(item),
       repro_steps: reproText(run, item),
@@ -134,12 +132,14 @@ export default function AnalysisPanel({
   const { message } = App.useApp()
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [assisting, setAssisting] = useState(false)
   const [detail, setDetail] = useState<AnalysisView | null>(null)
   const [loadError, setLoadError] = useState('')
   const [checkNames, setCheckNames] = useState<string[]>([])
   const [traceIndexes, setTraceIndexes] = useState<number[]>([])
   const [includeOutput, setIncludeOutput] = useState(false)
-  const [manualNote, setManualNote] = useState('')
+  const [suggestedCategory, setSuggestedCategory] = useState<AnalysisCategory | null>(null)
+  const [modelAnalysis, setModelAnalysis] = useState('')
   const [traces, setTraces] = useState<TraceState>({ status: 'idle', items: [] })
   const [report, setReport] = useState<DefectReportView | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
@@ -157,6 +157,8 @@ export default function AnalysisPanel({
       setDetail(null)
       setLoadError('')
       setReport(null)
+      setSuggestedCategory(null)
+      setModelAnalysis('')
       return
     }
     let cancelled = false
@@ -171,7 +173,8 @@ export default function AnalysisPanel({
     setCheckNames(initial.evidenceChecks)
     setTraceIndexes([])
     setIncludeOutput(false)
-    setManualNote('')
+    setSuggestedCategory(null)
+    setModelAnalysis('')
 
     if (!summary) {
       setLoading(false)
@@ -188,11 +191,11 @@ export default function AnalysisPanel({
       .then((view) => {
         if (cancelled) return
         setDetail(view)
+        setSuggestedCategory(view.suggested_category)
+        setModelAnalysis(view.model_analysis)
         form.setFieldsValue({
           category: view.category ?? undefined,
-          suggested_category: view.suggested_category ?? undefined,
           basis: view.basis,
-          model_analysis: view.model_analysis,
           expected: view.defect?.expected ?? '',
           actual: view.defect?.actual ?? '',
           repro_steps: view.defect?.repro_steps ?? '',
@@ -224,13 +227,6 @@ export default function AnalysisPanel({
         .map((ref) => ref.trace_index as number),
     )
     setIncludeOutput(evidence.some((ref) => ref.kind === 'output'))
-    setManualNote(
-      evidence
-        .filter((ref) => ref.kind === 'manual')
-        .map((ref) => ref.note || ref.excerpt)
-        .filter(Boolean)
-        .join('\n'),
-    )
   }
 
   function buildEvidence(): EvidenceRefView[] {
@@ -267,16 +263,6 @@ export default function AnalysisPanel({
         note: '',
       })
     }
-    if (manualNote.trim()) {
-      refs.push({
-        kind: 'manual',
-        label: '人工补充',
-        check_name: '',
-        trace_index: null,
-        excerpt: '',
-        note: manualNote.trim(),
-      })
-    }
     return refs
   }
 
@@ -285,8 +271,8 @@ export default function AnalysisPanel({
     return {
       category: values.category ?? null,
       basis: values.basis ?? '',
-      suggested_category: values.suggested_category ?? null,
-      model_analysis: values.model_analysis ?? '',
+      suggested_category: suggestedCategory,
+      model_analysis: modelAnalysis,
       evidence: buildEvidence(),
       expected: defect ? values.expected ?? '' : '',
       actual: defect ? values.actual ?? '' : '',
@@ -388,6 +374,34 @@ export default function AnalysisPanel({
       setTraces({ status: 'ready', items })
     } catch (error) {
       setTraces({ status: 'error', items: [], message: errorText(error) })
+    }
+  }
+
+  async function runAssist() {
+    if (item.status === 'passed' || assisting) return
+    setAssisting(true)
+    try {
+      const suggestion = await assistAnalysis(
+        projectId,
+        { run_id: run.id, testpoint_id: item.id, revision_ver: item.revision },
+        actorId,
+      )
+      setSuggestedCategory(suggestion.category)
+      setModelAnalysis(suggestion.model_analysis)
+      const current = form.getFieldsValue()
+      form.setFieldsValue({
+        category: suggestion.category ?? current.category,
+        basis: suggestion.basis || current.basis || '',
+        expected: suggestion.expected || current.expected || '',
+        actual: suggestion.actual || current.actual || '',
+        repro_steps: suggestion.repro_steps || current.repro_steps || '',
+        environment: suggestion.environment || current.environment || '',
+      })
+      await message.success('模型分析完成，请核对后保存或确认')
+    } catch (error) {
+      await message.error(errorText(error))
+    } finally {
+      setAssisting(false)
     }
   }
 
@@ -517,6 +531,34 @@ export default function AnalysisPanel({
               <Descriptions.Item label="执行目标">{run.targetBaseUrl || '—'}</Descriptions.Item>
             </Descriptions>
 
+            <div className="analysis-assist">
+              <Button
+                type="dashed"
+                icon={<RobotOutlined aria-hidden="true" />}
+                loading={assisting}
+                disabled={confirmed || saving}
+                onClick={() => void runAssist()}
+              >
+                开始模型辅助研判
+              </Button>
+              <span className="muted">
+                点击后才会调用模型，分析结果会填入下方表单。
+              </span>
+            </div>
+            {modelAnalysis ? (
+              <div className="analysis-model">
+                <div className="section-title">
+                  <h3>模型分析</h3>
+                  {suggestedCategory ? (
+                    <Tag color="processing">
+                      建议：{categoryLabels[suggestedCategory]}
+                    </Tag>
+                  ) : null}
+                </div>
+                <pre className="analysis-pre">{modelAnalysis}</pre>
+              </div>
+            ) : null}
+
             <Divider titlePlacement="start">判定</Divider>
             <Form.Item name="category" label="分类">
               <Select
@@ -537,12 +579,6 @@ export default function AnalysisPanel({
             </Form.Item>
             <Form.Item name="basis" label="判定依据">
               <Input.TextArea rows={3} placeholder="说明为什么归到这一类" />
-            </Form.Item>
-            <Form.Item name="suggested_category" label="模型建议分类（可选）">
-              <Select allowClear options={categoryOptions} placeholder="模型给出的建议" />
-            </Form.Item>
-            <Form.Item name="model_analysis" label="模型分析（可选）">
-              <Input.TextArea rows={3} placeholder="粘贴或记录模型的分析结论" />
             </Form.Item>
 
             {category === 'product_defect' ? (
@@ -610,13 +646,6 @@ export default function AnalysisPanel({
                   }))}
                 />
               ) : null}
-              <Input.TextArea
-                rows={2}
-                value={manualNote}
-                disabled={confirmed}
-                onChange={(event) => setManualNote(event.target.value)}
-                placeholder="人工补充的证据说明（可选）"
-              />
             </div>
           </Form>
         )}

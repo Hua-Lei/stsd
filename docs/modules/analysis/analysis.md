@@ -46,6 +46,12 @@
 * `ListAnalyses(project_id, run_id?, task_id?, category?, status?, limit?)`：按项目过滤，默认按最近修改排序。
 * `GetDefectReport(project_id, analysis_id)`：返回缺陷报告；非产品缺陷报 `NOT_A_DEFECT`。
 
+## 模型辅助
+
+`AssistAnalysis(project_id, actor_id, run_id, testpoint_id, revision_ver)` 读取一次执行结果的输出、检查项、HTTP 流量摘要和测试点描述，调用当前成员配置的模型，返回分类建议、判定依据和分析文本；不保存研判记录，也不替用户确认分类。
+
+模型只在用户显式请求时调用。未配置模型或模型返回不可用时，按模型错误处理，不产生研判记录。
+
 ## 规则
 
 1. 只有 `failed`、`error`、`not_run` 的结果允许研判；`passed` 报 `RESULT_NOT_TRIAGEABLE`。

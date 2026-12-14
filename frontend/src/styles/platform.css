@@ -1076,6 +1076,27 @@
   padding: 64px 20px;
   text-align: center;
 }
+.analysis-assist {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px dashed #cfd9ea;
+  border-radius: 12px;
+  background: #f7faff;
+}
+.analysis-model {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f3f8f8;
+}
+.analysis-model .analysis-pre {
+  max-height: 240px;
+  overflow: auto;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .tasks-split,

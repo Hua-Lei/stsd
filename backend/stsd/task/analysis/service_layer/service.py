@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ...common import new_id
 from ..command import (
+    AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
     GetAnalysis,
@@ -23,6 +24,7 @@ from ..domain.errors import (
     AnalysisNotFound,
     DuplicateAnalysis,
     InvalidArgument,
+    ModelAssistFailed,
     NotADefect,
     ResultNotFound,
     ResultNotTriageable,
@@ -33,7 +35,11 @@ from ..domain.model import (
     FailureAnalysis,
     TRIAGEABLE_STATUSES,
 )
-from ..ports import RunEvidenceReader
+from ..ports import (
+    AnalysisAssistRequest,
+    AnalysisAssistant,
+    RunEvidenceReader,
+)
 from . import views
 from .unit_of_work import AbstractUnitOfWork
 
@@ -110,6 +116,40 @@ def create_analysis(
                 command.revision_ver,
             ) from exc
         return views.detail(analysis)
+
+
+def assist_analysis(
+    evidence: RunEvidenceReader,
+    assistant: AnalysisAssistant | None,
+    command: AssistAnalysis,
+) -> views.AnalysisAssistView:
+    _require_text(command.project_id, "project_id")
+    _require_text(command.actor_id, "actor_id")
+    _require_text(command.run_id, "run_id")
+    _require_text(command.testpoint_id, "testpoint_id")
+    _require_revision(command.revision_ver)
+    snapshot = evidence.get_result(
+        command.project_id,
+        command.run_id,
+        command.testpoint_id,
+        command.revision_ver,
+    )
+    if snapshot is None:
+        raise ResultNotFound(
+            command.run_id, command.testpoint_id, command.revision_ver
+        )
+    if snapshot.status not in TRIAGEABLE_STATUSES:
+        raise ResultNotTriageable(snapshot.status)
+    if assistant is None:
+        raise ModelAssistFailed("model assistant is not configured")
+    suggestion = assistant.suggest(
+        AnalysisAssistRequest(
+            project_id=command.project_id,
+            actor_id=command.actor_id,
+            result=snapshot,
+        )
+    )
+    return views.assist(suggestion)
 
 
 def update_analysis(

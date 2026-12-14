@@ -9,6 +9,7 @@ from typing import TypeVar
 from sqlalchemy.orm import Session, sessionmaker
 
 from .command import (
+    AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
     GetAnalysis,
@@ -17,13 +18,14 @@ from .command import (
     ReopenAnalysis,
     UpdateAnalysis,
 )
-from .ports import RunEvidenceReader
+from .ports import AnalysisAssistant, RunEvidenceReader
 from .service_layer import service
 from .service_layer.unit_of_work import (
     AbstractUnitOfWork,
     SqlAlchemyUnitOfWork,
 )
 from .service_layer.views import (
+    AnalysisAssistView,
     AnalysisSummary,
     AnalysisView,
     DefectReportView,
@@ -44,11 +46,13 @@ class AnalysisApp:
     get_analysis: Callable[[GetAnalysis], AnalysisView]
     list_analyses: Callable[[ListAnalyses], list[AnalysisSummary]]
     get_defect_report: Callable[[GetDefectReport], DefectReportView]
+    assist_analysis: Callable[[AssistAnalysis], AnalysisAssistView]
 
 
 def build_analysis_app(
     session_factory: sessionmaker[Session],
     evidence: RunEvidenceReader,
+    assistant: AnalysisAssistant | None = None,
 ) -> AnalysisApp:
     def new_uow() -> SqlAlchemyUnitOfWork:
         return SqlAlchemyUnitOfWork(session_factory)
@@ -79,4 +83,7 @@ def build_analysis_app(
         get_analysis=bind(service.get_analysis),
         list_analyses=bind(service.list_analyses),
         get_defect_report=bind(service.get_defect_report),
+        assist_analysis=lambda command: service.assist_analysis(
+            evidence, assistant, command
+        ),
     )

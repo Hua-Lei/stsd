@@ -56,6 +56,7 @@ from stsd.integration.access import (
     AccessProjectConfigLookup,
     AccessProjectVersionLookup,
 )
+from stsd.integration.analysis_assistant import LLMAnalysisAssistant
 from stsd.integration.analysis_reader import ResultsAnalysisReader
 from stsd.integration.agent import (
     AccessProjectContextReader,
@@ -148,6 +149,7 @@ def bootstrap(
 
     # ---- 配置与基础设施 ----
     settings, runtime = _load_execution_settings()
+    llm_client, llm_config_store = _build_llm(llm)
     if publisher is None:
         publisher = MessageBus()
     engine = _engine_from_session_factory(session_factory)
@@ -182,6 +184,7 @@ def bootstrap(
     analysis = build_analysis_app(
         session_factory,
         ResultsAnalysisReader(results, planning.get_task_detail),
+        LLMAnalysisAssistant(llm_client, results, library),
     )
     task = TaskApp(planning=planning, results=results, analysis=analysis)
 
@@ -216,7 +219,14 @@ def bootstrap(
 
     # ---- Agent ----
     agent = _build_agent_app(
-        session_factory, access, library, planning, results, executor, llm
+        session_factory,
+        access,
+        library,
+        planning,
+        results,
+        executor,
+        llm_client,
+        llm_config_store,
     )
 
     return AppContext(
@@ -429,6 +439,26 @@ def _build_platform_registry(
     return PlatformRegistry([platform])
 
 
+def _build_llm(
+    llm: LLMClient | None,
+) -> tuple[LLMClient, LLMConfigStore]:
+    '''构造进程内共享的模型客户端与配置存储。'''
+
+    settings = LLMSettings()
+    config_store = LLMConfigStore(
+        settings.llm_config_path,
+        defaults=LLMConnectionConfig(
+            protocol=settings.llm_protocol,
+            model=settings.llm_model,
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key,
+            timeout=settings.llm_timeout,
+            max_tokens=settings.llm_max_tokens,
+        ),
+    )
+    return (llm or ConfigurableLLMClient(config_store), config_store)
+
+
 def _build_agent_app(
     session_factory: sessionmaker[Session],
     access: AccessApp,
@@ -436,30 +466,12 @@ def _build_agent_app(
     planning: PlanningApp,
     results: ResultsApp,
     executor: Executor,
-    llm: LLMClient | None,
+    llm: LLMClient,
+    config_store: LLMConfigStore,
 ) -> AgentApp:
-    '''装配 Agent：跨模块端口走集成层，模型连接配置可运行时更新。
+    '''装配 Agent：跨模块端口走集成层，模型连接配置可运行时更新。'''
 
-    默认模型客户端按当前配置选择 OpenAI 或 Anthropic 协议，并在首次调用时
-    才构造底层连接；没有模型配置也能完成装配，真正的调用会在那时报
-    ``LLM_PROVIDER_ERROR``。
-    '''
-
-    llm_settings = LLMSettings()
-    config_store = LLMConfigStore(
-        llm_settings.llm_config_path,
-        defaults=LLMConnectionConfig(
-            protocol=llm_settings.llm_protocol,
-            model=llm_settings.llm_model,
-            base_url=llm_settings.llm_base_url,
-            api_key=llm_settings.llm_api_key,
-            timeout=llm_settings.llm_timeout,
-            max_tokens=llm_settings.llm_max_tokens,
-        ),
-    )
     runtime = AgentRuntimeSettings()
-    if llm is None:
-        llm = ConfigurableLLMClient(config_store)
     deps = AgentDeps(
         projects=AccessProjectContextReader(access),
         library=LibraryAgentReader(library),

@@ -78,3 +78,14 @@ class ListAnalyses:
 class GetDefectReport:
     project_id: str
     analysis_id: str
+
+
+@dataclass(frozen=True)
+class AssistAnalysis:
+    """对一条未通过结果调用一次模型辅助研判；不保存记录。"""
+
+    project_id: str
+    actor_id: str
+    run_id: str
+    testpoint_id: str
+    revision_ver: int

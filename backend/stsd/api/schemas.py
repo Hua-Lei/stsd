@@ -211,6 +211,14 @@ class UpdateAnalysisRequest(RequestBody):
     environment: str = ''
 
 
+class AssistAnalysisRequest(RequestBody):
+    '''对一条未通过结果发起一次模型辅助研判。'''
+
+    run_id: str
+    testpoint_id: str
+    revision_ver: int
+
+
 # ---------------------------------------------------------------------------
 # Agent
 # ---------------------------------------------------------------------------

@@ -7,13 +7,16 @@ from fastapi import APIRouter, Query
 from stsd.api.deps import ActorDep, ContextDep
 from stsd.api.schemas import (
     ERROR_RESPONSES,
+    AssistAnalysisRequest,
     CreateAnalysisRequest,
     EvidenceRefRequest,
     UpdateAnalysisRequest,
 )
 from stsd.task.analysis import (
+    AnalysisAssistView,
     AnalysisSummary,
     AnalysisView,
+    AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
     DefectReportView,
@@ -77,6 +80,26 @@ def list_analyses(
             category=category,
             status=status,
             limit=limit,
+        )
+    )
+
+
+@router.post(
+    '/projects/{project_id}/analyses/assist'
+)
+def assist_analysis(
+    project_id: str,
+    payload: AssistAnalysisRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> AnalysisAssistView:
+    return context.task.analysis.assist_analysis(
+        AssistAnalysis(
+            project_id=project_id,
+            actor_id=actor,
+            run_id=payload.run_id,
+            testpoint_id=payload.testpoint_id,
+            revision_ver=payload.revision_ver,
         )
     )
 

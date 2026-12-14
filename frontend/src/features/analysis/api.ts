@@ -1,5 +1,6 @@
 import { request, type RequestOptions } from '../../api/http'
 import type {
+  AnalysisAssistView,
   AnalysisContent,
   AnalysisSummary,
   AnalysisView,
@@ -30,6 +31,20 @@ export function listAnalyses(
   return request<AnalysisSummary[]>(`${analysesPath(projectId)}${suffix}`, {
     ...options,
     method: 'GET',
+  })
+}
+
+export function assistAnalysis(
+  projectId: string,
+  payload: { run_id: string; testpoint_id: string; revision_ver: number },
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<AnalysisAssistView> {
+  return request<AnalysisAssistView>(`${analysesPath(projectId)}/assist`, {
+    ...options,
+    method: 'POST',
+    actorId,
+    body: payload,
   })
 }
 

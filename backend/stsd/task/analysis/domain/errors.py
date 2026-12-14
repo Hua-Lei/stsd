@@ -95,3 +95,9 @@ class NotADefect(AnalysisError):
 
     def __init__(self) -> None:
         super().__init__("analysis is not classified as a product defect")
+
+
+class ModelAssistFailed(AnalysisError):
+    """模型辅助研判没有可用结果或未装配。"""
+
+    code = "MODEL_ASSIST_FAILED"

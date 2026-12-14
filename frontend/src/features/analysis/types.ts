@@ -76,3 +76,14 @@ export interface CreateAnalysisPayload extends AnalysisContent {
   testpoint_id: string
   revision_ver: number
 }
+
+/** 模型返回的一次研判建议；不落库，由前端填入表单。 */
+export interface AnalysisAssistView {
+  category: AnalysisCategory | null
+  basis: string
+  model_analysis: string
+  expected: string
+  actual: string
+  repro_steps: string
+  environment: string
+}

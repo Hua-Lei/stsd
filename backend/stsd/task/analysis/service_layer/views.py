@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from ...common import to_iso
 from ..domain.model import AnalysisCategory, EvidenceRef, FailureAnalysis
+from ..ports import AnalysisSuggestion
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,17 @@ class DefectReportView:
     version: str
     environment: str
     evidence: tuple[EvidenceRefView, ...]
+
+
+@dataclass(frozen=True)
+class AnalysisAssistView:
+    category: str | None
+    basis: str
+    model_analysis: str
+    expected: str
+    actual: str
+    repro_steps: str
+    environment: str
 
 
 @dataclass(frozen=True)
@@ -128,6 +140,18 @@ def defect_report(analysis: FailureAnalysis) -> DefectReportView:
         version=analysis.project_version,
         environment=analysis.environment,
         evidence=_evidence_views(analysis.evidence),
+    )
+
+
+def assist(suggestion: AnalysisSuggestion) -> AnalysisAssistView:
+    return AnalysisAssistView(
+        category=suggestion.category,
+        basis=suggestion.basis,
+        model_analysis=suggestion.model_analysis,
+        expected=suggestion.expected,
+        actual=suggestion.actual,
+        repro_steps=suggestion.repro_steps,
+        environment=suggestion.environment,
     )
 
 

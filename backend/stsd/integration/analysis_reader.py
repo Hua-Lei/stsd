@@ -58,6 +58,9 @@ class ResultsAnalysisReader(RunEvidenceReader):
                 revision_ver=result.revision_ver,
                 testpoint_name=result.testpoint_name,
                 status=result.status,
+                output=result.output,
+                checks=tuple(result.checks),
+                trace_count=result.trace_count,
             )
             for result in run.results
         )

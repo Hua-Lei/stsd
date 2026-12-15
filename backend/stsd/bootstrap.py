@@ -381,6 +381,7 @@ def _create_schema(engine: Engine) -> None:
     ):
         orm_module.metadata.create_all(engine)
     # 新增列不会由 create_all 补到已有表上，旧库需要显式升级。
+    library_orm.upgrade_schema(engine)
     planning_orm.upgrade_schema(engine)
     results_orm.upgrade_schema(engine)
     analysis_orm.upgrade_schema(engine)

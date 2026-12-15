@@ -28,6 +28,7 @@ from stsd.library.command import (
     ListTestPointRevisions,
     ReviseTestPoint,
     SetImplementation,
+    UpdateDraftRevision,
 )
 from stsd.library.ports import ImplementationFileStore, ProjectVersionLookup
 from stsd.library.service_layer.service import (
@@ -42,6 +43,7 @@ from stsd.library.service_layer.service import (
     list_testpoint_revisions,
     revise_testpoint,
     set_implementation,
+    update_draft_revision,
 )
 from stsd.library.service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -67,6 +69,7 @@ class LibraryApp:
     add_testpoint: Callable[[AddTestPoint], TestPointTreeNode]
     delete_node: Callable[[DeleteNode], list[str]]
     revise_testpoint: Callable[[ReviseTestPoint], TestPointDetail]
+    update_draft_revision: Callable[[UpdateDraftRevision], TestPointDetail]
     set_implementation: Callable[[SetImplementation], TestPointDetail]
     audit_and_freeze: Callable[[AuditAndFreeze], TestPointDetail]
     get_section_tree: Callable[[GetSectionTree], list[TreeNode]]
@@ -126,6 +129,9 @@ def build_library_app(
         add_testpoint=bind_with_project_versions(add_testpoint),
         delete_node=bind(delete_node),
         revise_testpoint=bind_with_project_versions(revise_testpoint),
+        update_draft_revision=bind_with_project_versions(
+            update_draft_revision
+        ),
         set_implementation=bind(set_implementation),
         audit_and_freeze=bind(audit_and_freeze),
         get_section_tree=bind(get_section_tree),

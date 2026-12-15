@@ -128,6 +128,29 @@ class CreateSectionRequest(RequestBody):
     parent_id: str | None = None
 
 
+class RequirementRefRequest(RequestBody):
+    '''一条需求关联；doc_id、title 与 excerpt 均可选。'''
+
+    req_id: str
+    doc_id: str | None = None
+    title: str = ''
+    excerpt: str = ''
+
+
+class TestCaseSpecRequest(RequestBody):
+    '''结构化测试用例要素。'''
+
+    category: Literal[
+        'normal', 'boundary', 'permission', 'exception', 'other'
+    ] | None = None
+    priority: Literal['P0', 'P1', 'P2', 'P3'] | None = None
+    endpoint: str = ''
+    preconditions: str = ''
+    request_params: str = ''
+    expected: str = ''
+    cleanup: str = ''
+
+
 class AddTestPointRequest(RequestBody):
     '''新建测试点，同时产生第一条修订。'''
 
@@ -135,6 +158,8 @@ class AddTestPointRequest(RequestBody):
     name: str
     proj_ver: str
     description: str = ''
+    requirements: list[RequirementRefRequest] = Field(default_factory=list)
+    spec: TestCaseSpecRequest | None = None
 
 
 class ReviseTestPointRequest(RequestBody):
@@ -143,6 +168,18 @@ class ReviseTestPointRequest(RequestBody):
     proj_ver: str
     name: str
     description: str = ''
+    requirements: list[RequirementRefRequest] = Field(default_factory=list)
+    spec: TestCaseSpecRequest | None = None
+
+
+class UpdateDraftRevisionRequest(RequestBody):
+    '''原地更新草稿修订的名称、描述、需求关联与结构化规格；冻结修订不可改。'''
+
+    name: str
+    description: str = ''
+    proj_ver: str | None = None
+    requirements: list[RequirementRefRequest] = Field(default_factory=list)
+    spec: TestCaseSpecRequest | None = None
 
 
 class SetImplementationRequest(RequestBody):

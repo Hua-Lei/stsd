@@ -322,7 +322,9 @@ def _write_specs() -> tuple[ToolSpec, ...]:
         ToolSpec(
             name='add_testpoint',
             description=(
-                '在目录下新建测试点并产生第一条草稿修订。该调用需要人工审批。'
+                '在目录下新建测试点并产生第一条草稿修订。建议填写 requirements '
+                '需求关联与 spec 结构化要素（场景分类、目标接口、前置条件、'
+                '请求参数、期望与判据、清理）。该调用需要人工审批。'
             ),
             parameters_schema=_parameters(
                 {
@@ -330,6 +332,8 @@ def _write_specs() -> tuple[ToolSpec, ...]:
                     'proj_ver': {'type': 'string'},
                     'name': {'type': 'string'},
                     'description': {'type': 'string'},
+                    'requirements': _requirements_schema(),
+                    'spec': _spec_schema(),
                 },
                 ('section_id', 'proj_ver', 'name'),
             ),
@@ -339,7 +343,8 @@ def _write_specs() -> tuple[ToolSpec, ...]:
         ToolSpec(
             name='revise_testpoint',
             description=(
-                '为既有测试点产生一条新修订。该调用需要人工审批。'
+                '为既有测试点产生一条新修订；可同时更新 requirements 需求关联与 '
+                'spec 结构化要素。该调用需要人工审批。'
             ),
             parameters_schema=_parameters(
                 {
@@ -347,6 +352,8 @@ def _write_specs() -> tuple[ToolSpec, ...]:
                     'proj_ver': {'type': 'string'},
                     'name': {'type': 'string'},
                     'description': {'type': 'string'},
+                    'requirements': _requirements_schema(),
+                    'spec': _spec_schema(),
                 },
                 ('testpoint_id', 'proj_ver', 'name'),
             ),
@@ -435,6 +442,76 @@ def _write_specs() -> tuple[ToolSpec, ...]:
             execute=_add_task_items,
         ),
     )
+
+
+def _requirements_schema() -> dict[str, Any]:
+    return {
+        'type': 'array',
+        'description': '该测试点关联的需求条目列表，每条至少给出 req_id。',
+        'items': {
+            'type': 'object',
+            'properties': {
+                'req_id': {
+                    'type': 'string',
+                    'description': '需求编号或条目标识，例如 REQ-01。',
+                },
+                'doc_id': {
+                    'type': ['string', 'null'],
+                    'description': '可选：对应版本需求文档的 doc_id。',
+                },
+                'title': {
+                    'type': 'string',
+                    'description': '可选：需求标题或简述。',
+                },
+                'excerpt': {
+                    'type': 'string',
+                    'description': '可选：需求原文关键句摘录。',
+                },
+            },
+            'required': ['req_id'],
+            'additionalProperties': False,
+        },
+    }
+
+
+def _spec_schema() -> dict[str, Any]:
+    return {
+        'type': ['object', 'null'],
+        'description': '结构化测试用例要素：分类、优先级、目标接口、前置条件、请求参数、期望判据与清理。',
+        'properties': {
+            'category': {
+                'type': ['string', 'null'],
+                'enum': ['normal', 'boundary', 'permission', 'exception', 'other', None],
+                'description': '场景分类：normal 正常 / boundary 边界 / permission 权限 / exception 异常 / other 其他。',
+            },
+            'priority': {
+                'type': ['string', 'null'],
+                'enum': ['P0', 'P1', 'P2', 'P3', None],
+                'description': '优先级：P0 / P1 / P2 / P3。',
+            },
+            'endpoint': {
+                'type': 'string',
+                'description': '目标接口，如 POST /api/orders。',
+            },
+            'preconditions': {
+                'type': 'string',
+                'description': '前置条件：依赖的初始数据、身份角色或前置状态。',
+            },
+            'request_params': {
+                'type': 'string',
+                'description': '关键请求参数、请求体与身份说明。',
+            },
+            'expected': {
+                'type': 'string',
+                'description': '期望结果与判定依据：状态码、字段、值或业务约束。',
+            },
+            'cleanup': {
+                'type': 'string',
+                'description': '测试数据清理方式（或写“只读操作无需清理”）。',
+            },
+        },
+        'additionalProperties': False,
+    }
 
 
 def _implementation_schema() -> dict[str, Any]:
@@ -527,19 +604,33 @@ def prepare_write_arguments(
             'name': _required_text(arguments, 'name'),
         }
     if name == 'add_testpoint':
-        return {
+        payload: dict[str, Any] = {
             'section_id': _required_text(arguments, 'section_id'),
             'proj_ver': _required_text(arguments, 'proj_ver'),
             'name': _required_text(arguments, 'name'),
             'description': _optional_text(arguments, 'description') or '',
         }
+        requirements = _prepare_requirements(arguments)
+        if requirements:
+            payload['requirements'] = requirements
+        spec = _prepare_spec(arguments)
+        if spec is not None:
+            payload['spec'] = spec
+        return payload
     if name == 'revise_testpoint':
-        return {
+        payload = {
             'testpoint_id': _required_text(arguments, 'testpoint_id'),
             'proj_ver': _required_text(arguments, 'proj_ver'),
             'name': _required_text(arguments, 'name'),
             'description': _optional_text(arguments, 'description') or '',
         }
+        requirements = _prepare_requirements(arguments)
+        if requirements:
+            payload['requirements'] = requirements
+        spec = _prepare_spec(arguments)
+        if spec is not None:
+            payload['spec'] = spec
+        return payload
     if name == 'set_implementation':
         return _prepare_set_implementation(arguments)
     if name == 'create_task':
@@ -986,6 +1077,11 @@ def _create_section(
 def _add_testpoint(
     context: ToolContext, payload: Mapping[str, Any]
 ) -> Mapping[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if payload.get('requirements'):
+        kwargs['requirements'] = payload['requirements']
+    if payload.get('spec') is not None:
+        kwargs['spec'] = payload['spec']
     return context.writer.add_testpoint(
         context.actor_id,
         context.project_id,
@@ -993,18 +1089,25 @@ def _add_testpoint(
         payload['name'],
         payload['proj_ver'],
         payload.get('description', ''),
+        **kwargs,
     )
 
 
 def _revise_testpoint(
     context: ToolContext, payload: Mapping[str, Any]
 ) -> Mapping[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if payload.get('requirements'):
+        kwargs['requirements'] = payload['requirements']
+    if payload.get('spec') is not None:
+        kwargs['spec'] = payload['spec']
     return context.writer.revise_testpoint(
         context.actor_id,
         payload['testpoint_id'],
         payload['proj_ver'],
         payload['name'],
         payload.get('description', ''),
+        **kwargs,
     )
 
 
@@ -1131,7 +1234,7 @@ def _prepare_task_pins(
 # 序列化辅助
 # ---------------------------------------------------------------------------
 def _section_node_dict(node: SectionNode) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         'node_type': node.node_type,
         'node_id': node.node_id,
         'parent_id': node.parent_id,
@@ -1140,6 +1243,10 @@ def _section_node_dict(node: SectionNode) -> dict[str, Any]:
         'latest_revision_status': node.latest_revision_status,
         'latest_frozen_revision_ver': node.latest_frozen_revision_ver,
     }
+    if node.node_type == 'testpoint':
+        payload['requirement_ids'] = list(node.requirement_ids)
+        payload['category'] = node.category
+    return payload
 
 
 def _detail_dict(detail: RevisionDetail) -> dict[str, Any]:
@@ -1152,6 +1259,8 @@ def _detail_dict(detail: RevisionDetail) -> dict[str, Any]:
         'proj_ver': detail.proj_ver,
         'status': detail.status,
         'testpoint_deleted': detail.testpoint_deleted,
+        'requirements': [dict(item) for item in detail.requirements],
+        'spec': None if detail.spec is None else dict(detail.spec),
         'implementation': (
             detail.implementation.to_dict()
             if detail.implementation is not None
@@ -1232,3 +1341,117 @@ def _optional_positive_int(
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ToolArgumentError(f'{field} must be a positive integer')
     return value
+
+
+_SPEC_CATEGORIES = frozenset(
+    {'normal', 'boundary', 'permission', 'exception', 'other'}
+)
+_SPEC_PRIORITIES = frozenset({'P0', 'P1', 'P2', 'P3'})
+
+
+def _prepare_requirements(
+    arguments: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    raw = arguments.get('requirements')
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ToolArgumentError('requirements must be an array')
+    prepared: list[dict[str, Any]] = []
+    seen: set[tuple[str, str | None]] = set()
+    for index, item in enumerate(raw):
+        if not isinstance(item, Mapping):
+            raise ToolArgumentError(
+                f'requirements[{index}] must be an object'
+            )
+        req_id = item.get('req_id')
+        if not isinstance(req_id, str) or not req_id.strip():
+            raise ToolArgumentError(
+                f'requirements[{index}].req_id must be a non-empty string'
+            )
+        doc_id = item.get('doc_id')
+        if doc_id is not None and not isinstance(doc_id, str):
+            raise ToolArgumentError(
+                f'requirements[{index}].doc_id must be a string or null'
+            )
+        clean_doc_id = doc_id.strip() if isinstance(doc_id, str) else None
+        clean_doc_id = clean_doc_id or None
+        title = item.get('title', '')
+        excerpt = item.get('excerpt', '')
+        if not isinstance(title, str) or not isinstance(excerpt, str):
+            raise ToolArgumentError(
+                f'requirements[{index}] title and excerpt must be strings'
+            )
+        clean_req_id = req_id.strip()
+        key = (clean_req_id, clean_doc_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        prepared.append(
+            {
+                'req_id': clean_req_id,
+                'doc_id': clean_doc_id,
+                'title': title.strip(),
+                'excerpt': excerpt.strip(),
+            }
+        )
+    return prepared
+
+
+def _prepare_spec(arguments: Mapping[str, Any]) -> dict[str, Any] | None:
+    raw = arguments.get('spec')
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ToolArgumentError('spec must be an object or null')
+    category = raw.get('category')
+    if isinstance(category, str):
+        category = category.strip() or None
+    if category is not None and (
+        not isinstance(category, str) or category not in _SPEC_CATEGORIES
+    ):
+        raise ToolArgumentError(
+            f'spec.category must be one of {sorted(_SPEC_CATEGORIES)}'
+        )
+    priority = raw.get('priority')
+    if isinstance(priority, str):
+        priority = priority.strip().upper() or None
+    if priority is not None and (
+        not isinstance(priority, str) or priority not in _SPEC_PRIORITIES
+    ):
+        raise ToolArgumentError(
+            f'spec.priority must be one of {sorted(_SPEC_PRIORITIES)}'
+        )
+    fields: dict[str, Any] = {
+        'category': category,
+        'priority': priority,
+    }
+    for name in (
+        'endpoint',
+        'preconditions',
+        'request_params',
+        'expected',
+        'cleanup',
+    ):
+        value = raw.get(name, '')
+        if value is None:
+            value = ''
+        if not isinstance(value, str):
+            raise ToolArgumentError(f'spec.{name} must be a string')
+        fields[name] = value.strip()
+    if (
+        fields['category'] is None
+        and fields['priority'] is None
+        and not any(
+            fields[name]
+            for name in (
+                'endpoint',
+                'preconditions',
+                'request_params',
+                'expected',
+                'cleanup',
+            )
+        )
+    ):
+        return None
+    return fields

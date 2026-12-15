@@ -11,7 +11,7 @@ Agent 自己定义只读端口、用例库/任务写端口和模型端口：
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -216,6 +216,8 @@ class LibraryWriter(Protocol):
         name: str,
         proj_ver: str,
         description: str,
+        requirements: Sequence[Mapping[str, Any]] = (),
+        spec: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         ...
 
@@ -226,6 +228,8 @@ class LibraryWriter(Protocol):
         proj_ver: str,
         name: str,
         description: str,
+        requirements: Sequence[Mapping[str, Any]] = (),
+        spec: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         ...
 

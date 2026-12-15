@@ -10,6 +10,7 @@ import type {
   TestPointTreeNode,
   SaveImplementationInput,
   RevisionTrialResult,
+  UpdateDraftRevisionInput,
 } from './types'
 
 export function getLibraryProject(
@@ -147,6 +148,22 @@ export function createRevision(
     {
       ...options,
       method: 'POST',
+      body: input,
+    },
+  )
+}
+
+export function updateDraftRevision(
+  testpointId: string,
+  revisionVer: number,
+  input: UpdateDraftRevisionInput,
+  options: RequestOptions = {},
+): Promise<TestPointRevision> {
+  return request<TestPointRevision>(
+    `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/${revisionVer}`,
+    {
+      ...options,
+      method: 'PUT',
       body: input,
     },
   )

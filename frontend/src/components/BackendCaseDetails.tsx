@@ -6,6 +6,8 @@ import {
   Descriptions,
   Drawer,
   Empty,
+  Form,
+  Input,
   Modal,
   Popover,
   Select,
@@ -13,6 +15,7 @@ import {
   Tooltip,
 } from 'antd'
 import {
+  EditOutlined,
   FileAddOutlined,
   HistoryOutlined,
   InfoCircleOutlined,
@@ -25,10 +28,12 @@ import {
 import {
   freezeRevision,
   getImplementationFiles,
+  getLibraryProjectVersions,
   getRevisionHistory,
   getTestPointRevision,
   saveImplementation,
   trialRevision,
+  updateDraftRevision,
 } from '../features/library/api'
 import {
   createPytestDraft,
@@ -40,9 +45,25 @@ import type {
   TestPointRevision,
   TestPointTreeNode,
   RevisionTrialResult,
+  UpdateDraftRevisionInput,
 } from '../features/library/types'
 import { RevisionBadge } from './StatusMark'
-import { listProjectEnvironments, listProjectMembers } from '../features/access/api'
+import {
+  listProjectEnvironments,
+  listProjectMembers,
+  listProjectVersionDocuments,
+  type DocumentSummaryView,
+} from '../features/access/api'
+import {
+  CaseSpecCard,
+  CaseSpecFormFields,
+  RequirementIdTags,
+} from './CaseSpecFields'
+import {
+  missingFreezeItems,
+  normalizeRequirementsForSubmit,
+  normalizeSpecForSubmit,
+} from '../features/library/spec'
 
 const PytestImplementationEditor = lazy(() => import('./PytestImplementationEditor'))
 type Load<T> =
@@ -90,6 +111,13 @@ export default function BackendCaseDetails({
   const [history, setHistory] = useState<Load<TestPointRevision[]>>({ status: 'loading' })
   const [historyReload, setHistoryReload] = useState(0)
   const [freezeOpen, setFreezeOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editSaving, setEditSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [editVersions, setEditVersions] = useState<string[]>([])
+  const [editDocs, setEditDocs] = useState<DocumentSummaryView[]>([])
+  const [editForm] = Form.useForm<UpdateDraftRevisionInput>()
+  const editProjVer = Form.useWatch('proj_ver', editForm) as string | undefined
   const [savingImplementation, setSavingImplementation] = useState(false)
   const [trialRunning, setTrialRunning] = useState(false)
   const [trial, setTrial] = useState<RevisionTrialResult | null>(null)
@@ -110,6 +138,69 @@ export default function BackendCaseDetails({
   const dirty = loaded.status === 'ready' && text !== loaded.data.baseline
   const readOnly = revision?.status === 'frozen' || revision?.testpoint_deleted === true
   const latestVersion = Math.max(point.latest_revision_ver, version)
+
+  useEffect(() => {
+    if (!editOpen || !editProjVer) return
+    const controller = new AbortController()
+    listProjectVersionDocuments(point.project_id, editProjVer, { signal: controller.signal })
+      .then((docs) => {
+        if (!controller.signal.aborted) setEditDocs(docs)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setEditDocs([])
+      })
+    return () => controller.abort()
+  }, [editOpen, editProjVer, point.project_id])
+
+  function openEditDraft() {
+    if (!revision || readOnly) return
+    setEditError('')
+    editForm.setFieldsValue({
+      name: revision.name,
+      description: revision.description,
+      proj_ver: revision.proj_ver,
+      requirements: revision.requirements ?? [],
+      spec: revision.spec ?? undefined,
+    })
+    setEditOpen(true)
+    void getLibraryProjectVersions(point.project_id)
+      .then(setEditVersions)
+      .catch(() => setEditVersions(revision.proj_ver ? [revision.proj_ver] : []))
+  }
+
+  async function submitEditDraft(values: UpdateDraftRevisionInput) {
+    if (!revision || readOnly || editSaving) return
+    setEditSaving(true)
+    setEditError('')
+    try {
+      const updated = await updateDraftRevision(
+        point.node_id,
+        revision.revision_ver,
+        {
+          name: values.name.trim(),
+          description: values.description?.trim() ?? '',
+          proj_ver: values.proj_ver || revision.proj_ver,
+          requirements: normalizeRequirementsForSubmit(values.requirements),
+          spec: normalizeSpecForSubmit(values.spec),
+        },
+        { actorId },
+      )
+      setLoaded((current) =>
+        current.status === 'ready'
+          ? { status: 'ready', data: { ...current.data, revision: updated } }
+          : current,
+      )
+      setEditOpen(false)
+      void message.success(`已更新草稿 r${updated.revision_ver}`)
+      await onChanged()
+    } catch (error: unknown) {
+      setEditError(errorText(error))
+    } finally {
+      setEditSaving(false)
+    }
+  }
+
+  const freezeWarnings = missingFreezeItems(revision)
 
   useEffect(() => {
     if (
@@ -572,6 +663,19 @@ export default function BackendCaseDetails({
                   </Button>
                 </span>
               </Tooltip>
+              <Tooltip title={readOnly ? '已冻结修订不可修改' : '编辑草稿要素'}>
+                <span className="backend-revision-action">
+                  <Button
+                    size="small"
+                    aria-label="编辑草稿要素"
+                    icon={<EditOutlined aria-hidden="true" />}
+                    disabled={busy || readOnly}
+                    onClick={openEditDraft}
+                  >
+                    <span className="backend-action-label">编辑要素</span>
+                  </Button>
+                </span>
+              </Tooltip>
               <Tooltip title="加入任务">
                 <span className="backend-revision-action">
                   <Button
@@ -639,6 +743,7 @@ export default function BackendCaseDetails({
         />
       </header>
       <div className="task-detail-scroll backend-library-detail-body">
+        <CaseSpecCard requirements={revision.requirements} spec={revision.spec} />
         {revision.description && <p className="case-description">{revision.description}</p>}
         {actionError && (
           <Alert
@@ -724,13 +829,72 @@ export default function BackendCaseDetails({
                 </strong>
                 <span>
                   {item.proj_ver} <RevisionBadge status={item.status} />
+                  <RequirementIdTags
+                    requirementIds={item.requirements?.map((ref) => ref.req_id)}
+                    category={item.spec?.category}
+                  />
                 </span>
-                <span>{item.description || '暂无描述'}</span>
+                <span>{item.description || item.spec?.expected || '暂无描述'}</span>
               </button>
             ))}
           </div>
         )}
       </Drawer>
+      <Modal
+        title={`编辑草稿要素 · r${version}`}
+        open={editOpen}
+        width={680}
+        forceRender
+        okText="保存修改"
+        cancelText="取消"
+        confirmLoading={editSaving}
+        closable={!editSaving}
+        maskClosable={!editSaving}
+        keyboard={!editSaving}
+        cancelButtonProps={{ disabled: editSaving }}
+        onCancel={() => {
+          if (!editSaving) setEditOpen(false)
+        }}
+        onOk={() => editForm.submit()}
+      >
+        {editError && (
+          <Alert
+            className="backend-library-form-notice"
+            type="error"
+            showIcon
+            title="保存草稿要素失败"
+            description={editError}
+          />
+        )}
+        <Form
+          form={editForm}
+          layout="vertical"
+          disabled={editSaving}
+          onFinish={(values) => void submitEditDraft(values)}
+        >
+          <Form.Item
+            name="proj_ver"
+            label="项目版本"
+            rules={[{ required: true, message: '请选择项目版本' }]}
+          >
+            <Select
+              aria-label="编辑项目版本"
+              options={editVersions.map((ver) => ({ value: ver, label: ver }))}
+            />
+          </Form.Item>
+          <Form.Item
+            name="name"
+            label="修订名称"
+            rules={[{ required: true, whitespace: true, message: '请填写名称' }]}
+          >
+            <Input maxLength={80} />
+          </Form.Item>
+          <Form.Item name="description" label="补充说明">
+            <Input.TextArea rows={2} />
+          </Form.Item>
+          <CaseSpecFormFields versionDocs={editDocs} disabled={editSaving} />
+        </Form>
+      </Modal>
       <Modal
         title="冻结修订"
         open={freezeOpen}
@@ -744,7 +908,16 @@ export default function BackendCaseDetails({
         onCancel={() => setFreezeOpen(false)}
         onOk={() => void freeze()}
       >
-        冻结 r{version} 后，其实现不可修改。后续修改需要新建修订。
+        <p>冻结 r{version} 后，其要素与实现均不可修改。后续修改需要新建修订。</p>
+        {freezeWarnings.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginTop: 10 }}
+            title="以下建议要素尚未填写（不阻断冻结，建议审改补齐）"
+            description={freezeWarnings.join('、')}
+          />
+        )}
       </Modal>
     </>
   )

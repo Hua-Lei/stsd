@@ -8,10 +8,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from stsd.library.domain.model import RevisionDetail
+from stsd.library.domain.model import (
+    RequirementRef,
+    RevisionDetail,
+    TestCaseSpec,
+)
 from stsd.shared.implementation import Implementation
 
 
@@ -34,6 +38,8 @@ class AddTestPoint:
     name: str
     proj_ver: str
     description: str = ''
+    requirements: Sequence[RequirementRef] = ()
+    spec: TestCaseSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,17 @@ class ReviseTestPoint:
     testpoint_id: str
     proj_ver: str
     revision_detail: RevisionDetail
+
+
+@dataclass(frozen=True)
+class UpdateDraftRevision:
+    '''原地更新草稿修订的名称、描述、需求关联、结构化规格（可选更新项目版本）。'''
+
+    actor_id: str
+    testpoint_id: str
+    revision_ver: int
+    revision_detail: RevisionDetail
+    proj_ver: str | None = None
 
 
 @dataclass(frozen=True)

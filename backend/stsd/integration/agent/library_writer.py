@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from stsd.agent.errors import ToolFailure
@@ -17,9 +17,11 @@ from stsd.library import (
     CreateSection,
     LibraryApp,
     LibraryError,
+    RequirementRef,
     ReviseTestPoint,
     RevisionDetail,
     SetImplementation,
+    TestCaseSpec,
 )
 from stsd.shared.implementation import InvalidImplementation, parse_implementation
 
@@ -58,8 +60,14 @@ class LibraryWriterAdapter(LibraryWriter):
         name: str,
         proj_ver: str,
         description: str,
+        requirements: Sequence[Mapping[str, Any]] = (),
+        spec: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
+            req_refs = tuple(
+                RequirementRef.from_dict(item) for item in requirements
+            )
+            parsed_spec = TestCaseSpec.from_dict(spec)
             testpoint = self._library.add_testpoint(
                 AddTestPoint(
                     actor_id=actor_id,
@@ -68,6 +76,8 @@ class LibraryWriterAdapter(LibraryWriter):
                     name=name,
                     proj_ver=proj_ver,
                     description=description,
+                    requirements=req_refs,
+                    spec=parsed_spec,
                 )
             )
         except LibraryError as exc:
@@ -84,15 +94,24 @@ class LibraryWriterAdapter(LibraryWriter):
         proj_ver: str,
         name: str,
         description: str,
+        requirements: Sequence[Mapping[str, Any]] = (),
+        spec: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
+            req_refs = tuple(
+                RequirementRef.from_dict(item) for item in requirements
+            )
+            parsed_spec = TestCaseSpec.from_dict(spec)
             detail = self._library.revise_testpoint(
                 ReviseTestPoint(
                     actor_id=actor_id,
                     testpoint_id=testpoint_id,
                     proj_ver=proj_ver,
                     revision_detail=RevisionDetail(
-                        name=name, description=description
+                        name=name,
+                        description=description,
+                        requirements=req_refs,
+                        spec=parsed_spec,
                     ),
                 )
             )

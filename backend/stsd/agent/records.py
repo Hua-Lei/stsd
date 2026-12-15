@@ -7,8 +7,9 @@ Agent 不引用 Access、用例库、Task 与结果系统的读模型；它自�
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from stsd.shared.implementation import Implementation
 
@@ -68,6 +69,8 @@ class SectionNode:
     latest_revision_ver: int | None = None
     latest_revision_status: str | None = None
     latest_frozen_revision_ver: int | None = None
+    requirement_ids: tuple[str, ...] = ()
+    category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,8 @@ class RevisionDetail:
     proj_ver: str
     status: str
     testpoint_deleted: bool
+    requirements: tuple[Mapping[str, Any], ...] = ()
+    spec: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)

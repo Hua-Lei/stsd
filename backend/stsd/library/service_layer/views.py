@@ -10,7 +10,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from stsd.library.domain.model import RevisionStatus
+from stsd.library.domain.model import (
+    RequirementRef,
+    RevisionStatus,
+    TestCaseCategory,
+    TestCaseSpec,
+)
 from stsd.shared.implementation import Implementation
 
 
@@ -35,6 +40,8 @@ class TestPointTreeNode:
     latest_revision_status: RevisionStatus
     latest_frozen_revision_ver: int | None
     created_at: datetime
+    requirement_ids: tuple[str, ...] = ()
+    category: TestCaseCategory | None = None
 
 
 TreeNode = SectionTreeNode | TestPointTreeNode
@@ -53,3 +60,5 @@ class TestPointDetail:
     testpoint_deleted: bool
     created_at: datetime
     created_by: str
+    requirements: tuple[RequirementRef, ...] = ()
+    spec: TestCaseSpec | None = None

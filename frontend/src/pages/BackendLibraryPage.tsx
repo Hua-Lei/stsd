@@ -37,13 +37,29 @@ import {
   getLibraryProject,
   getLibraryProjectVersions,
 } from '../features/library/api'
+import {
+  listProjectVersionDocuments,
+  type DocumentSummaryView,
+} from '../features/access/api'
 import type {
   FullLibraryTreeNode,
   LibraryProject,
+  RequirementRef,
+  TestCaseCategory,
+  TestCaseSpec,
   TestPointStatus,
   TestPointTreeNode,
   RevisionTrialResult,
 } from '../features/library/types'
+import {
+  CaseSpecFormFields,
+  RequirementIdTags,
+} from '../components/CaseSpecFields'
+import {
+  CATEGORY_OPTIONS,
+  normalizeRequirementsForSubmit,
+  normalizeSpecForSubmit,
+} from '../features/library/spec'
 import {
   loadCasePaths,
   loadCaseRunRecords,
@@ -65,6 +81,8 @@ interface CreateValues {
   sectionId: string
   projectVersion?: string
   description?: string
+  requirements?: RequirementRef[]
+  spec?: TestCaseSpec | null
 }
 
 interface DeletePlan {
@@ -160,6 +178,7 @@ export default function BackendLibraryPage({
   const [expandedIds, setExpandedIds] = useState<string[]>([])
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<TestPointStatus | 'all'>('all')
+  const [categoryFilter, setCategoryFilter] = useState<TestCaseCategory | 'all'>('all')
   const [sorted, setSorted] = useState(false)
   const [localCreateKind, setLocalCreateKind] = useState<CreateKind | null>(null)
   const createKind: CreateKind | null = createCaseOpen ? 'testpoint' : localCreateKind
@@ -167,6 +186,8 @@ export default function BackendLibraryPage({
   const [createError, setCreateError] = useState('')
   const [versions, setVersions] = useState<Load<string[]>>({ status: 'loading' })
   const [versionReload, setVersionReload] = useState(0)
+  const [createDocs, setCreateDocs] = useState<DocumentSummaryView[]>([])
+  const createProjVer = Form.useWatch('projectVersion', form) as string | undefined
   const [deletePlan, setDeletePlan] = useState<DeletePlan | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
@@ -271,6 +292,19 @@ export default function BackendLibraryPage({
     return () => controller.abort()
   }, [createKind, projectId, versionReload, form])
 
+  useEffect(() => {
+    if (createKind !== 'testpoint' || !createProjVer) return
+    const controller = new AbortController()
+    listProjectVersionDocuments(projectId, createProjVer, { signal: controller.signal })
+      .then((docs) => {
+        if (!controller.signal.aborted) setCreateDocs(docs)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCreateDocs([])
+      })
+    return () => controller.abort()
+  }, [createKind, projectId, createProjVer])
+
   // 进入页面或手动刷新时重新读取；离开页面后停止未完成的请求。
   useEffect(() => {
     const controller = new AbortController()
@@ -320,10 +354,14 @@ export default function BackendLibraryPage({
           ancestorMatches ||
           node.name.toLowerCase().includes(term) ||
           (node.node_type === 'testpoint' &&
-            paths[node.node_id]?.some((path) => path.toLowerCase().includes(term)))
+            (paths[node.node_id]?.some((path) => path.toLowerCase().includes(term)) ||
+              node.requirement_ids?.some((reqId) => reqId.toLowerCase().includes(term))))
         if (node.node_type === 'section') {
           const children = filter(node.children, matches)
-          if (children.length || (matches && status === 'all' && runFilter === 'all'))
+          if (
+            children.length ||
+            (matches && status === 'all' && runFilter === 'all' && categoryFilter === 'all')
+          )
             result.push({
               key: node.node_id,
               title: node.name,
@@ -333,6 +371,7 @@ export default function BackendLibraryPage({
         } else if (
           matches &&
           (status === 'all' || node.latest_revision_status === status) &&
+          (categoryFilter === 'all' || node.category === categoryFilter) &&
           (runFilter === 'all' || caseRunStatus(node.node_id) === runFilter)
         ) {
           result.push({
@@ -348,10 +387,11 @@ export default function BackendLibraryPage({
         : result
     }
     return filter(library.status === 'ready' ? library.data.tree : [])
-  }, [library, query, status, sorted, paths, runFilter, caseRunStatus])
+  }, [library, query, status, categoryFilter, sorted, paths, runFilter, caseRunStatus])
   const visibleIds = visibleCaseIds(visible)
   const visibleIdsWithFolders = visibleNodeIds(visible)
-  const filtering = !!query.trim() || status !== 'all' || runFilter !== 'all'
+  const filtering =
+    !!query.trim() || status !== 'all' || categoryFilter !== 'all' || runFilter !== 'all'
   const folders = useMemo(
     () => sectionOptions(library.status === 'ready' ? library.data.tree : []),
     [library],
@@ -489,6 +529,8 @@ export default function BackendLibraryPage({
             name: values.name.trim(),
             proj_ver: values.projectVersion,
             description: values.description?.trim() ?? '',
+            requirements: normalizeRequirementsForSubmit(values.requirements),
+            spec: normalizeSpecForSubmit(values.spec),
           },
           options,
         )
@@ -559,8 +601,8 @@ export default function BackendLibraryPage({
             <Input
               size="small"
               className="backend-library-search"
-              aria-label="搜索名称或请求路径"
-              placeholder="搜索名称或请求路径"
+              aria-label="搜索名称、路径或需求编号"
+              placeholder="搜索名称、路径或需求编号"
               allowClear
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -579,6 +621,16 @@ export default function BackendLibraryPage({
                 { value: 'draft', label: '修订中' },
                 { value: 'frozen', label: '已冻结' },
               ]}
+            />
+            <Select
+              size="small"
+              className="backend-library-category-filter"
+              popupMatchSelectWidth={130}
+              labelRender={({ value, label }) => (value === 'all' ? '全部分类' : label)}
+              aria-label="场景分类筛选"
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              options={[{ value: 'all', label: '全部场景分类' }, ...CATEGORY_OPTIONS]}
             />
             <Select
               size="small"
@@ -776,6 +828,10 @@ export default function BackendLibraryPage({
                         </Tooltip>
                         {node.node_type === 'testpoint' && (
                           <>
+                            <RequirementIdTags
+                              requirementIds={node.requirement_ids}
+                              category={node.category}
+                            />
                             <RevisionBadge status={node.latest_revision_status} />
                             <Tooltip
                               title={
@@ -949,6 +1005,7 @@ export default function BackendLibraryPage({
       <Modal
         open={createKind !== null}
         title={createKind === 'section' ? '新建目录' : '新建用例'}
+        width={createKind === 'testpoint' ? 680 : 520}
         forceRender
         okText="创建"
         cancelText="取消"
@@ -1059,9 +1116,10 @@ export default function BackendLibraryPage({
                   title="当前项目暂无版本，请先创建项目版本。"
                 />
               )}
-              <Form.Item name="description" label="用例描述">
-                <Input.TextArea rows={3} />
+              <Form.Item name="description" label="补充说明">
+                <Input.TextArea rows={2} />
               </Form.Item>
+              <CaseSpecFormFields versionDocs={createDocs} disabled={saving} />
             </>
           )}
         </Form>

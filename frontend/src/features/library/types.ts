@@ -1,5 +1,24 @@
 /** 用例库接口的数据类型，本地演示数据类型位于 src/types/library.ts。 */
 export type TestPointStatus = 'frozen' | 'draft'
+export type TestCaseCategory = 'normal' | 'boundary' | 'permission' | 'exception' | 'other'
+export type TestCasePriority = 'P0' | 'P1' | 'P2' | 'P3'
+
+export interface RequirementRef {
+  req_id: string
+  doc_id?: string | null
+  title?: string
+  excerpt?: string
+}
+
+export interface TestCaseSpec {
+  category?: TestCaseCategory | null
+  priority?: TestCasePriority | null
+  endpoint?: string
+  preconditions?: string
+  request_params?: string
+  expected?: string
+  cleanup?: string
+}
 
 export interface LibraryProject {
   project_id: string
@@ -22,6 +41,8 @@ export interface TestPointTreeNode extends Omit<SectionTreeNode, 'node_type'> {
   latest_revision_ver: number
   latest_revision_status: TestPointStatus
   latest_frozen_revision_ver: number | null
+  requirement_ids?: string[]
+  category?: TestCaseCategory | null
 }
 
 export type LibraryTreeNode = SectionTreeNode | TestPointTreeNode
@@ -31,12 +52,24 @@ export interface CreateTestPointInput {
   name: string
   proj_ver: string
   description?: string
+  requirements?: RequirementRef[]
+  spec?: TestCaseSpec | null
 }
 
 export interface CreateRevisionInput {
   proj_ver: string
   name: string
   description: string
+  requirements?: RequirementRef[]
+  spec?: TestCaseSpec | null
+}
+
+export interface UpdateDraftRevisionInput {
+  name: string
+  description: string
+  proj_ver?: string | null
+  requirements?: RequirementRef[]
+  spec?: TestCaseSpec | null
 }
 
 export interface ImplementationDraft {
@@ -79,4 +112,6 @@ export interface TestPointRevision {
   testpoint_deleted: boolean
   created_at: string
   created_by: string
+  requirements?: RequirementRef[]
+  spec?: TestCaseSpec | null
 }

@@ -49,6 +49,7 @@ SYSTEM_PROMPT = '''\
 职责边界：
 - 只读工具（项目版本、文档目录与单文档、OpenAPI 接口目录与单接口定义、用例树、测试点与实现、运行记录，以及可用时的 run_trial）直接执行，结果会作为工具消息返回给你。
 - 看版本文档先调用 list_version_docs 拿目录；说明性文档用 get_version_doc(proj_ver, doc_id) 读取全文；接口文档用 list_openapi_endpoints 浏览/过滤，再用 get_openapi_endpoint 获取完整参数、请求/响应体与鉴权定义，不要凭空猜测路径或字段名。
+- 规划或修订测试点（add_testpoint、revise_testpoint）时，应同步填写 requirements 需求关联（含需求编号 req_id、文档 doc_id、标题 title 与关键原文摘录 excerpt）和 spec 结构化要素（场景分类 category：normal/boundary/permission/exception/other、优先级 priority、目标接口 endpoint、前置条件 preconditions、请求参数 request_params、期望与判据 expected、清理策略 cleanup），覆盖正常、边界与权限场景。
 - 写工具（create_section、add_testpoint、revise_testpoint、set_implementation、create_task、add_task_items）不会立即执行：系统把它们拦截成待审批操作，用户同意后才写入用例库。不要声称已经写入，要告诉用户等待审批。
 - create_task 在指定项目版本下创建草稿任务，回执里给出 task_id；add_task_items 把测试点加入这个草稿任务，items 的每一项都必须给出已冻结修订的 revision_ver（修订钉选），不能引用草稿修订。
 - project_id 由系统绑定在当前会话上，不要猜测、也不要引用其他项目的标识；引用实体时使用工具返回的真实 ID，不确定就先读。
@@ -524,17 +525,22 @@ def render_revision(detail: RevisionDetail) -> str:
         if detail.implementation is not None
         else '（无实现）'
     )
-    return '\n'.join(
-        [
-            f'- testpoint_id: {detail.testpoint_id}',
-            f'- 修订: v{detail.revision_ver}',
-            f'- 名称: {detail.name}',
-            f'- 描述: {detail.description}',
-            f'- 项目版本: {detail.proj_ver}',
-            f'- 状态: {detail.status}',
-            f'- 实现声明: {implementation}',
-        ]
-    )
+    lines = [
+        f'- testpoint_id: {detail.testpoint_id}',
+        f'- 修订: v{detail.revision_ver}',
+        f'- 名称: {detail.name}',
+        f'- 描述: {detail.description}',
+        f'- 项目版本: {detail.proj_ver}',
+        f'- 状态: {detail.status}',
+    ]
+    if detail.requirements:
+        lines.append(
+            f'- 需求关联: {_json_for_prompt([dict(item) for item in detail.requirements])}'
+        )
+    if detail.spec:
+        lines.append(f'- 结构化规格: {_json_for_prompt(dict(detail.spec))}')
+    lines.append(f'- 实现声明: {implementation}')
+    return '\n'.join(lines)
 
 
 def render_implementation_files(

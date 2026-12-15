@@ -13,8 +13,11 @@ from stsd.api.schemas import (
     ERROR_RESPONSES,
     AddTestPointRequest,
     CreateSectionRequest,
+    RequirementRefRequest,
     ReviseTestPointRequest,
     SetImplementationRequest,
+    TestCaseSpecRequest,
+    UpdateDraftRevisionRequest,
 )
 from stsd.library import (
     AddTestPoint,
@@ -26,19 +29,51 @@ from stsd.library import (
     GetTestPointDetail,
     GetTestPointLatestRevision,
     ListTestPointRevisions,
+    RequirementRef,
     ReviseTestPoint,
     RevisionDetail,
     SectionTreeNode,
     SetImplementation,
+    TestCaseSpec,
     TestPointDetail,
     TestPointTreeNode,
     TreeNode,
+    UpdateDraftRevision,
 )
 from stsd.shared.implementation import InvalidImplementation, parse_implementation
 
 router = APIRouter(
     prefix='/api', tags=['library'], responses=ERROR_RESPONSES
 )
+
+
+def _requirements(
+    items: list[RequirementRefRequest],
+) -> tuple[RequirementRef, ...]:
+    return tuple(
+        RequirementRef(
+            req_id=item.req_id,
+            doc_id=item.doc_id,
+            title=item.title,
+            excerpt=item.excerpt,
+        )
+        for item in items
+    )
+
+
+def _spec(payload: TestCaseSpecRequest | None) -> TestCaseSpec | None:
+    if payload is None:
+        return None
+    spec = TestCaseSpec(
+        category=payload.category,
+        priority=payload.priority,
+        endpoint=payload.endpoint,
+        preconditions=payload.preconditions,
+        request_params=payload.request_params,
+        expected=payload.expected,
+        cleanup=payload.cleanup,
+    )
+    return None if spec.is_empty else spec
 
 
 def _detail_payload(detail: TestPointDetail) -> dict[str, Any]:
@@ -49,6 +84,8 @@ def _detail_payload(detail: TestPointDetail) -> dict[str, Any]:
     payload['implementation'] = (
         None if implementation is None else implementation.to_dict()
     )
+    payload['requirements'] = [ref.to_dict() for ref in detail.requirements]
+    payload['spec'] = None if detail.spec is None else detail.spec.to_dict()
     return payload
 
 
@@ -101,6 +138,8 @@ def add_testpoint(
             name=payload.name,
             proj_ver=payload.proj_ver,
             description=payload.description,
+            requirements=_requirements(payload.requirements),
+            spec=_spec(payload.spec),
         )
     )
 
@@ -131,7 +170,39 @@ def revise_testpoint(
                 testpoint_id=testpoint_id,
                 proj_ver=payload.proj_ver,
                 revision_detail=RevisionDetail(
-                    name=payload.name, description=payload.description
+                    name=payload.name,
+                    description=payload.description,
+                    requirements=_requirements(payload.requirements),
+                    spec=_spec(payload.spec),
+                ),
+            )
+        )
+    )
+
+
+@router.put(
+    '/library/testpoints/{testpoint_id}/revisions/{revision_ver}',
+)
+def update_draft_revision(
+    testpoint_id: str,
+    revision_ver: int,
+    payload: UpdateDraftRevisionRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> dict[str, Any]:
+    '''原地更新草稿修订；已冻结修订返回 409 REVISION_FROZEN。'''
+    return _detail_payload(
+        context.library.update_draft_revision(
+            UpdateDraftRevision(
+                actor_id=actor,
+                testpoint_id=testpoint_id,
+                revision_ver=revision_ver,
+                proj_ver=payload.proj_ver,
+                revision_detail=RevisionDetail(
+                    name=payload.name,
+                    description=payload.description,
+                    requirements=_requirements(payload.requirements),
+                    spec=_spec(payload.spec),
                 ),
             )
         )

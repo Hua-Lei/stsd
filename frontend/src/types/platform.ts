@@ -67,6 +67,8 @@ export interface DemoRun {
   status: 'running' | 'done'
   executionStatus?: 'pending' | 'running' | 'done' | 'failed'
   targetBaseUrl?: string
+  envName?: string
+  targetVersion?: string
   results: RunItem[]
   counts?: {
     total?: number

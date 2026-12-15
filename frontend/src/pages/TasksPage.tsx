@@ -936,7 +936,13 @@ export default function TasksPage({
                         {
                           key: 'target',
                           label: '执行目标',
-                          children: run.targetBaseUrl || project.baseUrl || '—',
+                          children: [
+                            run.envName,
+                            run.targetVersion,
+                            run.targetBaseUrl || project.baseUrl,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || '—',
                         },
                       ]}
                     />
@@ -1071,7 +1077,13 @@ export default function TasksPage({
                                 {
                                   key: 'target',
                                   label: '执行目标',
-                                  children: run.targetBaseUrl || project.baseUrl || '—',
+                                  children: [
+                                    run.envName,
+                                    run.targetVersion,
+                                    run.targetBaseUrl || project.baseUrl,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ') || '—',
                                 },
                                 {
                                   key: 'checks',

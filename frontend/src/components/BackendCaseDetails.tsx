@@ -8,6 +8,7 @@ import {
   Empty,
   Modal,
   Popover,
+  Select,
   Spin,
   Tooltip,
 } from 'antd'
@@ -41,7 +42,7 @@ import type {
   RevisionTrialResult,
 } from '../features/library/types'
 import { RevisionBadge } from './StatusMark'
-import { listProjectMembers } from '../features/access/api'
+import { listProjectEnvironments, listProjectMembers } from '../features/access/api'
 
 const PytestImplementationEditor = lazy(() => import('./PytestImplementationEditor'))
 type Load<T> =
@@ -92,6 +93,10 @@ export default function BackendCaseDetails({
   const [savingImplementation, setSavingImplementation] = useState(false)
   const [trialRunning, setTrialRunning] = useState(false)
   const [trial, setTrial] = useState<RevisionTrialResult | null>(null)
+  const [trialEnvironments, setTrialEnvironments] = useState<
+    { id: string; name: string; target_version: string; allow_trial: boolean }[]
+  >([])
+  const [trialEnvId, setTrialEnvId] = useState('')
   const [revisionInfoOpen, setRevisionInfoOpen] = useState(false)
   const [creatorNames, setCreatorNames] = useState<Load<Record<string, string>>>({
     status: 'loading',
@@ -297,7 +302,12 @@ export default function BackendCaseDetails({
     onTrialStarted(point.node_id)
     let outcome: RevisionTrialResult | undefined
     try {
-      const result = await trialRevision(point.node_id, version, { actorId })
+      const result = await trialRevision(
+        point.node_id,
+        version,
+        { actorId },
+        trialEnvId || undefined,
+      )
       if (result.testpoint_id !== point.node_id || result.revision_ver !== version)
         throw new Error('试跑结果与当前修订不一致。')
       outcome = result
@@ -310,7 +320,28 @@ export default function BackendCaseDetails({
       setTrialRunning(false)
       onTrialFinished(point.node_id, outcome)
     }
-  }, [revision, dirty, point.node_id, version, actorId, onTrialStarted, onTrialFinished])
+  }, [revision, dirty, point.node_id, point.project_id, version, actorId, trialEnvId, onTrialStarted, onTrialFinished])
+
+  useEffect(() => {
+    let cancelled = false
+    void listProjectEnvironments(point.project_id)
+      .then((view) => {
+        if (cancelled) return
+        const options = view.environments.filter((env) => env.allow_trial)
+        setTrialEnvironments(options)
+        const preferred =
+          options.find((env) => env.id === view.default_env_id)?.id ?? options[0]?.id ?? ''
+        setTrialEnvId((current) =>
+          current && options.some((env) => env.id === current) ? current : preferred,
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setTrialEnvironments([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [point.project_id])
 
   useEffect(() => {
     if (!trialRequest || loaded.status !== 'ready' || handledTrialRequest.current === trialRequest)
@@ -494,6 +525,25 @@ export default function BackendCaseDetails({
                   </Button>
                 </span>
               </Tooltip>
+              {trialEnvironments.length > 0 && (
+                <Select
+                  size="small"
+                  aria-label="试跑环境"
+                  className="backend-trial-env"
+                  style={{ minWidth: 120 }}
+                  disabled={busy || trialRunning}
+                  value={trialEnvId || undefined}
+                  allowClear
+                  placeholder="默认环境"
+                  options={trialEnvironments.map((env) => ({
+                    value: env.id,
+                    label: env.target_version
+                      ? `${env.name || env.id} · ${env.target_version}`
+                      : env.name || env.id,
+                  }))}
+                  onChange={(value) => setTrialEnvId(value ?? '')}
+                />
+              )}
               <Tooltip title="试跑">
                 <span className="backend-revision-action">
                   <Button

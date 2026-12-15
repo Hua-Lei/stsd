@@ -614,7 +614,7 @@ export default function App() {
       }
       void (async () => {
         try {
-          const result = await createTask(project.id, version, name)
+          const result = await createTask(project.id, version, name, values.envId)
           addLocalTask(result.task_id, name, version)
           setTargetId(result.task_id)
           navigate('tasks')

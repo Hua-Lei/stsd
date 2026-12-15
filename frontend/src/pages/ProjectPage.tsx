@@ -24,6 +24,7 @@ import {
   FileTextOutlined,
   PlusOutlined,
   SearchOutlined,
+  SettingOutlined,
   TeamOutlined,
   UpOutlined,
   UploadOutlined,
@@ -31,7 +32,7 @@ import {
   UserDeleteOutlined,
 } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
-import ProjectHooksFields from '../components/ProjectHooksFields'
+import EnvironmentManager from '../components/EnvironmentManager'
 import RatioRing from '../components/RatioRing'
 import type {
   DemoRun,
@@ -46,6 +47,7 @@ import {
   addProjectMember,
   listProjectMembers,
   removeProjectMember,
+  type ProjectEnvironmentsView,
   type ProjectMemberView,
 } from '../features/access/api'
 import { ApiError } from '../api/http'
@@ -63,11 +65,6 @@ import {
   updateBackendProject,
   versionFromBackend,
 } from '../features/access/projects'
-import {
-  buildProjectHooks,
-  projectHooksFormValues,
-  type HookFormValues,
-} from '../features/access/hooks'
 function emptyOpenapi(projectName: string, version: string): JsonObject {
   return {
     openapi: '3.0.3',
@@ -147,6 +144,7 @@ export default function ProjectPage({
     [query, setQuery] = useState(''),
     [method, setMethod] = useState('全部方法'),
     [edit, setEdit] = useState(false),
+    [envManagerOpen, setEnvManagerOpen] = useState(false),
     [newVersion, setNewVersion] = useState(false),
     [docBusy, setDocBusy] = useState(false),
     [deleteBusy, setDeleteBusy] = useState(false),
@@ -347,6 +345,16 @@ export default function ProjectPage({
       latest?.counts?.passed ?? latest?.results.filter((r) => r.status === 'passed').length ?? 0,
     total = latest?.counts?.total ?? latest?.results.length ?? 0,
     percent = total ? Math.round((passed / total) * 100) : 0
+  function applyEnvironments(view: ProjectEnvironmentsView) {
+    const environments = view.environments.map((env) => ({ ...env }))
+    const defaultEnv =
+      environments.find((env) => env.id === view.default_env_id) ?? environments[0]
+    onChange({
+      ...project,
+      baseUrl: defaultEnv?.base_url ?? '',
+      webConfig: { default_env_id: view.default_env_id, environments },
+    })
+  }
   function confirmDeleteProject() {
     modal.confirm({
       title: `删除项目「${project.name}」？`,
@@ -465,17 +473,25 @@ export default function ProjectPage({
               icon={<EditOutlined aria-hidden="true" />}
               onClick={() => {
                 form.resetFields()
-                form.setFieldsValue({
-                  name: project.name,
-                  baseUrl: project.baseUrl,
-                  hooks: projectHooksFormValues(project.webConfig),
-                })
+                form.setFieldsValue(
+                  backend
+                    ? { name: project.name }
+                    : { name: project.name, baseUrl: project.baseUrl },
+                )
                 setSelectedDocs([])
                 setEdit(true)
               }}
             >
               修改项目
             </Button>
+            {backend && (
+              <Button
+                icon={<SettingOutlined aria-hidden="true" />}
+                onClick={() => setEnvManagerOpen(true)}
+              >
+                环境配置
+              </Button>
+            )}
             <Button icon={<UserAddOutlined aria-hidden="true" />} onClick={openAddMember}>
               添加成员
             </Button>
@@ -806,6 +822,16 @@ export default function ProjectPage({
           </Empty>
         </section>
       )}
+      {backend && (
+        <EnvironmentManager
+          open={envManagerOpen}
+          projectId={project.id}
+          projectName={project.name}
+          actorId={actorId}
+          onClose={() => setEnvManagerOpen(false)}
+          onChanged={applyEnvironments}
+        />
+      )}
       <Modal
         title="修改项目"
         open={edit}
@@ -824,14 +850,12 @@ export default function ProjectPage({
             requirements,
             requirementsName,
             openapi,
-            hooks,
           }: {
             name: string
-            baseUrl: string
+            baseUrl?: string
             requirements?: string
             requirementsName?: string
             openapi?: string
-            hooks?: { before?: HookFormValues; after?: HookFormValues }
           }) => {
             const nextName = name.trim()
             const requirementText = requirements?.trim()
@@ -849,21 +873,13 @@ export default function ProjectPage({
             try {
               if (backend) {
                 // 后端版本的文档由 VersionDocumentsManager 按 doc_id 独立管理，
-                // 这里只保存项目元数据。
-                onChange(
-                  await updateBackendProject(
-                    project,
-                    nextName,
-                    baseUrl,
-                    actorId,
-                    buildProjectHooks(hooks?.before, hooks?.after),
-                  ),
-                )
+                // 环境地址与钩子统一在“环境配置”里维护，这里只保存项目名称。
+                onChange(await updateBackendProject(project, nextName, undefined, actorId))
               } else {
                 onChange({
                   ...project,
                   name: nextName,
-                  baseUrl,
+                  baseUrl: baseUrl ?? project.baseUrl,
                   versions:
                     modalVersion && (requirementText || parsedOpenapi)
                       ? project.versions.map((version) =>
@@ -908,17 +924,23 @@ export default function ProjectPage({
           >
             <Input maxLength={60} />
           </Form.Item>
-          <Form.Item
-            name="baseUrl"
-            label="被测服务地址"
-            rules={[
-              { required: true, message: '请输入地址' },
-              { type: 'url', message: '请输入完整的 http 或 https 地址' },
-            ]}
-          >
-            <Input />
-          </Form.Item>
-          {backend && <ProjectHooksFields form={form} />}
+          {!backend && (
+            <Form.Item
+              name="baseUrl"
+              label="被测服务地址"
+              rules={[
+                { required: true, message: '请输入地址' },
+                { type: 'url', message: '请输入完整的 http 或 https 地址' },
+              ]}
+            >
+              <Input />
+            </Form.Item>
+          )}
+          {backend && (
+            <p className="muted">
+              被测地址、身份变量与执行钩子请在“环境配置”中按环境维护。
+            </p>
+          )}
           {modalVersion && backend && (
             <VersionDocumentsManager
               project={project}

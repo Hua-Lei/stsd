@@ -59,6 +59,8 @@ export function toDemoRunSummary(summary: RunSummary): DemoRun {
     executionStatus: 'done',
     counts: summary.counts,
     targetBaseUrl: summary.target_base_url ?? '',
+    envName: summary.env_name ?? '',
+    targetVersion: summary.target_version ?? '',
     results: [],
   }
 }
@@ -74,6 +76,8 @@ export function toDemoRun(view: RunView): DemoRun {
     executionStatus: 'done',
     counts: view.counts,
     targetBaseUrl: view.target_base_url ?? '',
+    envName: view.env_name ?? '',
+    targetVersion: view.target_version ?? '',
     results: view.results.map((result) => ({
       id: result.testpoint_id,
       name: result.testpoint_name || result.testpoint_id,

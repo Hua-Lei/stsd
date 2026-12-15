@@ -223,48 +223,29 @@ export async function deleteBackendProject(projectId: string, actorId: string): 
 export async function updateBackendProject(
   project: ProjectWorkspace,
   name: string,
-  baseUrl: string,
+  baseUrl: string | undefined,
   actorId: string,
   hooks?: ProjectHooks | null,
 ): Promise<ProjectWorkspace> {
-  const webConfig: Record<string, unknown> = JSON.parse(
-    JSON.stringify(project.webConfig ?? { environments: [], default_env_id: '' }),
-  ) as Record<string, unknown>
-  const environments = environmentList(webConfig)
-  if (!environments.length) {
-    environments.push({
-      id: 'default',
-      name: '默认环境',
-      target_version: '',
-      base_url: baseUrl,
-      variables: {},
-      hooks: {},
-      allow_trial: true,
-    })
-    webConfig.default_env_id = 'default'
-  } else {
-    const env = defaultEnvironment(webConfig) ?? environments[0]
-    env.base_url = baseUrl
-    if (hooks !== undefined) {
-      if (hooks) env.hooks = hooks
-      else delete env.hooks
-    }
-  }
-  webConfig.environments = environments
-  const view = await updateProject(
-    project.id,
-    {
-      name,
-      web_config: webConfig,
-    },
-    actorId,
-  )
+  const configChanged = baseUrl !== undefined || hooks !== undefined
+  const view = configChanged
+    ? await updateProject(
+        project.id,
+        {
+          name,
+          web_config: buildUpdatedWebConfig(project, baseUrl, hooks),
+        },
+        actorId,
+      )
+    : await updateProject(project.id, { name }, actorId)
   const updatedEnv = defaultEnvironment(view.web_config)
   return {
     ...project,
     name: view.name,
     baseUrl:
-      typeof updatedEnv?.base_url === 'string' ? updatedEnv.base_url : baseUrl,
+      typeof updatedEnv?.base_url === 'string'
+        ? updatedEnv.base_url
+        : (baseUrl ?? project.baseUrl),
     webConfig: { ...view.web_config },
     library: {
       ...project.library,
@@ -275,6 +256,38 @@ export async function updateBackendProject(
       },
     },
   }
+}
+
+function buildUpdatedWebConfig(
+  project: ProjectWorkspace,
+  baseUrl: string | undefined,
+  hooks: ProjectHooks | null | undefined,
+): Record<string, unknown> {
+  const webConfig: Record<string, unknown> = JSON.parse(
+    JSON.stringify(project.webConfig ?? { environments: [], default_env_id: '' }),
+  ) as Record<string, unknown>
+  const environments = environmentList(webConfig)
+  if (!environments.length) {
+    environments.push({
+      id: 'default',
+      name: '默认环境',
+      target_version: '',
+      base_url: baseUrl ?? project.baseUrl,
+      variables: {},
+      hooks: {},
+      allow_trial: true,
+    })
+    webConfig.default_env_id = 'default'
+  } else {
+    const env = defaultEnvironment(webConfig) ?? environments[0]
+    if (baseUrl !== undefined) env.base_url = baseUrl
+    if (hooks !== undefined) {
+      if (hooks) env.hooks = hooks
+      else delete env.hooks
+    }
+  }
+  webConfig.environments = environments
+  return webConfig
 }
 
 export async function addBackendProjectVersion(

@@ -44,13 +44,30 @@ export function createTask(
   projectId: string,
   projectVersion: string,
   title?: string,
+  envId?: string,
   options: RequestOptions = {},
 ): Promise<CreateTaskResult> {
   return request<CreateTaskResult>(tasksPath(projectId), {
     ...options,
     method: 'POST',
-    body: { project_version: projectVersion, title },
+    body: {
+      project_version: projectVersion,
+      title,
+      ...(envId ? { env_id: envId } : {}),
+    },
   })
+}
+
+export function setTaskEnvironment(
+  projectId: string,
+  taskId: string,
+  envId: string | null,
+  options: RequestOptions = {},
+): Promise<{ task_id: string; env_id: string | null; rev: number }> {
+  return request<{ task_id: string; env_id: string | null; rev: number }>(
+    `${taskPath(projectId, taskId)}/environment`,
+    { ...options, method: 'PUT', body: { env_id: envId } },
+  )
 }
 
 export function renameTask(

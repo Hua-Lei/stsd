@@ -690,7 +690,12 @@ export default function TasksPage({
       render: (id: string) => <code title={id}>{id.length > 14 ? `${id.slice(0, 12)}…` : id}</code>,
     },
     { title: '所属任务', dataIndex: 'taskName', width: 200 },
-    { title: '记录时间', dataIndex: 'createdAt', width: 170 },
+    {
+      title: '记录时间',
+      dataIndex: 'createdAt',
+      width: 170,
+      render: (value: string) => formatDateTime(value),
+    },
     {
       title: '总数',
       width: 60,
@@ -1086,7 +1091,7 @@ export default function TasksPage({
                       .map((r) => (
                         <button key={r.id} onClick={() => showRun(r.id)}>
                           <strong>{r.id}</strong>
-                          <span>{r.createdAt}</span>
+                          <span>{formatDateTime(r.createdAt)}</span>
                           <Tag
                             color={
                               r.status === 'running'
@@ -1181,7 +1186,11 @@ export default function TasksPage({
                       size="small"
                       items={[
                         { key: 'version', label: '项目版本', children: run.projectVersion },
-                        { key: 'time', label: '执行时间', children: run.createdAt },
+                        {
+                          key: 'time',
+                          label: '执行时间',
+                          children: formatDateTime(run.createdAt),
+                        },
                         {
                           key: 'status',
                           label: '执行状态',

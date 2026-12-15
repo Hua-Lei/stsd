@@ -52,6 +52,8 @@ def render(
         )
     if view.category == "product_defect":
         blocks.append(_defect_report(view))
+    if view.category == "product_defect" and view.verifications:
+        blocks.append(_verifications(view))
     blocks.append(_evidence(view, snapshot, traces))
     blocks.append(_export_info(view, exported_at, mode))
     return "\n\n".join(blocks).rstrip() + "\n"
@@ -233,6 +235,46 @@ def _defect_report(view: AnalysisView) -> str:
         "",
         "完整执行证据见下一节。",
     ]
+    return "\n".join(lines)
+
+
+_CONCLUSION_LABELS = {
+    "fixed": "已修复（复测通过）",
+    "still_failing": "仍失败（复测未通过）",
+    "inconclusive": "无法判定（复测未运行）",
+}
+
+
+def _verifications(view: AnalysisView) -> str:
+    lines = [
+        "## 回归验证记录",
+        "",
+        "| 验证 Run | 项目版本 | 环境 | 目标版本 | 目标地址 | 复测修订 "
+        "| 复测结果 | 结论 | 备注 | 验证人 | 验证时间 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for item in view.verifications:
+        if item.verify_revision_ver != view.revision_ver:
+            revision = (
+                f"r{view.revision_ver} → r{item.verify_revision_ver}"
+                "（用例已重审变更）"
+            )
+        else:
+            revision = f"r{item.verify_revision_ver}"
+        values = (
+            f"`{item.verify_run_id}`",
+            item.verify_project_version or "—",
+            item.verify_env_name or "—",
+            item.verify_target_version or "—",
+            item.verify_target_base_url or "—",
+            revision,
+            item.verify_result_status or "—",
+            _CONCLUSION_LABELS.get(item.conclusion, item.conclusion),
+            item.note or "—",
+            item.verified_by or "—",
+            item.verified_at or "—",
+        )
+        lines.append("| " + " | ".join(_cell(value) for value in values) + " |")
     return "\n".join(lines)
 
 

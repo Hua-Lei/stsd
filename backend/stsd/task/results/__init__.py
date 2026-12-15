@@ -5,7 +5,13 @@
 """
 
 from .app import ResultsApp, build_results_app
-from .command import GetRevisionTraces, GetRun, ListRuns, RecordTaskResults
+from .command import (
+    CompareRuns,
+    GetRevisionTraces,
+    GetRun,
+    ListRuns,
+    RecordTaskResults,
+)
 from .domain.errors import (
     InvalidArgument,
     InvalidEvent,
@@ -14,6 +20,7 @@ from .domain.errors import (
 )
 from .domain.model import ResultStatus, RevisionResultRecord, RunRecord
 from .service_layer.service import (
+    compare_runs,
     get_revision_traces,
     get_run,
     list_runs,
@@ -24,7 +31,11 @@ from .service_layer.unit_of_work import (
     SqlAlchemyUnitOfWork,
 )
 from .service_layer.views import (
+    CheckDiffView,
     RevisionResultView,
+    RunComparisonItemView,
+    RunComparisonSummary,
+    RunComparisonView,
     RunSummary,
     RunView,
 )
@@ -32,6 +43,8 @@ from .subscriber import ResultRecordingSubscriber
 
 __all__ = [
     "AbstractUnitOfWork",
+    "CheckDiffView",
+    "CompareRuns",
     "GetRevisionTraces",
     "GetRun",
     "InvalidArgument",
@@ -44,12 +57,16 @@ __all__ = [
     "ResultsApp",
     "RevisionResultRecord",
     "RevisionResultView",
+    "RunComparisonItemView",
+    "RunComparisonSummary",
+    "RunComparisonView",
     "RunNotFound",
     "RunRecord",
     "RunSummary",
     "RunView",
     "SqlAlchemyUnitOfWork",
     "build_results_app",
+    "compare_runs",
     "get_revision_traces",
     "get_run",
     "list_runs",

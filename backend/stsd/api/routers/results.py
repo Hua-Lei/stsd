@@ -9,9 +9,11 @@ from fastapi import APIRouter, Query
 from stsd.api.deps import ContextDep
 from stsd.api.schemas import ERROR_RESPONSES
 from stsd.task.results import (
+    CompareRuns,
     GetRevisionTraces,
     GetRun,
     ListRuns,
+    RunComparisonView,
     RunSummary,
     RunView,
 )
@@ -29,6 +31,21 @@ def list_runs(
 ) -> list[RunSummary]:
     return context.task.results.list_runs(
         ListRuns(task_id=task_id, limit=limit)
+    )
+
+
+@router.get('/results/compare')
+def compare_runs(
+    context: ContextDep,
+    base_run_id: str = Query(...),
+    target_run_id: str = Query(...),
+) -> RunComparisonView:
+    '''按 testpoint_id 对齐两次执行并返回差异。'''
+
+    return context.task.results.compare_runs(
+        CompareRuns(
+            base_run_id=base_run_id, target_run_id=target_run_id
+        )
     )
 
 

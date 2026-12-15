@@ -41,6 +41,7 @@ import {
   lockTask,
   removeTaskItems,
   renameTask,
+  setTaskEnvironment,
 } from './features/task/api'
 import {
   loadProjectRuns,
@@ -385,6 +386,23 @@ export default function App() {
       void message.success('任务已锁定')
     } catch (error) {
       void message.error(error instanceof Error ? error.message : '任务锁定失败')
+    }
+  }
+  async function setProjectTaskEnvironment(taskId: string, envId: string | null) {
+    if (!project || !isBackendProject(project)) return
+    try {
+      const result = await setTaskEnvironment(project.id, taskId, envId)
+      setLibrary((current) => ({
+        ...current,
+        tasks: current.tasks.map((task) =>
+          task.id === taskId
+            ? { ...task, envId: result.env_id, revision: result.rev }
+            : task,
+        ),
+      }))
+      void message.success('任务环境已更新')
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : '任务环境更新失败')
     }
   }
   async function addProjectTaskItems(
@@ -1089,6 +1107,7 @@ export default function App() {
         onLockTask={lockProjectTask}
         onAddItems={addProjectTaskItems}
         onRemoveItems={removeProjectTaskItems}
+        onSetTaskEnvironment={setProjectTaskEnvironment}
         onLoadRun={(runId) => void loadRunDetail(runId)}
         onAnalyze={() => {
           void message.info('示例项目暂不支持生成 AI 分析报告。')

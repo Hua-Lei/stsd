@@ -22,6 +22,8 @@ export interface TaskSummary {
   created_at: string | null
   updated_at: string | null
   env_id?: string | null
+  source_task_id?: string | null
+  source_run_id?: string | null
 }
 
 export interface TaskView extends TaskSummary {
@@ -142,4 +144,51 @@ export interface RevisionResultView {
 
 export interface RunView extends RunSummary {
   results: RevisionResultView[]
+}
+
+export type RunChangeKind =
+  | 'fixed'
+  | 'regressed'
+  | 'still_failing'
+  | 'still_passing'
+  | 'only_in_base'
+  | 'only_in_target'
+  | 'other'
+
+export interface CheckDiffView {
+  name: string
+  base_status: string | null
+  target_status: string | null
+  base_message: string
+  target_message: string
+  changed: boolean
+}
+
+export interface RunComparisonItemView {
+  testpoint_id: string
+  testpoint_name: string
+  change: RunChangeKind
+  revision_changed: boolean
+  base: RevisionResultView | null
+  target: RevisionResultView | null
+  check_diffs: CheckDiffView[]
+}
+
+export interface RunComparisonSummary {
+  total: number
+  fixed: number
+  regressed: number
+  still_failing: number
+  still_passing: number
+  only_in_base: number
+  only_in_target: number
+  revision_changed: number
+  other?: number
+}
+
+export interface RunComparisonView {
+  base: RunSummary
+  target: RunSummary
+  summary: RunComparisonSummary
+  items: RunComparisonItemView[]
 }

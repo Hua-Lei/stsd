@@ -28,6 +28,7 @@ from ..domain.model import (
     AnalysisStatus,
     EvidenceRef,
     FailureAnalysis,
+    RegressionVerification,
     ReportBasisItem,
     RunAnalysisReport,
 )
@@ -55,6 +56,29 @@ class EvidenceJSON(TypeDecorator):
             return ()
         return tuple(
             EvidenceRef.from_dict(item) for item in json.loads(value)
+        )
+
+
+class VerificationsJSON(TypeDecorator):
+    """把回归验证记录列表序列化成 TEXT。"""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        items = () if value is None else value
+        return json.dumps(
+            [item.to_dict() for item in items],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return ()
+        return tuple(
+            RegressionVerification.from_dict(item)
+            for item in json.loads(value)
         )
 
 
@@ -111,6 +135,13 @@ failure_analyses = Table(
     ),
     Column("model_analysis", Text, nullable=False, default=""),
     Column("evidence_json", EvidenceJSON, nullable=False, default=()),
+    Column(
+        "verifications_json",
+        VerificationsJSON,
+        nullable=False,
+        default=(),
+        server_default="[]",
+    ),
     Column("expected", Text, nullable=False, default=""),
     Column("actual", Text, nullable=False, default=""),
     Column("repro_steps", Text, nullable=False, default=""),
@@ -179,10 +210,36 @@ def start_mappers() -> None:
     mapper_registry.map_imperatively(
         FailureAnalysis,
         failure_analyses,
-        properties={"evidence": failure_analyses.c.evidence_json},
+        properties={
+            "evidence": failure_analyses.c.evidence_json,
+            "verifications": failure_analyses.c.verifications_json,
+        },
     )
     mapper_registry.map_imperatively(
         RunAnalysisReport,
         run_analysis_reports,
         properties={"based_on": run_analysis_reports.c.based_on_json},
     )
+
+
+def upgrade_schema(engine) -> None:
+    """给旧版 failure_analyses 表补上回归验证列；重复执行安全。"""
+
+    from sqlalchemy import inspect, text as sql_text
+
+    inspector = inspect(engine)
+    if "failure_analyses" not in set(inspector.get_table_names()):
+        return
+    columns = {
+        column["name"]
+        for column in inspector.get_columns("failure_analyses")
+    }
+    if "verifications_json" in columns:
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            sql_text(
+                "ALTER TABLE failure_analyses ADD COLUMN verifications_json "
+                "TEXT NOT NULL DEFAULT '[]'"
+            )
+        )

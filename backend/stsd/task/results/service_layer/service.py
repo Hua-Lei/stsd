@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from stsd.shared.execution import HttpTrace
 
+from collections.abc import Sequence
+
 from ..command import (
+    CompareRuns,
     GetRevisionTraces,
     GetRun,
     ListRuns,
@@ -111,6 +114,149 @@ def get_revision_traces(
                 command.run_id, command.testpoint_id, command.revision_ver
             )
         )
+
+
+def compare_runs(
+    uow: AbstractUnitOfWork, command: CompareRuns
+) -> views.RunComparisonView:
+    """按 testpoint_id 对齐两次 Run，返回状态变化、修订变化与检查项差异。"""
+
+    base_id = _require_text(command.base_run_id, "base_run_id")
+    target_id = _require_text(command.target_run_id, "target_run_id")
+    if base_id == target_id:
+        raise InvalidArgument("base_run_id and target_run_id must differ")
+    with uow:
+        base = uow.runs.get(base_id)
+        if base is None:
+            raise RunNotFound(base_id)
+        target = uow.runs.get(target_id)
+        if target is None:
+            raise RunNotFound(target_id)
+        base_results = {item.testpoint_id: item for item in base.results}
+        target_results = {item.testpoint_id: item for item in target.results}
+        order = [item.testpoint_id for item in base.results]
+        order.extend(
+            item.testpoint_id
+            for item in target.results
+            if item.testpoint_id not in base_results
+        )
+        items: list[views.RunComparisonItemView] = []
+        counts = {
+            "fixed": 0,
+            "regressed": 0,
+            "still_failing": 0,
+            "still_passing": 0,
+            "only_in_base": 0,
+            "only_in_target": 0,
+            "other": 0,
+            "revision_changed": 0,
+        }
+        for testpoint_id in order:
+            base_item = base_results.get(testpoint_id)
+            target_item = target_results.get(testpoint_id)
+            change = _classify_change(base_item, target_item)
+            counts[change] = counts.get(change, 0) + 1
+            revision_changed = (
+                base_item is not None
+                and target_item is not None
+                and base_item.revision_ver != target_item.revision_ver
+            )
+            if revision_changed:
+                counts["revision_changed"] += 1
+            name = (
+                (target_item.testpoint_name if target_item else "")
+                or (base_item.testpoint_name if base_item else "")
+                or testpoint_id
+            )
+            items.append(
+                views.RunComparisonItemView(
+                    testpoint_id=testpoint_id,
+                    testpoint_name=name,
+                    change=change,
+                    revision_changed=revision_changed,
+                    base=(
+                        views.revision_view(base_item)
+                        if base_item is not None
+                        else None
+                    ),
+                    target=(
+                        views.revision_view(target_item)
+                        if target_item is not None
+                        else None
+                    ),
+                    check_diffs=_check_diffs(
+                        base_item.checks if base_item else (),
+                        target_item.checks if target_item else (),
+                    ),
+                )
+            )
+        return views.RunComparisonView(
+            base=views.summary(base),
+            target=views.summary(target),
+            summary=views.RunComparisonSummary(
+                total=len(items), **counts
+            ),
+            items=tuple(items),
+        )
+
+
+def _classify_change(base, target) -> str:
+    if base is None:
+        return "only_in_target"
+    if target is None:
+        return "only_in_base"
+    base_status = base.status.value
+    target_status = target.status.value
+
+    def failing(status: str) -> bool:
+        return status in ("failed", "error")
+
+    if base_status == "passed" and target_status == "passed":
+        return "still_passing"
+    if failing(base_status) and target_status == "passed":
+        return "fixed"
+    if base_status == "passed" and failing(target_status):
+        return "regressed"
+    if failing(base_status) and failing(target_status):
+        return "still_failing"
+    return "other"
+
+
+def _check_diffs(base_checks: Sequence, target_checks: Sequence):
+    base_by_name = {check.name: check for check in base_checks}
+    target_by_name = {check.name: check for check in target_checks}
+    ordered = [check.name for check in base_checks]
+    ordered.extend(
+        check.name for check in target_checks if check.name not in base_by_name
+    )
+    diffs: list[views.CheckDiffView] = []
+    for name in ordered:
+        base = base_by_name.get(name)
+        target = target_by_name.get(name)
+        base_status = base.status if base is not None else None
+        target_status = target.status if target is not None else None
+        base_message = base.message if base is not None else ""
+        target_message = target.message if target is not None else ""
+        diffs.append(
+            views.CheckDiffView(
+                name=name,
+                base_status=base_status,
+                target_status=target_status,
+                base_message=base_message,
+                target_message=target_message,
+                changed=(
+                    base_status != target_status
+                    or base_message != target_message
+                ),
+            )
+        )
+    return tuple(diffs)
+
+
+def _require_text(value: object, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidArgument(f"{field_name} must be a non-empty string")
+    return value.strip()
 
 
 def _normalize_limit(value: object) -> int:

@@ -63,6 +63,8 @@ def create_task(
             project_version=payload.project_version,
             title=payload.title,
             env_id=payload.env_id,
+            source_task_id=payload.source_task_id,
+            source_run_id=payload.source_run_id,
         )
     )
 

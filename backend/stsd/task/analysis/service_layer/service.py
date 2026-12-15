@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ...common import new_id, to_iso, utc_now
 from ..command import (
+    AddRegressionVerification,
     AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
@@ -29,6 +30,7 @@ from ..command import (
 from ..domain.errors import (
     AnalysisNotFound,
     DuplicateAnalysis,
+    DuplicateVerification,
     ExportFailed,
     InvalidArgument,
     ModelAssistFailed,
@@ -43,9 +45,11 @@ from ..domain.model import (
     AnalysisCategory,
     AnalysisStatus,
     FailureAnalysis,
+    RegressionVerification,
     ReportBasisItem,
     RunAnalysisReport,
     TRIAGEABLE_STATUSES,
+    VerificationConclusion,
 )
 from ..ports import (
     AnalysisAssistRequest,
@@ -245,6 +249,76 @@ def reopen_analysis(
     with uow:
         analysis = _get(uow, command.analysis_id, command.project_id)
         analysis.reopen(command.actor_id)
+        uow.commit()
+        return views.detail(analysis)
+
+
+def add_regression_verification(
+    uow: AbstractUnitOfWork,
+    evidence: RunEvidenceReader,
+    command: AddRegressionVerification,
+) -> views.AnalysisView:
+    """把一次回归 Run 登记为已确认产品缺陷的回归验证记录。"""
+
+    _require_text(command.project_id, "project_id")
+    _require_text(command.actor_id, "actor_id")
+    _require_text(command.analysis_id, "analysis_id")
+    _require_text(command.run_id, "run_id")
+    if not isinstance(command.note, str):
+        raise InvalidArgument("note must be a string")
+    results = evidence.get_results(command.project_id, command.run_id)
+    if results is None:
+        raise RunNotFound(command.run_id)
+
+    with uow:
+        analysis = _get(uow, command.analysis_id, command.project_id)
+        if analysis.category is not AnalysisCategory.PRODUCT_DEFECT:
+            raise NotADefect()
+        if analysis.status is not AnalysisStatus.CONFIRMED:
+            raise InvalidArgument(
+                "analysis must be confirmed before recording verification"
+            )
+        match = next(
+            (
+                item
+                for item in results
+                if item.testpoint_id == analysis.testpoint_id
+            ),
+            None,
+        )
+        if match is None:
+            raise ResultNotFound(
+                command.run_id, analysis.testpoint_id, analysis.revision_ver
+            )
+        if any(
+            item.verify_run_id == command.run_id
+            for item in analysis.verifications
+        ):
+            raise DuplicateVerification(analysis.analysis_id, command.run_id)
+
+        if match.status == "passed":
+            conclusion = VerificationConclusion.FIXED
+        elif match.status in ("failed", "error"):
+            conclusion = VerificationConclusion.STILL_FAILING
+        else:
+            conclusion = VerificationConclusion.INCONCLUSIVE
+
+        verification = RegressionVerification(
+            verification_id=new_id("verify"),
+            verify_run_id=command.run_id,
+            verify_task_id=match.task_id,
+            verify_project_version=match.project_version,
+            verify_env_name=match.env_name,
+            verify_target_version=match.target_version,
+            verify_target_base_url=match.target_base_url,
+            verify_revision_ver=match.revision_ver,
+            verify_result_status=match.status,
+            conclusion=conclusion.value,
+            note=command.note.strip(),
+            verified_by=command.actor_id,
+            verified_at=utc_now(),
+        )
+        analysis.add_verification(verification)
         uow.commit()
         return views.detail(analysis)
 

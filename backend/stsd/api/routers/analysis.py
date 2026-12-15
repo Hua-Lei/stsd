@@ -7,12 +7,14 @@ from fastapi import APIRouter, Query
 from stsd.api.deps import ActorDep, ContextDep
 from stsd.api.schemas import (
     ERROR_RESPONSES,
+    AddVerificationRequest,
     AssistAnalysisRequest,
     CreateAnalysisRequest,
     EvidenceRefRequest,
     UpdateAnalysisRequest,
 )
 from stsd.task.analysis import (
+    AddRegressionVerification,
     AnalysisAssistView,
     AnalysisSummary,
     AnalysisView,
@@ -164,6 +166,28 @@ def confirm_analysis(
             project_id=project_id,
             actor_id=actor,
             analysis_id=analysis_id,
+        )
+    )
+
+
+@router.post(
+    '/projects/{project_id}/analyses/{analysis_id}/verifications',
+    status_code=201,
+)
+def add_regression_verification(
+    project_id: str,
+    analysis_id: str,
+    payload: AddVerificationRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> AnalysisView:
+    return context.task.analysis.add_regression_verification(
+        AddRegressionVerification(
+            project_id=project_id,
+            actor_id=actor,
+            analysis_id=analysis_id,
+            run_id=payload.run_id,
+            note=payload.note,
         )
     )
 

@@ -25,9 +25,10 @@ import {
 } from '@ant-design/icons'
 import type { DemoRun, RunItem } from '../types/platform'
 import type { HttpTraceView } from '../features/task/types'
-import { getRevisionTraces } from '../features/task/api'
+import { getRevisionTraces, listRuns } from '../features/task/api'
 import { getTestPointRevision } from '../features/library/api'
 import {
+  addAnalysisVerification,
   assistAnalysis,
   confirmAnalysis,
   createAnalysis,
@@ -147,8 +148,60 @@ export default function AnalysisPanel({
   const [traces, setTraces] = useState<TraceState>({ status: 'idle', items: [] })
   const [report, setReport] = useState<DefectReportView | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
+  const [verRuns, setVerRuns] = useState<
+    { run_id: string; task_id: string; task_name: string }[]
+  >([])
+  const [verRunId, setVerRunId] = useState('')
+  const [verNote, setVerNote] = useState('')
+  const [verSaving, setVerSaving] = useState(false)
   const category = Form.useWatch('category', form) as AnalysisCategory | undefined
   const confirmed = detail?.status === 'confirmed'
+
+  useEffect(() => {
+    if (!open || !detail || detail.category !== 'product_defect' || detail.status !== 'confirmed') {
+      return
+    }
+    let cancelled = false
+    void listRuns(undefined, 100)
+      .then((items) => {
+        if (!cancelled)
+          setVerRuns(
+            items.map((item) => ({
+              run_id: item.run_id,
+              task_id: item.task_id,
+              task_name: item.task_name,
+            })),
+          )
+      })
+      .catch(() => {
+        if (!cancelled) setVerRuns([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, detail])
+
+  async function registerVerification() {
+    if (!detail || !verRunId) return
+    setVerSaving(true)
+    try {
+      const next = await addAnalysisVerification(
+        projectId,
+        detail.analysis_id,
+        { run_id: verRunId, note: verNote },
+        actorId,
+      )
+      setDetail(next)
+      onChanged(next)
+      setVerRunId('')
+      setVerNote('')
+      await message.success('已登记回归验证记录')
+    } catch (error) {
+      await message.error(errorText(error))
+    } finally {
+      setVerSaving(false)
+    }
+  }
 
   useEffect(() => {
     if (!open) {
@@ -710,6 +763,82 @@ export default function AnalysisPanel({
               ) : null}
             </div>
           </Form>
+        )}
+        {detail?.category === 'product_defect' && detail.status === 'confirmed' && (
+          <section className="analysis-verifications">
+            <Divider titlePlacement="start">回归验证记录</Divider>
+            <p className="muted">复测结果与结论由服务端根据真实执行结果生成，不可手动填写。</p>
+            {(detail.verifications ?? []).length ? (
+              <ul className="analysis-evidence-list">
+                {(detail.verifications ?? []).map((item) => (
+                  <li key={item.verification_id}>
+                    <Space wrap>
+                      <strong>{item.verify_run_id}</strong>
+                      <Tag
+                        color={
+                          item.conclusion === 'fixed'
+                            ? 'success'
+                            : item.conclusion === 'still_failing'
+                              ? 'error'
+                              : 'default'
+                        }
+                      >
+                        {item.conclusion === 'fixed'
+                          ? '已修复'
+                          : item.conclusion === 'still_failing'
+                            ? '仍失败'
+                            : '无法判定'}
+                      </Tag>
+                      <Tag>{item.verify_result_status || '—'}</Tag>
+                      <Tag>r{item.verify_revision_ver}</Tag>
+                      {item.verify_revision_ver !== detail.revision_ver ? (
+                        <Tag color="blue">
+                          用例已重审 r{detail.revision_ver} → r{item.verify_revision_ver}
+                        </Tag>
+                      ) : null}
+                    </Space>
+                    <div className="muted">
+                      {item.verify_env_name || '—'} · {item.verify_target_version || '—'} ·{' '}
+                      {item.verify_target_base_url || '—'} · {item.verified_by || '—'} ·{' '}
+                      {item.verified_at || '—'}
+                      {item.note ? ` · 备注：${item.note}` : ''}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="muted">尚无回归验证记录</span>
+            )}
+            <Space wrap style={{ marginTop: 8 }}>
+              <Select
+                aria-label="选择回归验证 Run"
+                style={{ minWidth: 260 }}
+                value={verRunId || undefined}
+                placeholder="选择回归验证 Run"
+                options={verRuns.map((item) => ({
+                  value: item.run_id,
+                  label: `${item.task_name || item.task_id} · ${item.run_id.slice(-8)}`,
+                }))}
+                onChange={(value) => setVerRunId(value ?? '')}
+              />
+              <Input
+                aria-label="回归验证备注"
+                style={{ width: 180 }}
+                value={verNote}
+                placeholder="备注（可选）"
+                onChange={(event) => setVerNote(event.target.value)}
+              />
+              <Button
+                size="small"
+                type="primary"
+                loading={verSaving}
+                disabled={!verRunId}
+                onClick={() => void registerVerification()}
+              >
+                登记回归验证
+              </Button>
+            </Space>
+          </section>
         )}
       </div>
 

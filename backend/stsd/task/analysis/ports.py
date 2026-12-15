@@ -30,6 +30,8 @@ class ResultSnapshot:
     trace_count: int = 0
     duration_ms: float = 0.0
     received_at: str | None = None
+    env_name: str = ""
+    target_version: str = ""
 
 
 class RunEvidenceReader(Protocol):

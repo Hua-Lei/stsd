@@ -41,6 +41,48 @@ class RunView(RunSummary):
     results: tuple[RevisionResultView, ...] = ()
 
 
+@dataclass(frozen=True)
+class CheckDiffView:
+    name: str
+    base_status: str | None = None
+    target_status: str | None = None
+    base_message: str = ""
+    target_message: str = ""
+    changed: bool = False
+
+
+@dataclass(frozen=True)
+class RunComparisonItemView:
+    testpoint_id: str
+    testpoint_name: str
+    change: str
+    revision_changed: bool
+    base: RevisionResultView | None = None
+    target: RevisionResultView | None = None
+    check_diffs: tuple[CheckDiffView, ...] = ()
+
+
+@dataclass(frozen=True)
+class RunComparisonSummary:
+    total: int
+    fixed: int
+    regressed: int
+    still_failing: int
+    still_passing: int
+    only_in_base: int
+    only_in_target: int
+    revision_changed: int
+    other: int = 0
+
+
+@dataclass(frozen=True)
+class RunComparisonView:
+    base: RunSummary
+    target: RunSummary
+    summary: RunComparisonSummary
+    items: tuple[RunComparisonItemView, ...]
+
+
 def summary(run: RunRecord) -> RunSummary:
     return RunSummary(
         run_id=run.run_id,
@@ -55,6 +97,24 @@ def summary(run: RunRecord) -> RunSummary:
     )
 
 
+def revision_view(result) -> RevisionResultView:
+    return RevisionResultView(
+        position=result.position,
+        testpoint_id=result.testpoint_id,
+        revision_ver=result.revision_ver,
+        testpoint_name=result.testpoint_name,
+        status=(
+            result.status.value
+            if hasattr(result.status, "value")
+            else str(result.status)
+        ),
+        output=result.output,
+        duration_ms=result.duration_ms,
+        checks=result.checks,
+        trace_count=result.trace_count,
+    )
+
+
 def detail(run: RunRecord) -> RunView:
     head = summary(run)
     return RunView(
@@ -62,18 +122,5 @@ def detail(run: RunRecord) -> RunView:
             field: getattr(head, field)
             for field in RunSummary.__dataclass_fields__
         },
-        results=tuple(
-            RevisionResultView(
-                position=result.position,
-                testpoint_id=result.testpoint_id,
-                revision_ver=result.revision_ver,
-                testpoint_name=result.testpoint_name,
-                status=result.status.value,
-                output=result.output,
-                duration_ms=result.duration_ms,
-                checks=result.checks,
-                trace_count=result.trace_count,
-            )
-            for result in run.results
-        ),
+        results=tuple(revision_view(result) for result in run.results),
     )

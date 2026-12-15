@@ -59,8 +59,14 @@ def create_task(
         project_version,
         command.title,
         env_id=command.env_id,
+        source_task_id=command.source_task_id,
+        source_run_id=command.source_run_id,
     )
     with uow:
+        if task.source_task_id is not None:
+            source = uow.tasks.get(task.source_task_id)
+            if source is None:
+                raise TaskNotFound(task.source_task_id)
         uow.tasks.save(task)
         uow.commit()
     return views.CreateTaskResult(

@@ -42,6 +42,14 @@ class ListRuns:
 
 
 @dataclass(frozen=True)
+class CompareRuns:
+    """按 testpoint_id 对齐两次执行并计算状态变化。"""
+
+    base_run_id: str
+    target_run_id: str
+
+
+@dataclass(frozen=True)
 class GetRevisionTraces:
     """按需读取一条修订的 HTTP 现场证据。"""
 

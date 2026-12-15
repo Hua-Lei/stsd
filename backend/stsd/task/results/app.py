@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from stsd.shared.execution import HttpTrace
 
 from .command import (
+    CompareRuns,
     GetRevisionTraces,
     GetRun,
     ListRuns,
@@ -21,7 +22,7 @@ from .service_layer.unit_of_work import (
     AbstractUnitOfWork,
     SqlAlchemyUnitOfWork,
 )
-from .service_layer.views import RunSummary, RunView
+from .service_layer.views import RunComparisonView, RunSummary, RunView
 
 CommandT = TypeVar("CommandT")
 ResultT = TypeVar("ResultT")
@@ -36,6 +37,7 @@ class ResultsApp:
     get_run: Callable[[GetRun], RunView]
     list_runs: Callable[[ListRuns], list[RunSummary]]
     get_revision_traces: Callable[[GetRevisionTraces], list[HttpTrace]]
+    compare_runs: Callable[[CompareRuns], RunComparisonView]
     task_lookup: TaskLookup | None = None
 
 
@@ -66,6 +68,7 @@ def build_results_app(
         get_run=bind(service.get_run),
         list_runs=bind(service.list_runs),
         get_revision_traces=bind(service.get_revision_traces),
+        compare_runs=bind(service.compare_runs),
         task_lookup=task_lookup,
     )
 

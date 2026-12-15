@@ -68,6 +68,8 @@ tasks = Table(
     Column("rev", Integer, nullable=False, default=0),
     Column("env_id", String),
     Column("config_snapshot", JSONObject),
+    Column("source_task_id", String),
+    Column("source_run_id", String),
     Column("created_at", UTCDateTime, nullable=False),
     Column("updated_at", UTCDateTime, nullable=False),
 )
@@ -122,6 +124,14 @@ def upgrade_schema(engine: Engine) -> None:
     if "config_snapshot" not in columns:
         statements.append(
             "ALTER TABLE tasks ADD COLUMN config_snapshot TEXT"
+        )
+    if "source_task_id" not in columns:
+        statements.append(
+            "ALTER TABLE tasks ADD COLUMN source_task_id VARCHAR"
+        )
+    if "source_run_id" not in columns:
+        statements.append(
+            "ALTER TABLE tasks ADD COLUMN source_run_id VARCHAR"
         )
     if not statements:
         return

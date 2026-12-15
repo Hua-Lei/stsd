@@ -52,6 +52,22 @@ export interface ExportResultView {
   content: string
 }
 
+export interface RegressionVerificationView {
+  verification_id: string
+  verify_run_id: string
+  verify_task_id: string
+  verify_project_version: string
+  verify_env_name: string
+  verify_target_version: string
+  verify_target_base_url: string
+  verify_revision_ver: number
+  verify_result_status: string
+  conclusion: 'fixed' | 'still_failing' | 'inconclusive' | string
+  note: string
+  verified_by: string
+  verified_at: string | null
+}
+
 export interface AnalysisView extends AnalysisSummary {
   task_name: string
   project_version: string
@@ -65,6 +81,7 @@ export interface AnalysisView extends AnalysisSummary {
   created_at: string | null
   export?: ExportResultView | null
   export_error?: string | null
+  verifications?: RegressionVerificationView[]
 }
 
 /** 创建或整包更新研判时提交的内容。 */

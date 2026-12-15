@@ -7,6 +7,7 @@ import type {
   LockTaskResult,
   RemoveItemsResult,
   RenameTaskResult,
+  RunComparisonView,
   RunSummary,
   RunView,
   StartTaskResult,
@@ -45,6 +46,7 @@ export function createTask(
   projectVersion: string,
   title?: string,
   envId?: string,
+  source?: { sourceTaskId?: string; sourceRunId?: string },
   options: RequestOptions = {},
 ): Promise<CreateTaskResult> {
   return request<CreateTaskResult>(tasksPath(projectId), {
@@ -54,7 +56,24 @@ export function createTask(
       project_version: projectVersion,
       title,
       ...(envId ? { env_id: envId } : {}),
+      ...(source?.sourceTaskId ? { source_task_id: source.sourceTaskId } : {}),
+      ...(source?.sourceRunId ? { source_run_id: source.sourceRunId } : {}),
     },
+  })
+}
+
+export function compareRuns(
+  baseRunId: string,
+  targetRunId: string,
+  options: RequestOptions = {},
+): Promise<RunComparisonView> {
+  const query = new URLSearchParams({
+    base_run_id: baseRunId,
+    target_run_id: targetRunId,
+  })
+  return request<RunComparisonView>(`/results/compare?${query}`, {
+    ...options,
+    method: 'GET',
   })
 }
 

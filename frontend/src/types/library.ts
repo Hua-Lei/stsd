@@ -45,6 +45,8 @@ export interface LocalTask {
   createdAt?: string
   /** 后端任务选择的环境配置；草稿阶段可改。 */
   envId?: string | null
+  sourceTaskId?: string | null
+  sourceRunId?: string | null
   snapshots?: { id: string; name: string; revision: number; json: JsonObject }[]
 }
 export interface LibraryData {

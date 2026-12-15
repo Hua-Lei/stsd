@@ -137,6 +137,24 @@ export function reopenAnalysis(
   })
 }
 
+export function addAnalysisVerification(
+  projectId: string,
+  analysisId: string,
+  payload: { run_id: string; note?: string },
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<AnalysisView> {
+  return request<AnalysisView>(
+    `${analysisPath(projectId, analysisId)}/verifications`,
+    {
+      ...options,
+      method: 'POST',
+      actorId,
+      body: { run_id: payload.run_id, note: payload.note ?? '' },
+    },
+  )
+}
+
 export function getDefectReport(
   projectId: string,
   analysisId: string,

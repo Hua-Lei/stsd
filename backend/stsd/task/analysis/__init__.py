@@ -8,6 +8,7 @@
 
 from .app import AnalysisApp, build_analysis_app
 from .command import (
+    AddRegressionVerification,
     AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
@@ -27,6 +28,7 @@ from .domain.errors import (
     AnalysisNotFound,
     DefectReportIncomplete,
     DuplicateAnalysis,
+    DuplicateVerification,
     ExportFailed,
     InvalidArgument,
     ModelAssistFailed,
@@ -42,8 +44,10 @@ from .domain.model import (
     AnalysisStatus,
     EvidenceRef,
     FailureAnalysis,
+    RegressionVerification,
     ReportBasisItem,
     RunAnalysisReport,
+    VerificationConclusion,
 )
 from .ports import (
     AnalysisAssistRequest,
@@ -65,6 +69,7 @@ from .service_layer.views import (
     EvidenceRefView,
     ExportResultView,
     PendingTriageView,
+    RegressionVerificationView,
     RunReportStatusView,
     RunReportView,
 )
@@ -82,6 +87,7 @@ __all__ = [
     "AnalysisStatus",
     "AnalysisSuggestion",
     "AnalysisSummary",
+    "AddRegressionVerification",
     "AnalysisView",
     "AssistAnalysis",
     "ConfirmAnalysis",
@@ -89,6 +95,7 @@ __all__ = [
     "DefectReportIncomplete",
     "DefectReportView",
     "DuplicateAnalysis",
+    "DuplicateVerification",
     "EvidenceRef",
     "EvidenceRefView",
     "ExportAnalysis",
@@ -107,6 +114,8 @@ __all__ = [
     "NotADefect",
     "PendingTriageView",
     "ProjectNameReader",
+    "RegressionVerification",
+    "RegressionVerificationView",
     "ReopenAnalysis",
     "ReportBasisItem",
     "ResultNotFound",
@@ -122,5 +131,6 @@ __all__ = [
     "RunReportView",
     "TriageIncomplete",
     "UpdateAnalysis",
+    "VerificationConclusion",
     "build_analysis_app",
 ]

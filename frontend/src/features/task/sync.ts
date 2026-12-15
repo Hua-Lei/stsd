@@ -24,6 +24,8 @@ function toLocalTask(summary: TaskSummary, detail: TaskView): LocalTask {
     revision: summary.rev,
     createdAt: summary.created_at ?? '',
     envId: detail.env_id ?? summary.env_id ?? null,
+    sourceTaskId: detail.source_task_id ?? summary.source_task_id ?? null,
+    sourceRunId: detail.source_run_id ?? summary.source_run_id ?? null,
     snapshots: items.map((item) => ({
       id: item.testpoint_id,
       name: item.name || item.testpoint_id,

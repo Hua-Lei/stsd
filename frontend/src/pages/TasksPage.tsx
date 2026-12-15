@@ -55,6 +55,7 @@ import { CategoryTag } from '../features/analysis/presentation'
 import { statusLabel } from '../features/analysis/labels'
 import type { AnalysisSummary, AnalysisView, RunReportStatusView, RunReportView } from '../features/analysis/types'
 import AnalysisPanel from '../components/AnalysisPanel'
+import RunCompareModal from '../components/RunCompareModal'
 import MarkdownText from '../components/MarkdownText'
 import { downloadJson } from '../features/library/workspace'
 import {
@@ -143,6 +144,8 @@ interface RegressionSource {
   all: RegressionCase[]
   failed: RegressionCase[]
   envId?: string | null
+  sourceTaskId?: string | null
+  sourceRunId?: string | null
 }
 interface Props {
   project: ProjectWorkspace
@@ -212,15 +215,25 @@ export default function TasksPage({
     [regMode, setRegMode] = useState<'all' | 'failed'>('all'),
     [regTitle, setRegTitle] = useState(''),
     [regEnvId, setRegEnvId] = useState(''),
+    [regVersion, setRegVersion] = useState(''),
+    [regRevisionMode, setRegRevisionMode] = useState<'pinned' | 'latest'>('pinned'),
     [regSelected, setRegSelected] = useState<string[]>([]),
     [regBusy, setRegBusy] = useState(false),
     [regError, setRegError] = useState(''),
+    [compareState, setCompareState] = useState<{
+      open: boolean
+      baseId?: string
+      targetId?: string
+    }>({ open: false }),
     [form] = Form.useForm(),
     { message, modal } = App.useApp(),
     requestedRuns = useRef(new Set<string>())
   const backend = isBackendProject(project),
     task = project.library.tasks.find((t) => t.id === taskId),
     run = project.runs.find((r) => r.id === runId),
+    runSourceTask = run
+      ? project.library.tasks.find((item) => item.id === run.taskId)
+      : undefined,
     detail = tab === '任务' ? !!task : !!run,
     item = run?.results.find((r) => r.id === itemId) ?? run?.results[0],
     triageable = run?.results.filter((result) => result.status !== 'passed') ?? [],
@@ -498,15 +511,20 @@ export default function TasksPage({
         }))
     }
     setRegError(all.length ? '' : '原任务没有可复制的用例')
+    const sourceVersion = task.projectVersion ?? project.versions[0]?.id ?? ''
     setRegSource({
       kind: 'task',
       name: task.name,
-      projectVersion: task.projectVersion ?? project.versions[0]?.id ?? '',
+      projectVersion: sourceVersion,
       all,
       failed,
       envId: task.envId ?? null,
+      sourceTaskId: task.id,
+      sourceRunId: null,
     })
     setRegMode('all')
+    setRegVersion(sourceVersion)
+    setRegRevisionMode('pinned')
     setRegTitle(`${task.name}-回归`)
     setRegSelected(failed.map((item) => item.id))
     setRegBusy(false)
@@ -545,8 +563,12 @@ export default function TasksPage({
       all,
       failed,
       envId: sourceTask?.envId ?? null,
+      sourceTaskId: run.taskId,
+      sourceRunId: run.id,
     })
     setRegMode('all')
+    setRegVersion(full.projectVersion || project.versions[0]?.id || '')
+    setRegRevisionMode('pinned')
     setRegTitle(`${full.taskName}-回归`)
     setRegSelected(failed.map((item) => item.id))
     setRegBusy(false)
@@ -567,7 +589,8 @@ export default function TasksPage({
       void message.error('没有可复制的用例')
       return
     }
-    const projectVersion = regSource.projectVersion || project.versions[0]?.id || ''
+    const projectVersion =
+      regVersion || regSource.projectVersion || project.versions[0]?.id || ''
     if (!projectVersion) {
       void message.error('来源缺少项目版本')
       return
@@ -580,17 +603,19 @@ export default function TasksPage({
         projectVersion,
         title,
         regEnvId || undefined,
+        {
+          sourceTaskId: regSource.sourceTaskId ?? undefined,
+          sourceRunId: regSource.sourceRunId ?? undefined,
+        },
       )
       const pins: Record<string, number> = {}
       for (const item of cases) pins[item.id] = item.revision
       let rejected = 0
       if (Object.keys(pins).length) {
-        const added = await addTaskItems(
-          project.id,
-          created.task_id,
-          Object.keys(pins),
-          pins,
-        )
+        const added =
+          regRevisionMode === 'pinned'
+            ? await addTaskItems(project.id, created.task_id, Object.keys(pins), pins)
+            : await addTaskItems(project.id, created.task_id, Object.keys(pins))
         rejected = added.rejected?.length ?? 0
       }
       setRegSource(null)
@@ -806,6 +831,15 @@ export default function TasksPage({
                   >
                     刷新
                   </Button>
+                  {backend && (
+                    <Button
+                      icon={<CopyOutlined aria-hidden="true" />}
+                      disabled={project.runs.length < 2}
+                      onClick={() => setCompareState({ open: true })}
+                    >
+                      对比执行
+                    </Button>
+                  )}
                 </>
               )}
             </div>
@@ -942,6 +976,25 @@ export default function TasksPage({
                         创建回归任务
                       </Button>
                     )}
+                    {backend &&
+                      task.sourceRunId &&
+                      (() => {
+                        const latest = project.runs.find((item) => item.taskId === task.id)
+                        return latest ? (
+                          <Button
+                            icon={<CopyOutlined aria-hidden="true" />}
+                            onClick={() =>
+                              setCompareState({
+                                open: true,
+                                baseId: task.sourceRunId ?? undefined,
+                                targetId: latest.id,
+                              })
+                            }
+                          >
+                            与来源执行对比
+                          </Button>
+                        ) : null
+                      })()}
                   </div>
                   <Collapse
                     defaultActiveKey={['config']}
@@ -998,6 +1051,56 @@ export default function TasksPage({
                                         ) : (
                                           '默认环境'
                                         ),
+                                    },
+                                  ]
+                                : []),
+                              ...(task.sourceTaskId
+                                ? [
+                                    {
+                                      key: 'source_task',
+                                      label: '来源任务',
+                                      children: (
+                                        <Space size={4}>
+                                          <span>
+                                            {project.library.tasks.find(
+                                              (item) => item.id === task.sourceTaskId,
+                                            )?.name ?? task.sourceTaskId}
+                                          </span>
+                                          <Button
+                                            size="small"
+                                            type="link"
+                                            onClick={() => {
+                                              setTab('任务')
+                                              setTaskId(task.sourceTaskId ?? '')
+                                            }}
+                                          >
+                                            查看
+                                          </Button>
+                                        </Space>
+                                      ),
+                                    },
+                                  ]
+                                : []),
+                              ...(task.sourceRunId
+                                ? [
+                                    {
+                                      key: 'source_run',
+                                      label: '来源执行',
+                                      children: (
+                                        <Space size={4}>
+                                          <code>{task.sourceRunId}</code>
+                                          <Button
+                                            size="small"
+                                            type="link"
+                                            onClick={() => {
+                                              setTab('执行记录')
+                                              showRun(task.sourceRunId ?? '')
+                                            }}
+                                          >
+                                            查看
+                                          </Button>
+                                        </Space>
+                                      ),
                                     },
                                   ]
                                 : []),
@@ -1150,6 +1253,22 @@ export default function TasksPage({
                         下载
                       </Button>
                     </Dropdown>
+                    {backend &&
+                      runSourceTask?.sourceRunId &&
+                      runSourceTask.sourceRunId !== run.id && (
+                        <Button
+                          icon={<CopyOutlined aria-hidden="true" />}
+                          onClick={() =>
+                            setCompareState({
+                              open: true,
+                              baseId: runSourceTask.sourceRunId ?? undefined,
+                              targetId: run.id,
+                            })
+                          }
+                        >
+                          与来源执行对比
+                        </Button>
+                      )}
                     {backend && run.status === 'done' && (
                       <Button
                         icon={<CopyOutlined aria-hidden="true" />}
@@ -1204,6 +1323,56 @@ export default function TasksPage({
                                   : '执行中',
                         },
                         { key: 'task', label: '任务编号', children: run.taskId },
+                        ...(runSourceTask?.sourceTaskId
+                          ? [
+                              {
+                                key: 'source_task',
+                                label: '来源任务',
+                                children: (
+                                  <Space size={4}>
+                                    <span>
+                                      {project.library.tasks.find(
+                                        (item) => item.id === runSourceTask.sourceTaskId,
+                                      )?.name ?? runSourceTask.sourceTaskId}
+                                    </span>
+                                    <Button
+                                      size="small"
+                                      type="link"
+                                      onClick={() => {
+                                        setTab('任务')
+                                        setTaskId(runSourceTask.sourceTaskId ?? '')
+                                      }}
+                                    >
+                                      查看
+                                    </Button>
+                                  </Space>
+                                ),
+                              },
+                            ]
+                          : []),
+                        ...(runSourceTask?.sourceRunId
+                          ? [
+                              {
+                                key: 'source_run',
+                                label: '来源执行',
+                                children: (
+                                  <Space size={4}>
+                                    <code>{runSourceTask.sourceRunId}</code>
+                                    <Button
+                                      size="small"
+                                      type="link"
+                                      onClick={() => {
+                                        setTab('执行记录')
+                                        showRun(runSourceTask.sourceRunId ?? '')
+                                      }}
+                                    >
+                                      查看
+                                    </Button>
+                                  </Space>
+                                ),
+                              },
+                            ]
+                          : []),
                         {
                           key: 'target',
                           label: '执行目标',
@@ -1805,6 +1974,38 @@ export default function TasksPage({
                 )}
               </div>
             )}
+            <div className="regression-field">
+              <label htmlFor="regression-version">目标项目版本</label>
+              <Select
+                id="regression-version"
+                style={{ width: '100%' }}
+                value={regVersion || undefined}
+                placeholder="选择项目版本"
+                options={project.versions.map((version) => ({
+                  value: version.id,
+                  label: version.id,
+                }))}
+                onChange={(value) => setRegVersion(value ?? '')}
+              />
+            </div>
+            <div className="regression-field">
+              <label>用例修订解析方式</label>
+              <Radio.Group
+                value={regRevisionMode}
+                onChange={(event) =>
+                  setRegRevisionMode(event.target.value as 'pinned' | 'latest')
+                }
+              >
+                <Space direction="vertical">
+                  <Radio value="pinned">
+                    固定原修订（严格复测来源中的精确修订号）
+                  </Radio>
+                  <Radio value="latest">
+                    使用最新冻结修订（用例重审后自动取最新已冻结修订）
+                  </Radio>
+                </Space>
+              </Radio.Group>
+            </div>
             {backend && taskEnvs.length > 0 && (
               <div className="regression-field">
                 <label htmlFor="regression-env">执行环境（草稿阶段可再修改）</label>
@@ -1829,6 +2030,15 @@ export default function TasksPage({
           </div>
         )}
       </Modal>
+      <RunCompareModal
+        open={compareState.open}
+        projectId={project.id}
+        actorId={actorId}
+        runs={project.runs}
+        initialBaseId={compareState.baseId}
+        initialTargetId={compareState.targetId}
+        onClose={() => setCompareState({ open: false })}
+      />
     </div>
   )
 }

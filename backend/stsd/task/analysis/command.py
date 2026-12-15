@@ -59,6 +59,17 @@ class ReopenAnalysis:
 
 
 @dataclass(frozen=True)
+class AddRegressionVerification:
+    '''把一次回归执行登记为已确认产品缺陷的回归验证记录。'''
+
+    project_id: str
+    actor_id: str
+    analysis_id: str
+    run_id: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class GetAnalysis:
     project_id: str
     analysis_id: str

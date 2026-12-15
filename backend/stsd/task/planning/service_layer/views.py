@@ -28,6 +28,8 @@ class TaskSummary:
     created_at: str | None
     updated_at: str | None
     env_id: str | None = None
+    source_task_id: str | None = None
+    source_run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,8 @@ def summary(task: Task) -> TaskSummary:
         created_at=to_iso(task.created_at),
         updated_at=to_iso(task.updated_at),
         env_id=task.env_id,
+        source_task_id=task.source_task_id,
+        source_run_id=task.source_run_id,
     )
 
 

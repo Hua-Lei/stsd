@@ -57,6 +57,17 @@ def normalize_env_id(value: object) -> str | None:
     return stripped or None
 
 
+def normalize_source_id(value: object, field_name: str) -> str | None:
+    """来源追溯标识是可选非空字符串。"""
+
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise InvalidArgument(f"{field_name} 必须是字符串")
+    stripped = value.strip()
+    return stripped or None
+
+
 @dataclass
 class TaskItem:
     """计划中的一条修订引用；``seq`` 决定执行顺序。
@@ -104,6 +115,9 @@ class Task:
     env_id: str | None = None
     # 锁定时冻结的完整环境配置副本；执行器只读快照，不再读实时配置。
     config_snapshot: dict[str, object] | None = None
+    # 回归任务来源追溯：复制自哪条任务 / 哪次执行。
+    source_task_id: str | None = None
+    source_run_id: str | None = None
 
     @classmethod
     def create(
@@ -114,6 +128,8 @@ class Task:
         *,
         task_id: str | None = None,
         env_id: object = None,
+        source_task_id: object = None,
+        source_run_id: object = None,
     ) -> Self:
         if not isinstance(project_id, str) or not project_id:
             raise InvalidArgument("project_id 必须是非空字符串")
@@ -129,6 +145,10 @@ class Task:
             created_at=now,
             updated_at=now,
             env_id=normalize_env_id(env_id),
+            source_task_id=normalize_source_id(
+                source_task_id, "source_task_id"
+            ),
+            source_run_id=normalize_source_id(source_run_id, "source_run_id"),
         )
 
     @property

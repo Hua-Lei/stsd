@@ -2904,3 +2904,13 @@
   margin: 0;
   font-size: 13px;
 }
+
+.run-compare-heads { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+.run-compare-head { padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; display: flex; flex-direction: column; gap: 2px; }
+.run-compare-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.run-compare-evidence { padding: 8px 4px; }
+.run-compare-traces-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.run-compare-trace { border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px; margin-bottom: 6px; overflow: auto; }
+.run-compare-trace pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 4px 0; }
+.run-compare-changed-row { background: #fff7e6; }
+.analysis-verifications { margin-top: 8px; }

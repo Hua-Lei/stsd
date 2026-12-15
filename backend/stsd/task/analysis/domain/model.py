@@ -37,6 +37,87 @@ class AnalysisStatus(StrEnum):
     CONFIRMED = "confirmed"
 
 
+class VerificationConclusion(StrEnum):
+    FIXED = "fixed"
+    STILL_FAILING = "still_failing"
+    INCONCLUSIVE = "inconclusive"
+
+
+@dataclass(frozen=True)
+class RegressionVerification:
+    """一次针对已确认缺陷的回归验证记录。
+
+    结论与复测状态由服务端根据真实执行结果计算，不接受前端手填；记录追加在
+    研判上，不修改已确认的缺陷报告正文。
+    """
+
+    verification_id: str
+    verify_run_id: str
+    verify_task_id: str = ""
+    verify_project_version: str = ""
+    verify_env_name: str = ""
+    verify_target_version: str = ""
+    verify_target_base_url: str = ""
+    verify_revision_ver: int = 1
+    verify_result_status: str = ""
+    conclusion: str = "inconclusive"
+    note: str = ""
+    verified_by: str = ""
+    verified_at: datetime | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "verification_id": self.verification_id,
+            "verify_run_id": self.verify_run_id,
+            "verify_task_id": self.verify_task_id,
+            "verify_project_version": self.verify_project_version,
+            "verify_env_name": self.verify_env_name,
+            "verify_target_version": self.verify_target_version,
+            "verify_target_base_url": self.verify_target_base_url,
+            "verify_revision_ver": self.verify_revision_ver,
+            "verify_result_status": self.verify_result_status,
+            "conclusion": self.conclusion,
+            "note": self.note,
+            "verified_by": self.verified_by,
+            "verified_at": (
+                self.verified_at.isoformat()
+                if self.verified_at is not None
+                else None
+            ),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> RegressionVerification:
+        raw_at = data.get("verified_at")
+        verified_at = (
+            datetime.fromisoformat(str(raw_at))
+            if isinstance(raw_at, str) and raw_at
+            else None
+        )
+        raw_revision = data.get("verify_revision_ver", 1)
+        return cls(
+            verification_id=str(data.get("verification_id", "")),
+            verify_run_id=str(data.get("verify_run_id", "")),
+            verify_task_id=str(data.get("verify_task_id", "")),
+            verify_project_version=str(data.get("verify_project_version", "")),
+            verify_env_name=str(data.get("verify_env_name", "")),
+            verify_target_version=str(data.get("verify_target_version", "")),
+            verify_target_base_url=str(data.get("verify_target_base_url", "")),
+            verify_revision_ver=(
+                int(raw_revision)
+                if isinstance(raw_revision, int)
+                and not isinstance(raw_revision, bool)
+                and raw_revision >= 1
+                else 1
+            ),
+            verify_result_status=str(data.get("verify_result_status", "")),
+            conclusion=str(data.get("conclusion", "inconclusive")),
+            note=str(data.get("note", "")),
+            verified_by=str(data.get("verified_by", "")),
+            verified_at=verified_at,
+        )
+
+
 @dataclass(frozen=True)
 class EvidenceRef:
     """一条判据引用：指向结果里的检查项、HTTP 现场或人工补充的材料。"""
@@ -149,6 +230,7 @@ class FailureAnalysis:
     updated_at: datetime
     confirmed_by: str | None = None
     confirmed_at: datetime | None = None
+    verifications: tuple[RegressionVerification, ...] = ()
 
     @classmethod
     def create(
@@ -274,6 +356,18 @@ class FailureAnalysis:
         self.confirmed_at = None
         self.updated_by = actor_id
         self.updated_at = now or utc_now()
+
+    def add_verification(self, verification: RegressionVerification) -> None:
+        """追加一条回归验证记录；不影响已确认的缺陷报告正文。"""
+
+        if not isinstance(verification, RegressionVerification):
+            raise InvalidArgument(
+                "verification must be a RegressionVerification"
+            )
+        self.verifications = (*self.verifications, verification)
+        self.updated_by = verification.verified_by or self.updated_by
+        if verification.verified_at is not None:
+            self.updated_at = verification.verified_at
 
     def fingerprint(self) -> str:
         """研判内容的稳定指纹，用来判断运行级报告是否过期。"""

@@ -9,6 +9,7 @@ from typing import TypeVar
 from sqlalchemy.orm import Session, sessionmaker
 
 from .command import (
+    AddRegressionVerification,
     AssistAnalysis,
     ConfirmAnalysis,
     CreateAnalysis,
@@ -57,6 +58,9 @@ class AnalysisApp:
     confirm_analysis: Callable[[ConfirmAnalysis], AnalysisView]
     reopen_analysis: Callable[[ReopenAnalysis], AnalysisView]
     get_analysis: Callable[[GetAnalysis], AnalysisView]
+    add_regression_verification: Callable[
+        [AddRegressionVerification], AnalysisView
+    ]
     list_analyses: Callable[[ListAnalyses], list[AnalysisSummary]]
     get_defect_report: Callable[[GetDefectReport], DefectReportView]
     assist_analysis: Callable[[AssistAnalysis], AnalysisAssistView]
@@ -116,6 +120,9 @@ def build_analysis_app(
         confirm_analysis=confirm,
         reopen_analysis=bind(service.reopen_analysis),
         get_analysis=bind(service.get_analysis),
+        add_regression_verification=bind_with_evidence(
+            service.add_regression_verification
+        ),
         list_analyses=bind(service.list_analyses),
         get_defect_report=bind(service.get_defect_report),
         assist_analysis=lambda command: service.assist_analysis(

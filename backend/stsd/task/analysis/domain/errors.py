@@ -88,6 +88,20 @@ class DefectReportIncomplete(AnalysisError):
         super().__init__(message)
 
 
+class DuplicateVerification(AnalysisError):
+    """同一缺陷研判不能重复绑定同一次回归验证 Run。"""
+
+    code = "DUPLICATE_VERIFICATION"
+
+    def __init__(self, analysis_id: str, run_id: str) -> None:
+        self.analysis_id = analysis_id
+        self.run_id = run_id
+        super().__init__(
+            f"run {run_id!r} is already recorded as a verification of "
+            f"analysis {analysis_id!r}"
+        )
+
+
 class NotADefect(AnalysisError):
     """只有产品缺陷分类才生成缺陷报告。"""
 

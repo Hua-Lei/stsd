@@ -511,38 +511,36 @@ export default function BackendCaseDetails({
               </Popover>
             </div>
             <div className="backend-revision-actions">
-              <Tooltip title="保存草稿">
-                <span className="backend-revision-action">
-                  <Button
-                    size="small"
-                    aria-label="保存草稿"
-                    icon={<SaveOutlined aria-hidden="true" />}
-                    disabled={busy || readOnly || !editorOpen || !text.trim()}
-                    loading={savingImplementation}
-                    onClick={() => void save()}
-                  >
-                    <span className="backend-action-label">保存</span>
-                  </Button>
-                </span>
-              </Tooltip>
               {trialEnvironments.length > 0 && (
-                <Select
-                  size="small"
-                  aria-label="试跑环境"
-                  className="backend-trial-env"
-                  style={{ minWidth: 120 }}
-                  disabled={busy || trialRunning}
-                  value={trialEnvId || undefined}
-                  allowClear
-                  placeholder="默认环境"
-                  options={trialEnvironments.map((env) => ({
-                    value: env.id,
-                    label: env.target_version
-                      ? `${env.name || env.id} · ${env.target_version}`
-                      : env.name || env.id,
-                  }))}
-                  onChange={(value) => setTrialEnvId(value ?? '')}
-                />
+                <span
+                  className="backend-trial-env-field"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  <span
+                    className="muted backend-trial-env-label"
+                    style={{ fontSize: 12, whiteSpace: 'nowrap' }}
+                  >
+                    环境选择
+                  </span>
+                  <Select
+                    size="small"
+                    aria-label="试跑环境选择"
+                    title="选择试跑使用的环境"
+                    className="backend-trial-env"
+                    style={{ minWidth: 120 }}
+                    disabled={busy || trialRunning}
+                    value={trialEnvId || undefined}
+                    allowClear
+                    placeholder="选择环境"
+                    options={trialEnvironments.map((env) => ({
+                      value: env.id,
+                      label: env.target_version
+                        ? `${env.name || env.id} · ${env.target_version}`
+                        : env.name || env.id,
+                    }))}
+                    onChange={(value) => setTrialEnvId(value ?? '')}
+                  />
+                </span>
               )}
               <Tooltip title="试跑">
                 <span className="backend-revision-action">
@@ -557,6 +555,20 @@ export default function BackendCaseDetails({
                     onClick={() => void runTrial()}
                   >
                     <span className="backend-action-label">试跑</span>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip title="保存草稿">
+                <span className="backend-revision-action">
+                  <Button
+                    size="small"
+                    aria-label="保存草稿"
+                    icon={<SaveOutlined aria-hidden="true" />}
+                    disabled={busy || readOnly || !editorOpen || !text.trim()}
+                    loading={savingImplementation}
+                    onClick={() => void save()}
+                  >
+                    <span className="backend-action-label">保存</span>
                   </Button>
                 </span>
               </Tooltip>

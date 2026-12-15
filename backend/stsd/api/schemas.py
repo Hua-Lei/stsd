@@ -165,6 +165,8 @@ class CreateTaskRequest(RequestBody):
     project_version: str | int
     title: str | None = None
     env_id: str | None = None
+    source_task_id: str | None = None
+    source_run_id: str | None = None
 
 
 class RenameTaskRequest(RequestBody):
@@ -239,6 +241,13 @@ class UpdateAnalysisRequest(RequestBody):
     actual: str = ''
     repro_steps: str = ''
     environment: str = ''
+
+
+class AddVerificationRequest(RequestBody):
+    '''把一次回归 Run 登记为已确认产品缺陷的回归验证。'''
+
+    run_id: str
+    note: str = ''
 
 
 class AssistAnalysisRequest(RequestBody):

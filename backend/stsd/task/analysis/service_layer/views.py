@@ -5,7 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...common import to_iso
-from ..domain.model import AnalysisCategory, EvidenceRef, FailureAnalysis
+from ..domain.model import (
+    AnalysisCategory,
+    EvidenceRef,
+    FailureAnalysis,
+    RegressionVerification,
+)
 from ..ports import AnalysisSuggestion
 
 
@@ -73,6 +78,23 @@ class AnalysisSummary:
 
 
 @dataclass(frozen=True)
+class RegressionVerificationView:
+    verification_id: str
+    verify_run_id: str
+    verify_task_id: str
+    verify_project_version: str
+    verify_env_name: str
+    verify_target_version: str
+    verify_target_base_url: str
+    verify_revision_ver: int
+    verify_result_status: str
+    conclusion: str
+    note: str
+    verified_by: str
+    verified_at: str | None
+
+
+@dataclass(frozen=True)
 class AnalysisView(AnalysisSummary):
     task_name: str
     project_version: str
@@ -86,6 +108,7 @@ class AnalysisView(AnalysisSummary):
     created_at: str | None
     export: ExportResultView | None = None
     export_error: str | None = None
+    verifications: tuple[RegressionVerificationView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -171,6 +194,24 @@ def detail(analysis: FailureAnalysis) -> AnalysisView:
         ),
         created_by=analysis.created_by,
         created_at=to_iso(analysis.created_at),
+        verifications=tuple(
+            RegressionVerificationView(
+                verification_id=item.verification_id,
+                verify_run_id=item.verify_run_id,
+                verify_task_id=item.verify_task_id,
+                verify_project_version=item.verify_project_version,
+                verify_env_name=item.verify_env_name,
+                verify_target_version=item.verify_target_version,
+                verify_target_base_url=item.verify_target_base_url,
+                verify_revision_ver=item.verify_revision_ver,
+                verify_result_status=item.verify_result_status,
+                conclusion=item.conclusion,
+                note=item.note,
+                verified_by=item.verified_by,
+                verified_at=to_iso(item.verified_at),
+            )
+            for item in analysis.verifications
+        ),
     )
 
 

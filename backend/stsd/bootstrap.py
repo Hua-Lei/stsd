@@ -383,6 +383,7 @@ def _create_schema(engine: Engine) -> None:
     # 新增列不会由 create_all 补到已有表上，旧库需要显式升级。
     planning_orm.upgrade_schema(engine)
     results_orm.upgrade_schema(engine)
+    analysis_orm.upgrade_schema(engine)
     # 新增操作类型后，旧 SQLite 库的 CHECK 约束需要重建表才能接受新 kind。
     agent_store.upgrade_operation_kinds(engine)
 

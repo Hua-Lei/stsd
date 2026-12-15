@@ -70,6 +70,8 @@ class ResultsAnalysisReader(RunEvidenceReader):
                 trace_count=result.trace_count,
                 duration_ms=result.duration_ms,
                 received_at=run.received_at,
+                env_name=run.env_name,
+                target_version=run.target_version,
             )
             for result in run.results
         )

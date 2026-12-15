@@ -16,6 +16,8 @@ class CreateTask:
     project_version: str | int | None
     title: str | None = None
     env_id: str | None = None
+    source_task_id: str | None = None
+    source_run_id: str | None = None
 
 
 @dataclass(frozen=True)

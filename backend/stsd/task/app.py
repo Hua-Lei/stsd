@@ -16,6 +16,7 @@ from stsd.shared.events import EventPublisher
 from .analysis import AnalysisApp, RunEvidenceReader, build_analysis_app
 from .planning import (
     PlanningApp,
+    ProjectConfigLookup,
     ProjectVersionLookup,
     TestPointCatalog,
     build_planning_app,
@@ -34,6 +35,7 @@ def build_task_app(
     session_factory: sessionmaker[Session],
     testpoints: TestPointCatalog,
     project_versions: ProjectVersionLookup,
+    project_configs: ProjectConfigLookup,
     publisher: EventPublisher | None = None,
     *,
     analysis_reader: RunEvidenceReader,
@@ -42,6 +44,7 @@ def build_task_app(
         session_factory,
         testpoints,
         project_versions,
+        project_configs,
         publisher,
     )
     results = build_results_app(

@@ -46,17 +46,26 @@ class TrialRunnerAdapter(TrialRunner):
 
     def __init__(
         self,
-        exec_testcase_for_test: Callable[[str, str, int], RevisionOutcome],
+        exec_testcase_for_test: Callable[..., RevisionOutcome],
     ) -> None:
         self._exec_testcase_for_test = exec_testcase_for_test
 
     def run_trial(
-        self, actor_id: str, testpoint_id: str, revision_ver: int
+        self,
+        actor_id: str,
+        testpoint_id: str,
+        revision_ver: int,
+        env_id: str | None = None,
     ) -> TrialOutcome:
         try:
-            outcome = self._exec_testcase_for_test(
-                actor_id, testpoint_id, revision_ver
-            )
+            if env_id is None:
+                outcome = self._exec_testcase_for_test(
+                    actor_id, testpoint_id, revision_ver
+                )
+            else:
+                outcome = self._exec_testcase_for_test(
+                    actor_id, testpoint_id, revision_ver, env_id
+                )
         except ExecError as exc:
             raise ToolFailure(_error_code(exc), str(exc)) from exc
         return TrialOutcome(

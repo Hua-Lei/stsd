@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from stsd.api.deps import ActorDep, ContextDep
-from stsd.api.schemas import ERROR_RESPONSES
+from stsd.api.schemas import ERROR_RESPONSES, TrialRequest
 from stsd.executor import ExecutionStatus, RevisionOutcome
 
 router = APIRouter(
@@ -32,9 +32,13 @@ def trial_revision(
     revision_ver: int,
     context: ContextDep,
     actor: ActorDep,
+    payload: TrialRequest | None = None,
 ) -> RevisionOutcome:
-    '''同步试跑一条修订；结果直接返回，不进入任务与结果系统。'''
+    '''同步试跑一条修订；可指定 env_id，省略时回落到项目默认环境。'''
 
     return context.executor.exec_testcase_for_test(
-        actor, testpoint_id, revision_ver
+        actor,
+        testpoint_id,
+        revision_ver,
+        payload.env_id if payload is not None else None,
     )

@@ -190,10 +190,15 @@ export function trialRevision(
   testpointId: string,
   revisionVer: number,
   options: RequestOptions = {},
+  envId?: string,
 ): Promise<RevisionTrialResult> {
   return request<RevisionTrialResult>(
     `/library/testpoints/${encodeURIComponent(testpointId)}/revisions/${revisionVer}/trial`,
-    { ...options, method: 'POST' },
+    {
+      ...options,
+      method: 'POST',
+      ...(envId ? { body: { env_id: envId } } : {}),
+    },
   )
 }
 

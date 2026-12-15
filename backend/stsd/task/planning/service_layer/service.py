@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from stsd.shared.env_config import normalize_web_config, resolve_environment
 from stsd.shared.events import EventPublisher, TaskStarted
 
 from ..command import (
@@ -19,10 +20,12 @@ from ..command import (
     LockTask,
     RemoveItems,
     RenameTask,
+    SetTaskEnvironment,
     StartTask,
 )
 from ..domain.errors import (
     EmptyTask,
+    EnvironmentNotFound,
     InvalidArgument,
     ProjectVersionNotFound,
     RevisionNotFound,
@@ -30,7 +33,7 @@ from ..domain.errors import (
     TaskNotFound,
 )
 from ..domain.model import Status, Task, require_project_version
-from ..ports import ProjectVersionLookup
+from ..ports import ProjectConfigLookup, ProjectVersionLookup
 from . import views
 from .unit_of_work import AbstractUnitOfWork
 
@@ -51,7 +54,12 @@ def create_task(
     ):
         raise ProjectVersionNotFound(command.project_id, project_version)
 
-    task = Task.create(command.project_id, project_version, command.title)
+    task = Task.create(
+        command.project_id,
+        project_version,
+        command.title,
+        env_id=command.env_id,
+    )
     with uow:
         uow.tasks.save(task)
         uow.commit()
@@ -76,9 +84,11 @@ def rename_task(
 
 
 def lock_task(
-    uow: AbstractUnitOfWork, command: LockTask
+    uow: AbstractUnitOfWork,
+    project_configs: ProjectConfigLookup,
+    command: LockTask,
 ) -> views.LockTaskResult:
-    """锁定任务：要求非空，且每条引用仍是可读的已冻结修订。"""
+    """锁定任务：校验环境并把完整环境配置副本冻结到任务上。"""
 
     with uow:
         task = _require_task(uow, command.task_id)
@@ -92,13 +102,44 @@ def lock_task(
             if (testpoint_id, revision_ver) not in frozen:
                 raise RevisionNotFound(testpoint_id, revision_ver)
 
-        task.lock()
+        raw_config = project_configs.get_web_config(task.project_id)
+        if raw_config is None:
+            raise EnvironmentNotFound(
+                task.project_id, task.env_id or "default"
+            )
+        config = normalize_web_config(raw_config)
+        environment = resolve_environment(config, task.env_id)
+        if environment is None:
+            raise EnvironmentNotFound(
+                task.project_id, task.env_id or "default"
+            )
+
+        task.lock(
+            env_id=environment["id"], config_snapshot=environment
+        )
         uow.tasks.save(task)
         uow.commit()
         return views.LockTaskResult(
             task_id=task.task_id,
             status=task.status.value,
             item_count=task.item_count,
+        )
+
+
+def set_task_environment(
+    uow: AbstractUnitOfWork, command: SetTaskEnvironment
+) -> views.SetTaskEnvironmentResult:
+    """草稿阶段选择或更换任务使用的环境配置。"""
+
+    with uow:
+        task = _require_task(uow, command.task_id)
+        task.set_environment(command.env_id)
+        uow.tasks.save(task)
+        uow.commit()
+        return views.SetTaskEnvironmentResult(
+            task_id=task.task_id,
+            env_id=task.env_id,
+            rev=task.rev,
         )
 
 

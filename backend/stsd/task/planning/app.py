@@ -22,9 +22,10 @@ from .command import (
     LockTask,
     RemoveItems,
     RenameTask,
+    SetTaskEnvironment,
     StartTask,
 )
-from .ports import ProjectVersionLookup, TestPointCatalog
+from .ports import ProjectConfigLookup, ProjectVersionLookup, TestPointCatalog
 from .service_layer import service
 from .service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -36,6 +37,7 @@ from .service_layer.views import (
     LockTaskResult,
     RemoveItemsResult,
     RenameTaskResult,
+    SetTaskEnvironmentResult,
     StartTaskResult,
     TaskSummary,
     TaskView,
@@ -51,6 +53,9 @@ class PlanningApp:
 
     create_task: Callable[[CreateTask], CreateTaskResult]
     rename_task: Callable[[RenameTask], RenameTaskResult]
+    set_task_environment: Callable[
+        [SetTaskEnvironment], SetTaskEnvironmentResult
+    ]
     add_items: Callable[[AddItems], AddItemsResult]
     remove_items: Callable[[RemoveItems], RemoveItemsResult]
     lock_task: Callable[[LockTask], LockTaskResult]
@@ -64,6 +69,7 @@ def build_planning_app(
     session_factory: sessionmaker[Session],
     testpoints: TestPointCatalog,
     project_versions: ProjectVersionLookup,
+    project_configs: ProjectConfigLookup,
     publisher: EventPublisher | None = None,
 ) -> PlanningApp:
     """把规划的用例绑定成 ``command -> 冻结数据类`` 的可调用对象。"""
@@ -103,15 +109,25 @@ def build_planning_app(
 
         return bound
 
+    def lock_task(
+        command: LockTask,
+    ) -> LockTaskResult:
+        return service.lock_task(
+            new_uow(command.project_id),
+            project_configs,
+            command,
+        )
+
     def read_detail(task_id: str) -> TaskView | None:
         return service.get_task_detail(new_uow(None), task_id)
 
     return PlanningApp(
         create_task=bind_with_project_versions(service.create_task),
         rename_task=bind(service.rename_task),
+        set_task_environment=bind(service.set_task_environment),
         add_items=bind(service.add_items),
         remove_items=bind(service.remove_items),
-        lock_task=bind(service.lock_task),
+        lock_task=lock_task,
         start_task=bind_with_publisher(service.start_task),
         get_task=bind(service.get_task),
         list_tasks=bind(service.list_tasks),

@@ -19,6 +19,7 @@ from typing import TypeVar
 from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.access.command import (
+    AddProjectEnvironment,
     AddProjectVersion,
     AddProjectVersionDocument,
     AddUserToProject,
@@ -27,19 +28,24 @@ from stsd.access.command import (
     CreateUser,
     DeleteProject,
     GetProject,
+    GetProjectConfigRaw,
     GetProjectMembers,
     GetProjectVersion,
     GetProjectVersionDocument,
     GetUserProjects,
+    ListProjectEnvironments,
     ListProjectVersionDocuments,
     ListProjectVersions,
+    RemoveProjectEnvironment,
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
     ReplaceProjectVersionDocs,
     UpdateProject,
+    UpdateProjectEnvironment,
     UpdateProjectVersionDocument,
 )
 from stsd.access.service_layer.service import (
+    add_project_environment,
     add_project_version,
     add_project_version_document,
     add_user_to_project,
@@ -48,16 +54,20 @@ from stsd.access.service_layer.service import (
     create_user,
     delete_project,
     get_project,
+    get_project_config_raw,
     get_project_members,
     get_project_version,
     get_project_version_document,
     get_user_projects,
+    list_project_environments,
     list_project_version_documents,
     list_project_versions,
+    remove_project_environment,
     remove_project_version_document,
     remove_user_from_project,
     replace_project_version_docs,
     update_project,
+    update_project_environment,
     update_project_version_document,
 )
 from stsd.access.service_layer.unit_of_work import (
@@ -68,6 +78,9 @@ from stsd.access.service_layer.views import (
     DeleteProjectResult,
     DocumentSummaryView,
     DocumentView,
+    ProjectConfigView,
+    ProjectEnvironmentView,
+    ProjectEnvironmentsView,
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
@@ -114,6 +127,19 @@ class AccessApp:
     ]
     get_user_projects: Callable[[GetUserProjects], list[ProjectView]]
     get_project: Callable[[GetProject], ProjectView]
+    get_project_config_raw: Callable[[GetProjectConfigRaw], ProjectConfigView]
+    add_project_environment: Callable[
+        [AddProjectEnvironment], ProjectEnvironmentView
+    ]
+    update_project_environment: Callable[
+        [UpdateProjectEnvironment], ProjectEnvironmentView
+    ]
+    remove_project_environment: Callable[
+        [RemoveProjectEnvironment], ProjectEnvironmentsView
+    ]
+    list_project_environments: Callable[
+        [ListProjectEnvironments], ProjectEnvironmentsView
+    ]
     get_project_members: Callable[[GetProjectMembers], list[ProjectMemberView]]
     list_project_versions: Callable[[ListProjectVersions], list[str]]
     get_project_version: Callable[[GetProjectVersion], ProjectVersionView]
@@ -160,6 +186,11 @@ def build_access_app(
         remove_user_from_project=bind(remove_user_from_project),
         get_user_projects=bind(get_user_projects),
         get_project=bind(get_project),
+        get_project_config_raw=bind(get_project_config_raw),
+        add_project_environment=bind(add_project_environment),
+        update_project_environment=bind(update_project_environment),
+        remove_project_environment=bind(remove_project_environment),
+        list_project_environments=bind(list_project_environments),
         get_project_members=bind(get_project_members),
         list_project_versions=bind(list_project_versions),
         list_project_version_documents=bind(

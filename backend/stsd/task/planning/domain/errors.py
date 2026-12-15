@@ -87,6 +87,19 @@ class ProjectVersionNotFound(PlanningError):
         )
 
 
+class EnvironmentNotFound(PlanningError):
+    """任务选择或默认回落的环境配置不存在。"""
+
+    code = "ENVIRONMENT_NOT_FOUND"
+
+    def __init__(self, project_id: str, env_id: str) -> None:
+        self.project_id = project_id
+        self.env_id = env_id
+        super().__init__(
+            f"environment {env_id!r} not found in project {project_id!r}"
+        )
+
+
 class RevisionNotFound(PlanningError):
     """任务引用的修订不存在，或不再是已冻结修订。"""
 

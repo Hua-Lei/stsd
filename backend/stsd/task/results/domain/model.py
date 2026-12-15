@@ -120,6 +120,8 @@ class RunRecord:
     project_version: str
     received_at: datetime
     target_base_url: str = ""
+    env_name: str = ""
+    target_version: str = ""
     results: list[RevisionResultRecord] = field(default_factory=list)
 
     @classmethod
@@ -132,6 +134,8 @@ class RunRecord:
         task_name: str = "",
         project_version: str = "",
         target_base_url: str = "",
+        env_name: str = "",
+        target_version: str = "",
         received_at: datetime | None = None,
     ) -> RunRecord:
         if not isinstance(run_id, str) or not run_id:
@@ -144,6 +148,10 @@ class RunRecord:
             raise InvalidEvent("project_version must be a string")
         if not isinstance(target_base_url, str):
             raise InvalidEvent("target_base_url must be a string")
+        if not isinstance(env_name, str):
+            raise InvalidEvent("env_name must be a string")
+        if not isinstance(target_version, str):
+            raise InvalidEvent("target_version must be a string")
         if not all(isinstance(item, RevisionResultRecord) for item in results):
             raise InvalidEvent("results must be RevisionResultRecord objects")
 
@@ -159,6 +167,8 @@ class RunRecord:
             project_version=project_version,
             received_at=received_at or utc_now(),
             target_base_url=target_base_url,
+            env_name=env_name,
+            target_version=target_version,
             results=records,
         )
 

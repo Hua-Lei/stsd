@@ -27,6 +27,33 @@ class ProjectView:
 
 
 @dataclass(frozen=True)
+class ProjectConfigView:
+    '''内部读端口返回的明文 Web 配置；不直接暴露到 HTTP。'''
+
+    project_id: str
+    web_config: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ProjectEnvironmentView:
+    '''单条环境配置的对外读模型；敏感值已脱敏。'''
+
+    id: str
+    name: str
+    target_version: str
+    base_url: str
+    variables: dict[str, Any]
+    hooks: dict[str, Any]
+    allow_trial: bool
+
+
+@dataclass(frozen=True)
+class ProjectEnvironmentsView:
+    default_env_id: str
+    environments: tuple[ProjectEnvironmentView, ...]
+
+
+@dataclass(frozen=True)
 class ProjectMemberView:
     project_id: str
     user_id: str

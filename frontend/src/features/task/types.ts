@@ -21,10 +21,12 @@ export interface TaskSummary {
   item_count: number
   created_at: string | null
   updated_at: string | null
+  env_id?: string | null
 }
 
 export interface TaskView extends TaskSummary {
   items: TaskItemView[]
+  config_snapshot?: Record<string, unknown> | null
 }
 
 export interface CreateTaskResult {
@@ -100,6 +102,8 @@ export interface RunSummary {
   received_at: string | null
   counts: RunCounts
   target_base_url?: string
+  env_name?: string
+  target_version?: string
 }
 
 /** 平台无关的子检查项明细（pytest 用例、断言项等）。 */

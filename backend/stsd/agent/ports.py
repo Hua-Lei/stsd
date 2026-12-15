@@ -265,11 +265,23 @@ class TaskWriter(Protocol):
         ...
 
 
+class EnvironmentReader(Protocol):
+    '''只读端口：列出项目环境配置（敏感值脱敏），供 Agent 选用 env_id。'''
+
+    def list_environments(self, project_id: str) -> dict[str, Any]:
+        '''返回 ``{"default_env_id": ..., "environments": [...]}``。'''
+        ...
+
+
 class TrialRunner(Protocol):
     '''可选的执行器试跑端口：在会话内同步验证一条修订的实现。'''
 
     def run_trial(
-        self, actor_id: str, testpoint_id: str, revision_ver: int
+        self,
+        actor_id: str,
+        testpoint_id: str,
+        revision_ver: int,
+        env_id: str | None = None,
     ) -> TrialOutcome:
         '''同步试跑一条修订；执行器拒绝时由实现折叠成 ``ToolFailure``。'''
         ...

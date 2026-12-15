@@ -66,10 +66,27 @@ function hookFormValues(raw: unknown): HookFormValues {
   }
 }
 
+function defaultEnvironmentHooks(
+  webConfig: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const environments = Array.isArray(webConfig?.environments)
+    ? webConfig.environments.filter(isRecord)
+    : []
+  if (environments.length) {
+    const defaultId = webConfig?.default_env_id
+    const env =
+      (typeof defaultId === 'string'
+        ? environments.find((entry) => entry.id === defaultId)
+        : undefined) ?? environments[0]
+    return isRecord(env.hooks) ? env.hooks : {}
+  }
+  return {}
+}
+
 export function projectHooksFormValues(
   webConfig: Record<string, unknown> | undefined,
 ): ProjectHooksFormValues {
-  const hooks = isRecord(webConfig?.hooks) ? webConfig.hooks : {}
+  const hooks = defaultEnvironmentHooks(webConfig)
   return {
     before: hookFormValues(hooks.before_run),
     after: hookFormValues(hooks.after_run),
@@ -101,7 +118,16 @@ export function hookHeadersError(value: unknown): string | null {
   }
   if (!isRecord(parsed)) return '请求头必须是 JSON 对象'
   for (const [name, headerValue] of Object.entries(parsed)) {
-    if (typeof headerValue !== 'string') return `请求头 ${name} 的值必须是字符串`
+    if (typeof headerValue === 'string') continue
+    // 服务端对敏感请求头返回脱敏占位符；原样回传时服务端会保留旧明文。
+    if (
+      isRecord(headerValue) &&
+      headerValue.value === null &&
+      ('is_set' in headerValue || 'hint' in headerValue)
+    ) {
+      continue
+    }
+    return `请求头 ${name} 的值必须是字符串`
   }
   return null
 }

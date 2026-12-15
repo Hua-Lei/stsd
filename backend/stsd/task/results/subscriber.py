@@ -29,6 +29,10 @@ class ResultRecordingSubscriber:
                 target_base_url=_text(
                     getattr(event, "target_base_url", "")
                 ),
+                env_name=_text(getattr(event, "env_name", "")),
+                target_version=_text(
+                    getattr(event, "target_version", "")
+                ),
                 testpoint_names={
                     (result.testpoint_id, result.revision_ver): name
                     for result in event.results

@@ -95,6 +95,20 @@ runs = Table(
         default="",
         server_default=text("''"),
     ),
+    Column(
+        "env_name",
+        String,
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    ),
+    Column(
+        "target_version",
+        String,
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    ),
     Column("received_at", UTCDateTime, nullable=False),
 )
 
@@ -212,6 +226,16 @@ def upgrade_schema(engine: Engine) -> None:
     if 'target_base_url' not in run_columns:
         statements.append(
             "ALTER TABLE runs ADD COLUMN target_base_url VARCHAR NOT NULL "
+            "DEFAULT ''"
+        )
+    if 'env_name' not in run_columns:
+        statements.append(
+            "ALTER TABLE runs ADD COLUMN env_name VARCHAR NOT NULL "
+            "DEFAULT ''"
+        )
+    if 'target_version' not in run_columns:
+        statements.append(
+            "ALTER TABLE runs ADD COLUMN target_version VARCHAR NOT NULL "
             "DEFAULT ''"
         )
     if 'checks_json' not in result_columns:

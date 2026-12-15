@@ -38,4 +38,6 @@ class PlanningTaskReader:
                 )
                 for item in task.items
             ),
+            env_id=task.env_id,
+            config_snapshot=task.config_snapshot,
         )

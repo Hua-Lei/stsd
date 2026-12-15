@@ -86,6 +86,32 @@ class DocumentNotFound(AccessError):
         )
 
 
+class EnvironmentNotFound(AccessError):
+    '''项目下不存在指定 id 的环境配置。'''
+
+    code = 'ENVIRONMENT_NOT_FOUND'
+
+    def __init__(self, project_id: str, env_id: str) -> None:
+        self.project_id = project_id
+        self.env_id = env_id
+        super().__init__(
+            f'environment {env_id!r} not found in project {project_id!r}'
+        )
+
+
+class DuplicateEnvironment(AccessError):
+    '''同一项目下环境 id 唯一。'''
+
+    code = 'DUPLICATE_ENVIRONMENT'
+
+    def __init__(self, project_id: str, env_id: str) -> None:
+        self.project_id = project_id
+        self.env_id = env_id
+        super().__init__(
+            f'project {project_id!r} already has environment {env_id!r}'
+        )
+
+
 class DuplicateProjectVersion(AccessError):
     '''同一项目内 ``proj_ver`` 唯一，重复添加时报错。'''
 

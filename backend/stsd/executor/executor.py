@@ -13,6 +13,14 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
+from stsd.shared.env_config import (
+    default_environment,
+    get_environment,
+    normalize_environment,
+    normalize_web_config,
+    resolve_environment,
+    runtime_config,
+)
 from stsd.shared.events import EventPublisher, TaskExecCompleted
 from stsd.shared.execution import RevisionResult
 
@@ -114,12 +122,21 @@ class Executor:
 
     # ------------------------------------------------------------------ 同步试跑
     def exec_testcase_for_test(
-        self, actor_id: str, testpoint_id: str, revision_ver: int
+        self,
+        actor_id: str,
+        testpoint_id: str,
+        revision_ver: int,
+        env_id: str | None = None,
     ) -> RevisionOutcome:
-        '''同步试跑一条修订；不入队、不写队列、不发事件。'''
+        '''同步试跑一条修订；不入队、不写队列、不发事件。
+
+        ``env_id`` 显式指定环境配置；省略时回落到项目默认环境。
+        '''
         _require_text(actor_id, 'actor_id')
         _require_text(testpoint_id, 'testpoint_id')
         _require_revision_ver(revision_ver)
+        if env_id is not None:
+            env_id = _require_text(env_id, 'env_id')
         run_id = f'trial-{uuid4().hex[:12]}'
 
         try:
@@ -128,6 +145,7 @@ class Executor:
                 revision_ver,
                 require_frozen=False,
                 run_id=run_id,
+                env_id=env_id,
             )
         except BindingUnavailable as exc:
             return RevisionOutcome(
@@ -156,14 +174,39 @@ class Executor:
             raise TaskNotFound(entry.task_id)
         if task.status != 'LOCKED':
             raise TaskNotExecutable(entry.task_id, task.status)
-        web_config = self._binding_lookup.get_web_config(task.project_id)
+        web_config, env_name, target_version = self._resolve_task_config(task)
         outcomes = self._execute_task(task, web_config, entry.task_run_id)
         return _build_event(
             task,
             entry.task_run_id,
             outcomes,
             _target_base_url(web_config),
+            env_name,
+            target_version,
         )
+
+    def _resolve_task_config(
+        self, task: TaskDetail
+    ) -> tuple[Mapping[str, Any] | None, str, str]:
+        '''优先使用任务上冻结的快照；历史任务回落到项目实时配置。'''
+
+        snapshot = task.config_snapshot
+        if isinstance(snapshot, Mapping) and snapshot:
+            env = normalize_environment(snapshot)
+            if env is not None:
+                return (
+                    runtime_config(env),
+                    env['name'],
+                    env['target_version'],
+                )
+        raw = self._binding_lookup.get_web_config(task.project_id)
+        if raw is None:
+            return None, '', ''
+        normalized = normalize_web_config(raw)
+        env = resolve_environment(normalized, task.env_id)
+        if env is None:
+            return None, '', ''
+        return runtime_config(env), env['name'], env['target_version']
 
     # ------------------------------------------------------------------ 执行
     def _execute_task(
@@ -258,6 +301,7 @@ class Executor:
         require_frozen: bool,
         run_id: str,
         web_config: Mapping[str, Any] | None | object = _USE_REVISION_PROJECT,
+        env_id: str | None = None,
     ) -> RevisionInput:
         revision = self._testpoint_reader.get_revision(
             testpoint_id, revision_ver
@@ -276,9 +320,10 @@ class Executor:
             raise ImplementationMissing(testpoint_id, revision_ver)
 
         if web_config is _USE_REVISION_PROJECT:
-            resolved_config = self._binding_lookup.get_web_config(
+            raw_config = self._binding_lookup.get_web_config(
                 revision.project_id
             )
+            resolved_config = _resolve_trial_config(raw_config, env_id)
         else:
             resolved_config = web_config  # type: ignore[assignment]
         bindings = {
@@ -295,11 +340,42 @@ class Executor:
         )
 
 
+def _resolve_trial_config(
+    raw_config: Mapping[str, Any] | None, env_id: str | None
+) -> Mapping[str, Any] | None:
+    '''试跑时按显式 env_id 或默认环境解析成执行器认识的原生配置形状。'''
+
+    if raw_config is None:
+        return None
+    if not isinstance(raw_config, Mapping):
+        return raw_config  # type: ignore[return-value]
+    normalized = normalize_web_config(raw_config)
+    if env_id is not None:
+        env = get_environment(normalized, env_id)
+        if env is None:
+            raise BindingUnavailable(
+                f'environment {env_id!r} is missing from project web_config'
+            )
+    else:
+        env = default_environment(normalized)
+        if env is None:
+            raise BindingUnavailable(
+                'project web_config has no environment'
+            )
+    if not env.get('allow_trial', True):
+        raise BindingUnavailable(
+            f'environment {env["id"]!r} is not allowed for trial runs'
+        )
+    return runtime_config(env)
+
+
 def _build_event(
     task: TaskDetail,
     task_run_id: str,
     outcomes: Sequence[RevisionOutcome],
     target_base_url: str,
+    env_name: str = '',
+    target_version: str = '',
 ) -> TaskExecCompleted:
     return TaskExecCompleted(
         task_id=task.task_id,
@@ -317,6 +393,8 @@ def _build_event(
             for outcome in outcomes
         ),
         target_base_url=target_base_url,
+        env_name=env_name,
+        target_version=target_version,
     )
 
 

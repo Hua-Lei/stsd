@@ -28,6 +28,40 @@ export interface ProjectView {
   created_at: string
 }
 
+/** 敏感值对外只返回脱敏形态：value 恒为 null，hint 供占位显示。 */
+export interface MaskedValue {
+  value: null
+  is_set: boolean
+  hint: string
+}
+
+export interface ProjectEnvironmentView {
+  id: string
+  name: string
+  target_version: string
+  base_url: string
+  variables: Record<string, string | MaskedValue>
+  hooks: Record<string, unknown>
+  allow_trial: boolean
+}
+
+export interface ProjectEnvironmentsView {
+  default_env_id: string
+  environments: ProjectEnvironmentView[]
+}
+
+export interface EnvironmentInput {
+  id?: string
+  name?: string
+  target_version?: string
+  base_url?: string
+  /** null 或脱敏占位符表示保留旧明文；省略键表示删除该变量。 */
+  variables?: Record<string, string | null | MaskedValue>
+  hooks?: Record<string, unknown>
+  allow_trial?: boolean
+  is_default?: boolean | null
+}
+
 export interface DeleteProjectResult {
   project_id: string
   deleted: boolean
@@ -143,6 +177,59 @@ export function updateProject(
     actorId,
     body: patch,
   })
+}
+
+function environmentsPath(projectId: string): string {
+  return `${projectPath(projectId)}/environments`
+}
+
+export function listProjectEnvironments(
+  projectId: string,
+  options: RequestOptions = {},
+): Promise<ProjectEnvironmentsView> {
+  return request<ProjectEnvironmentsView>(environmentsPath(projectId), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export function addProjectEnvironment(
+  projectId: string,
+  environment: EnvironmentInput,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectEnvironmentView> {
+  return request<ProjectEnvironmentView>(environmentsPath(projectId), {
+    ...options,
+    method: 'POST',
+    actorId,
+    body: environment,
+  })
+}
+
+export function updateProjectEnvironment(
+  projectId: string,
+  envId: string,
+  environment: EnvironmentInput,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectEnvironmentView> {
+  return request<ProjectEnvironmentView>(
+    `${environmentsPath(projectId)}/${encodeURIComponent(envId)}`,
+    { ...options, method: 'PUT', actorId, body: environment },
+  )
+}
+
+export function removeProjectEnvironment(
+  projectId: string,
+  envId: string,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectEnvironmentsView> {
+  return request<ProjectEnvironmentsView>(
+    `${environmentsPath(projectId)}/${encodeURIComponent(envId)}`,
+    { ...options, method: 'DELETE', actorId },
+  )
 }
 
 function versionsPath(projectId: string): string {

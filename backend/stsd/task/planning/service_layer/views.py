@@ -27,11 +27,20 @@ class TaskSummary:
     item_count: int
     created_at: str | None
     updated_at: str | None
+    env_id: str | None = None
 
 
 @dataclass(frozen=True)
 class TaskView(TaskSummary):
     items: tuple[TaskItemView, ...] = ()
+    config_snapshot: dict[str, object] | None = None
+
+
+@dataclass(frozen=True)
+class SetTaskEnvironmentResult:
+    task_id: str
+    env_id: str | None
+    rev: int
 
 
 @dataclass(frozen=True)
@@ -103,6 +112,7 @@ def summary(task: Task) -> TaskSummary:
         item_count=task.item_count,
         created_at=to_iso(task.created_at),
         updated_at=to_iso(task.updated_at),
+        env_id=task.env_id,
     )
 
 
@@ -116,6 +126,11 @@ def detail(task: Task) -> TaskView:
             for field in TaskSummary.__dataclass_fields__
         },
         items=tuple(item_view(item) for item in task.items),
+        config_snapshot=(
+            dict(task.config_snapshot)
+            if isinstance(task.config_snapshot, dict)
+            else None
+        ),
     )
 
 

@@ -32,6 +32,8 @@ class RunSummary:
     received_at: str | None
     counts: dict[str, int]
     target_base_url: str = ""
+    env_name: str = ""
+    target_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,8 @@ def summary(run: RunRecord) -> RunSummary:
         received_at=to_iso(run.received_at),
         counts=run.counts(),
         target_base_url=run.target_base_url,
+        env_name=run.env_name,
+        target_version=run.target_version,
     )
 
 

@@ -11,13 +11,22 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from stsd.access import GetProject, ProjectNotFound, ProjectView
+from stsd.access import (
+    GetProjectConfigRaw,
+    ProjectConfigView,
+    ProjectNotFound,
+    ProjectView,
+)
 
 
 class AccessProjectConfigLookup:
+    '''执行器/规划使用的内部明文读端口，不走 HTTP 脱敏读模型。'''
+
     def __init__(
         self,
-        read_project: Callable[[GetProject], ProjectView],
+        read_project: Callable[
+            [GetProjectConfigRaw], ProjectConfigView | ProjectView
+        ],
     ) -> None:
         self._read_project = read_project
 
@@ -25,7 +34,7 @@ class AccessProjectConfigLookup:
         '''项目存在时返回 ``web_config`` 的副本，不存在返回 ``None``。'''
         try:
             project = self._read_project(
-                GetProject(project_id=project_id)
+                GetProjectConfigRaw(project_id=project_id)
             )
         except ProjectNotFound:
             return None

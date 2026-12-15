@@ -63,6 +63,8 @@ def record_task_results(
             task_name=command.task_name or command.task_id,
             project_version=command.project_version,
             target_base_url=command.target_base_url,
+            env_name=command.env_name,
+            target_version=command.target_version,
             results=records,
         )
         uow.runs.add(run)

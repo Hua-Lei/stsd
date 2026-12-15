@@ -14,11 +14,13 @@ from .command import (
     LockTask,
     RemoveItems,
     RenameTask,
+    SetTaskEnvironment,
     StartTask,
 )
 from .domain.errors import (
     DuplicateItem,
     EmptyTask,
+    EnvironmentNotFound,
     InvalidArgument,
     PlanningError,
     ProjectVersionNotFound,
@@ -30,6 +32,7 @@ from .domain.errors import (
 from .domain.model import Status, Task, TaskItem
 from .ports import (
     FrozenRevision,
+    ProjectConfigLookup,
     ProjectVersionLookup,
     RevisionKey,
     TestPointCatalog,
@@ -43,6 +46,7 @@ from .service_layer.service import (
     lock_task,
     remove_items,
     rename_task,
+    set_task_environment,
     start_task,
 )
 from .service_layer.unit_of_work import (
@@ -56,6 +60,7 @@ from .service_layer.views import (
     RejectedItem,
     RemoveItemsResult,
     RenameTaskResult,
+    SetTaskEnvironmentResult,
     StartTaskResult,
     TaskItemView,
     TaskSummary,
@@ -70,6 +75,7 @@ __all__ = [
     "CreateTaskResult",
     "DuplicateItem",
     "EmptyTask",
+    "EnvironmentNotFound",
     "FrozenRevision",
     "GetTask",
     "InvalidArgument",
@@ -78,6 +84,7 @@ __all__ = [
     "LockTaskResult",
     "PlanningApp",
     "PlanningError",
+    "ProjectConfigLookup",
     "ProjectVersionLookup",
     "ProjectVersionNotFound",
     "RejectedItem",
@@ -87,6 +94,8 @@ __all__ = [
     "RenameTaskResult",
     "RevisionKey",
     "RevisionNotFound",
+    "SetTaskEnvironment",
+    "SetTaskEnvironmentResult",
     "SqlAlchemyUnitOfWork",
     "StartTask",
     "StartTaskResult",
@@ -109,5 +118,6 @@ __all__ = [
     "lock_task",
     "remove_items",
     "rename_task",
+    "set_task_environment",
     "start_task",
 ]

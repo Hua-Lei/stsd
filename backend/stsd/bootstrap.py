@@ -63,6 +63,7 @@ from stsd.integration.analysis_reader import (
     ResultsAnalysisReader,
 )
 from stsd.integration.agent import (
+    AccessEnvironmentReader,
     AccessProjectContextReader,
     LibraryAgentReader,
     LibraryWriterAdapter,
@@ -177,10 +178,14 @@ def bootstrap(
     )
 
     # ---- 任务 ----
+    project_configs = AccessProjectConfigLookup(
+        access.get_project_config_raw
+    )
     planning = build_planning_app(
         session_factory,
         _build_testpoint_catalog(library),
         project_versions,
+        project_configs,
         publisher,
     )
     results = build_results_app(
@@ -215,7 +220,7 @@ def bootstrap(
         store=execution_store,
         task_reader=PlanningTaskReader(planning.get_task_detail),
         testpoint_reader=LibraryRevisionReader(library),
-        binding_lookup=AccessProjectConfigLookup(access.get_project),
+        binding_lookup=project_configs,
         runner=runner,
         publisher=publisher,
         hook_caller=HttpHookCaller(),
@@ -376,6 +381,7 @@ def _create_schema(engine: Engine) -> None:
     ):
         orm_module.metadata.create_all(engine)
     # 新增列不会由 create_all 补到已有表上，旧库需要显式升级。
+    planning_orm.upgrade_schema(engine)
     results_orm.upgrade_schema(engine)
     # 新增操作类型后，旧 SQLite 库的 CHECK 约束需要重建表才能接受新 kind。
     agent_store.upgrade_operation_kinds(engine)
@@ -501,6 +507,7 @@ def _build_agent_app(
             stale_turn_seconds=runtime.stale_turn_seconds,
         ),
         trials=TrialRunnerAdapter(executor.exec_testcase_for_test),
+        environments=AccessEnvironmentReader(access),
     )
     return build_agent_app(session_factory, deps, config_store)
 

@@ -38,6 +38,8 @@ class TaskExecCompleted:
     task_run_id: str
     results: tuple[RevisionResult, ...]
     target_base_url: str = ''  # 本次执行的被测目标地址快照
+    env_name: str = ''  # 本次执行使用的环境名称快照
+    target_version: str = ''  # 本次执行针对的被测目标版本标签
 
 
 @runtime_checkable

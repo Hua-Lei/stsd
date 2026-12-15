@@ -111,6 +111,28 @@ function emptyLibrary(
   }
 }
 
+type EnvironmentRecord = Record<string, unknown>
+
+/** 读取 web_config 中的环境列表与默认环境（只读，用于界面展示）。 */
+function environmentList(webConfig: Record<string, unknown>): EnvironmentRecord[] {
+  const raw = webConfig.environments
+  if (!Array.isArray(raw)) return []
+  return raw.filter(
+    (item): item is EnvironmentRecord => typeof item === 'object' && item !== null && !Array.isArray(item),
+  )
+}
+
+function defaultEnvironment(webConfig: Record<string, unknown>): EnvironmentRecord | undefined {
+  const environments = environmentList(webConfig)
+  if (!environments.length) return undefined
+  const defaultId = webConfig.default_env_id
+  if (typeof defaultId === 'string') {
+    const matched = environments.find((env) => env.id === defaultId)
+    if (matched) return matched
+  }
+  return environments[0]
+}
+
 function projectFromBackend(
   view: ProjectView,
   versions: ProjectVersionView[],
@@ -118,11 +140,12 @@ function projectFromBackend(
 ): ProjectWorkspace {
   const projectName = view.name
   const mapped = versions.map((version) => versionFromBackend(version, projectName))
+  const env = defaultEnvironment(view.web_config)
   return {
     id: view.project_id,
     source: 'backend',
     name: projectName,
-    baseUrl: String(view.web_config.base_url ?? ''),
+    baseUrl: typeof env?.base_url === 'string' ? env.base_url : '',
     webConfig: { ...view.web_config },
     createdAt: localTime(view.created_at),
     ownerId: account.id,
@@ -173,7 +196,21 @@ export async function createBackendProject(
   baseUrl: string,
   account: Account,
 ): Promise<ProjectWorkspace> {
-  const view = await createProject(name, { base_url: baseUrl }, account.id)
+  const webConfig = {
+    default_env_id: 'default',
+    environments: [
+      {
+        id: 'default',
+        name: '默认环境',
+        target_version: '',
+        base_url: baseUrl,
+        variables: {},
+        hooks: {},
+        allow_trial: true,
+      },
+    ],
+  }
+  const view = await createProject(name, webConfig, account.id)
   // 版本必须在创建时提供文档，所以这里不再自动创建空版本；
   // 首个版本由用户在项目页通过“新建版本”显式创建。
   return projectFromBackend(view, [], account)
@@ -190,11 +227,30 @@ export async function updateBackendProject(
   actorId: string,
   hooks?: ProjectHooks | null,
 ): Promise<ProjectWorkspace> {
-  const webConfig: Record<string, unknown> = { ...project.webConfig, base_url: baseUrl }
-  if (hooks !== undefined) {
-    if (hooks) webConfig.hooks = hooks
-    else delete webConfig.hooks
+  const webConfig: Record<string, unknown> = JSON.parse(
+    JSON.stringify(project.webConfig ?? { environments: [], default_env_id: '' }),
+  ) as Record<string, unknown>
+  const environments = environmentList(webConfig)
+  if (!environments.length) {
+    environments.push({
+      id: 'default',
+      name: '默认环境',
+      target_version: '',
+      base_url: baseUrl,
+      variables: {},
+      hooks: {},
+      allow_trial: true,
+    })
+    webConfig.default_env_id = 'default'
+  } else {
+    const env = defaultEnvironment(webConfig) ?? environments[0]
+    env.base_url = baseUrl
+    if (hooks !== undefined) {
+      if (hooks) env.hooks = hooks
+      else delete env.hooks
+    }
   }
+  webConfig.environments = environments
   const view = await updateProject(
     project.id,
     {
@@ -203,10 +259,12 @@ export async function updateBackendProject(
     },
     actorId,
   )
+  const updatedEnv = defaultEnvironment(view.web_config)
   return {
     ...project,
     name: view.name,
-    baseUrl: String(view.web_config.base_url ?? baseUrl),
+    baseUrl:
+      typeof updatedEnv?.base_url === 'string' ? updatedEnv.base_url : baseUrl,
     webConfig: { ...view.web_config },
     library: {
       ...project.library,

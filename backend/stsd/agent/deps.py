@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from stsd.agent.errors import InvalidArgument
 from stsd.agent.ports import (
+    EnvironmentReader,
     LibraryReader,
     LibraryWriter,
     LLMClient,
@@ -71,3 +72,4 @@ class AgentDeps:
     llm: LLMClient
     settings: AgentSettings = field(default_factory=AgentSettings)
     trials: TrialRunner | None = None
+    environments: EnvironmentReader | None = None

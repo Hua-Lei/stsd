@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from stsd.shared.execution import CheckResult, HttpTrace
 from stsd.shared.implementation import Implementation
@@ -52,13 +52,20 @@ class TaskItem:
 
 @dataclass(frozen=True)
 class TaskDetail:
-    '''执行器读取任务时需要的清单信息。'''
+    '''执行器读取任务时需要的清单信息。
+
+    ``config_snapshot`` 是任务锁定时固化的环境配置完整副本；执行器只读
+    快照，不再根据 ``project_id`` 去读实时项目配置。没有快照的历史任务
+    按 ``env_id``（再回落到默认环境）读取实时配置。
+    '''
 
     task_id: str
     project_id: str
     project_version: str
     status: str
     items: tuple[TaskItem, ...]
+    env_id: str | None = None
+    config_snapshot: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)

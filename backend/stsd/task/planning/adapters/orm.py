@@ -6,15 +6,22 @@
 
 from __future__ import annotations
 
+import json
+
 from sqlalchemy import (
     Column,
+    Engine,
     Enum,
     ForeignKey,
     Integer,
     MetaData,
     String,
     Table,
+    Text,
+    TypeDecorator,
     UniqueConstraint,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import registry, relationship
 
@@ -23,6 +30,21 @@ from ..domain.model import Status, Task, TaskItem
 
 metadata = MetaData()
 mapper_registry = registry(metadata=metadata)
+
+
+class JSONObject(TypeDecorator):
+    """可空 JSON 对象列：用于环境快照等结构。"""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else json.loads(value)
 
 tasks = Table(
     "tasks",
@@ -44,6 +66,8 @@ tasks = Table(
         nullable=False,
     ),
     Column("rev", Integer, nullable=False, default=0),
+    Column("env_id", String),
+    Column("config_snapshot", JSONObject),
     Column("created_at", UTCDateTime, nullable=False),
     Column("updated_at", UTCDateTime, nullable=False),
 )
@@ -83,3 +107,24 @@ def start_mappers() -> None:
             ),
         },
     )
+
+
+def upgrade_schema(engine: Engine) -> None:
+    """给旧版 tasks 表补上环境选择与快照列；重复执行安全。"""
+
+    inspector = inspect(engine)
+    if "tasks" not in set(inspector.get_table_names()):
+        return
+    columns = {column["name"] for column in inspector.get_columns("tasks")}
+    statements: list[str] = []
+    if "env_id" not in columns:
+        statements.append("ALTER TABLE tasks ADD COLUMN env_id VARCHAR")
+    if "config_snapshot" not in columns:
+        statements.append(
+            "ALTER TABLE tasks ADD COLUMN config_snapshot TEXT"
+        )
+    if not statements:
+        return
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))

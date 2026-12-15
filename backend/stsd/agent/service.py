@@ -382,6 +382,7 @@ class AgentService:
             tasks=deps.tasks,
             settings=deps.settings,
             trials=deps.trials,
+            environments=deps.environments,
         )
 
     def _drain_turn(self, turn: SessionTurn) -> views.SessionView:

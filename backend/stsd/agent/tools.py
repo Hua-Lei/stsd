@@ -24,6 +24,7 @@ from typing import Any
 from stsd.agent.errors import ToolFailure
 from stsd.agent.formatting import truncate_text
 from stsd.agent.ports import (
+    EnvironmentReader,
     LibraryReader,
     LibraryWriter,
     LLMToolSpec,
@@ -75,6 +76,7 @@ class ToolContext:
     tasks: TaskWriter
     settings: Any
     trials: TrialRunner | None = None
+    environments: EnvironmentReader | None = None
 
 
 ToolExecute = Callable[[ToolContext, Mapping[str, Any]], Mapping[str, Any]]
@@ -126,6 +128,19 @@ def _read_specs() -> tuple[ToolSpec, ...]:
             parameters_schema=_parameters({}),
             requires_approval=False,
             execute=_list_project_versions,
+        ),
+        ToolSpec(
+            name='list_project_environments',
+            description=(
+                '列出当前项目的环境配置（只读）：返回 default_env_id 与 '
+                'environments 列表，每条包含 id、name、target_version、'
+                'base_url、allow_trial，以及脱敏后的 variables 与 hooks。'
+                '敏感值只返回 {value: null, is_set, hint} 占位，不会返回'
+                '明文。需要试跑时用其中的 id 作为 run_trial 的 env_id。'
+            ),
+            parameters_schema=_parameters({}),
+            requires_approval=False,
+            execute=_list_project_environments,
         ),
         ToolSpec(
             name='list_version_docs',
@@ -271,12 +286,14 @@ def _trial_spec() -> ToolSpec:
         name=_TRIAL_TOOL_NAME,
         description=(
             '同步试跑一条修订的实现并返回结论，不进入任务与结果系统。仅在'
-            '服务端装配了执行器时可用。'
+            '服务端装配了执行器时可用。可选 env_id 指定项目环境配置，'
+            '省略时回落到项目默认环境。'
         ),
         parameters_schema=_parameters(
             {
                 'testpoint_id': {'type': 'string'},
                 'revision_ver': {'type': 'integer'},
+                'env_id': _NULLABLE_STRING,
             },
             ('testpoint_id', 'revision_ver'),
         ),
@@ -560,6 +577,18 @@ def _list_project_versions(
     return {
         'versions': list(context.projects.list_versions(context.project_id))
     }
+
+
+def _list_project_environments(
+    context: ToolContext, _arguments: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    reader = context.environments
+    if reader is None:
+        raise ToolFailure(
+            'TOOL_UNAVAILABLE',
+            'list_project_environments is not available in this session',
+        )
+    return reader.list_environments(context.project_id)
 
 
 def _list_version_docs(
@@ -914,6 +943,7 @@ def _run_trial(
         )
     testpoint_id = _required_text(arguments, 'testpoint_id')
     revision_ver = _required_positive_int(arguments, 'revision_ver')
+    env_id = _optional_text(arguments, 'env_id')
     detail = context.library.get_testpoint_detail(
         context.project_id, testpoint_id, revision_ver
     )
@@ -923,9 +953,14 @@ def _run_trial(
             f'revision {revision_ver} of testpoint {testpoint_id!r} '
             'not found',
         )
-    outcome = trials.run_trial(
-        context.actor_id, testpoint_id, revision_ver
-    )
+    if env_id is None:
+        outcome = trials.run_trial(
+            context.actor_id, testpoint_id, revision_ver
+        )
+    else:
+        outcome = trials.run_trial(
+            context.actor_id, testpoint_id, revision_ver, env_id
+        )
     return _trial_dict(
         testpoint_id,
         revision_ver,

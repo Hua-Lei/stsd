@@ -52,6 +52,29 @@ class UpdateProjectRequest(RequestBody):
     web_config: dict[str, Any] | None = None
 
 
+class EnvironmentRequest(RequestBody):
+    '''新增或修改一条环境配置。
+
+    ``variables`` / ``hooks.*.headers`` 里敏感字段的值为 ``null`` 或脱敏
+    占位符时表示保留旧值；键被省略表示删除该变量/请求头。
+    '''
+
+    id: str | None = None
+    name: str = ''
+    target_version: str = ''
+    base_url: str = ''
+    variables: dict[str, Any] = Field(default_factory=dict)
+    hooks: dict[str, Any] = Field(default_factory=dict)
+    allow_trial: bool = True
+    is_default: bool | None = None
+
+
+class TrialRequest(RequestBody):
+    '''单条修订试跑的可选参数；省略环境时回落到项目默认环境。'''
+
+    env_id: str | None = None
+
+
 class DocumentRequest(RequestBody):
     '''项目版本附带的一份文档；``doc_id`` 只在整批替换时用于保留原标识。'''
 
@@ -137,16 +160,23 @@ class SetImplementationRequest(RequestBody):
 # Task
 # ---------------------------------------------------------------------------
 class CreateTaskRequest(RequestBody):
-    '''创建草稿任务。'''
+    '''创建草稿任务；``env_id`` 选择执行时要使用的环境配置。'''
 
     project_version: str | int
     title: str | None = None
+    env_id: str | None = None
 
 
 class RenameTaskRequest(RequestBody):
     '''修改任务标题；锁定后仍可改。'''
 
     title: str | None = None
+
+
+class SetTaskEnvironmentRequest(RequestBody):
+    '''修改草稿任务选择的环境配置。'''
+
+    env_id: str | None = None
 
 
 class TaskItemsRequest(RequestBody):

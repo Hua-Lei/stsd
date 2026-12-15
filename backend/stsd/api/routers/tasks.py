@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from fastapi import APIRouter
 
 from stsd.api.deps import ActorDep, ContextDep
@@ -10,8 +12,10 @@ from stsd.api.schemas import (
     AddTaskItemsRequest,
     CreateTaskRequest,
     RenameTaskRequest,
+    SetTaskEnvironmentRequest,
     TaskItemsRequest,
 )
+from stsd.shared.env_config import mask_environment
 from stsd.task.planning import (
     AddItems,
     AddItemsResult,
@@ -25,6 +29,8 @@ from stsd.task.planning import (
     RemoveItemsResult,
     RenameTask,
     RenameTaskResult,
+    SetTaskEnvironment,
+    SetTaskEnvironmentResult,
     StartTask,
     StartTaskResult,
     TaskSummary,
@@ -34,6 +40,15 @@ from stsd.task.planning import (
 router = APIRouter(
     prefix='/api', tags=['task'], responses=ERROR_RESPONSES
 )
+
+
+def _masked_task(view: TaskView) -> TaskView:
+    '''任务快照暴露到 HTTP 前同样脱敏，内部执行读取保留明文。'''
+
+    snapshot = view.config_snapshot
+    if isinstance(snapshot, dict):
+        return replace(view, config_snapshot=mask_environment(snapshot))
+    return view
 
 
 @router.post(
@@ -47,6 +62,7 @@ def create_task(
             project_id=project_id,
             project_version=payload.project_version,
             title=payload.title,
+            env_id=payload.env_id,
         )
     )
 
@@ -64,8 +80,26 @@ def list_tasks(
 def get_task(
     project_id: str, task_id: str, context: ContextDep
 ) -> TaskView:
-    return context.task.planning.get_task(
-        GetTask(project_id=project_id, task_id=task_id)
+    return _masked_task(
+        context.task.planning.get_task(
+            GetTask(project_id=project_id, task_id=task_id)
+        )
+    )
+
+
+@router.put(
+    '/projects/{project_id}/tasks/{task_id}/environment',
+)
+def set_task_environment(
+    project_id: str,
+    task_id: str,
+    payload: SetTaskEnvironmentRequest,
+    context: ContextDep,
+) -> SetTaskEnvironmentResult:
+    return context.task.planning.set_task_environment(
+        SetTaskEnvironment(
+            project_id=project_id, task_id=task_id, env_id=payload.env_id
+        )
     )
 
 

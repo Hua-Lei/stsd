@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 
 from stsd.access.command import (
+    AddProjectEnvironment,
     AddProjectVersion,
     AddProjectVersionDocument,
     AddUserToProject,
@@ -28,22 +29,28 @@ from stsd.access.command import (
     CreateUser,
     DeleteProject,
     GetProject,
+    GetProjectConfigRaw,
     GetProjectMembers,
     GetProjectVersion,
     GetProjectVersionDocument,
     GetUserProjects,
+    ListProjectEnvironments,
     ListProjectVersionDocuments,
     ListProjectVersions,
+    RemoveProjectEnvironment,
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
     ReplaceProjectVersionDocs,
     UpdateProject,
+    UpdateProjectEnvironment,
     UpdateProjectVersionDocument,
 )
 from stsd.access.domain.errors import (
     DocumentNotFound,
+    DuplicateEnvironment,
     DuplicateProjectVersion,
     DuplicateUserEmail,
+    EnvironmentNotFound,
     InvalidArgument,
     InvalidCredentials,
     ProjectNotFound,
@@ -68,11 +75,24 @@ from stsd.access.service_layer.views import (
     DeleteProjectResult,
     DocumentSummaryView,
     DocumentView,
+    ProjectConfigView,
+    ProjectEnvironmentView,
+    ProjectEnvironmentsView,
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
     RemoveProjectMemberResult,
     UserView,
+)
+from stsd.shared.env_config import (
+    get_environment,
+    is_masked_value,
+    is_multi_environment_config,
+    mask_environment,
+    merge_environment,
+    merge_masked_web_config,
+    normalize_web_config,
+    valid_env_id,
 )
 from stsd.shared.openapi import (
     InvalidOpenAPISpec,
@@ -129,7 +149,12 @@ def create_project(uow: AbstractUnitOfWork,
     '''CreateProject：创建项目并保存链接 Web 的基本配置。'''
     _require_actor(command.actor_id)
     name = _require_text(command.project_name, 'project_name')
-    config = _normalize_web_config(command.web_config)
+    config = merge_masked_web_config(
+        {},
+        _require_multi_environment_config(
+            _normalize_web_config(command.web_config)
+        ),
+    )
 
     project = Project(
         project_id=new_id(),
@@ -164,7 +189,9 @@ def update_project(uow: AbstractUnitOfWork,
         if command.project_name is not None else None
     )
     config = (
-        _normalize_web_config(command.web_config)
+        _require_multi_environment_config(
+            _normalize_web_config(command.web_config)
+        )
         if command.web_config is not None else None
     )
 
@@ -173,7 +200,10 @@ def update_project(uow: AbstractUnitOfWork,
         if name is not None:
             project.name = name
         if config is not None:
-            project.web_config = config
+            # 兜底合并：绝不把前端回传的脱敏占位符当成新值落盘。
+            project.web_config = merge_masked_web_config(
+                project.web_config, config
+            )
         uow.access.save(project)
         uow.commit()
         return _project_view(project)
@@ -331,6 +361,137 @@ def remove_project_version_document(
         uow.access.save(version)
         uow.commit()
         return _version_view(version)
+
+
+# ---------------------------------------------------------------------------
+# 环境配置（存在 projects.web_config 的 JSON 里，不单独建表）
+# ---------------------------------------------------------------------------
+def add_project_environment(
+    uow: AbstractUnitOfWork, command: AddProjectEnvironment
+) -> ProjectEnvironmentView:
+    '''AddProjectEnvironment：新增一条环境配置。'''
+
+    _require_actor(command.actor_id)
+    payload = _validate_environment_input(
+        command.environment, generate_id=True
+    )
+
+    with uow:
+        project = _require_project(uow, command.project_id)
+        config = normalize_web_config(project.web_config)
+        if get_environment(config, payload['id']) is not None:
+            raise DuplicateEnvironment(project.project_id, payload['id'])
+        env = merge_environment(None, payload, env_id=payload['id'])
+        config['environments'].append(env)
+        if payload['is_default'] or not _has_valid_default(config):
+            config['default_env_id'] = env['id']
+        project.web_config = config
+        uow.access.save(project)
+        uow.commit()
+        return _environment_view(mask_environment(env))
+
+
+def update_project_environment(
+    uow: AbstractUnitOfWork, command: UpdateProjectEnvironment
+) -> ProjectEnvironmentView:
+    '''UpdateProjectEnvironment：按 env_id 整体替换一条环境。'''
+
+    _require_actor(command.actor_id)
+    env_id = _require_text(command.env_id, 'env_id')
+    if not isinstance(command.environment, Mapping):
+        raise InvalidArgument('environment must be a mapping')
+
+    with uow:
+        project = _require_project(uow, command.project_id)
+        config = normalize_web_config(project.web_config)
+        old_env = get_environment(config, env_id)
+        if old_env is None:
+            raise EnvironmentNotFound(project.project_id, env_id)
+        # PUT 未出现的顶层字段沿用旧值；variables / hooks 内部按键三态处理。
+        incoming = dict(command.environment)
+        for field in ('name', 'base_url', 'target_version', 'allow_trial'):
+            if field not in incoming:
+                incoming[field] = old_env.get(field)
+        for field in ('variables', 'hooks'):
+            if field not in incoming:
+                incoming[field] = old_env.get(field, {})
+        payload = _validate_environment_input(incoming, env_id=env_id)
+        merged = merge_environment(old_env, payload, env_id=env_id)
+        config['environments'] = [
+            merged if env.get('id') == env_id else env
+            for env in config['environments']
+        ]
+        if payload['is_default'] is True:
+            config['default_env_id'] = env_id
+        elif (
+            payload['is_default'] is False
+            and config.get('default_env_id') == env_id
+        ):
+            others = [
+                env['id']
+                for env in config['environments']
+                if env.get('id') != env_id
+            ]
+            config['default_env_id'] = others[0] if others else ''
+        if not _has_valid_default(config):
+            config['default_env_id'] = (
+                config['environments'][0]['id']
+                if config['environments'] else ''
+            )
+        project.web_config = config
+        uow.access.save(project)
+        uow.commit()
+        return _environment_view(mask_environment(merged))
+
+
+def remove_project_environment(
+    uow: AbstractUnitOfWork, command: RemoveProjectEnvironment
+) -> ProjectEnvironmentsView:
+    '''RemoveProjectEnvironment：删除一条环境；默认环境被删时顺延。'''
+
+    _require_actor(command.actor_id)
+    env_id = _require_text(command.env_id, 'env_id')
+
+    with uow:
+        project = _require_project(uow, command.project_id)
+        config = normalize_web_config(project.web_config)
+        if get_environment(config, env_id) is None:
+            raise EnvironmentNotFound(project.project_id, env_id)
+        remaining = [
+            env for env in config['environments'] if env.get('id') != env_id
+        ]
+        config['environments'] = remaining
+        if not _has_valid_default(config):
+            config['default_env_id'] = (
+                remaining[0]['id'] if remaining else ''
+            )
+        project.web_config = config
+        uow.access.save(project)
+        uow.commit()
+        return _environments_view(config)
+
+
+def list_project_environments(
+    uow: AbstractUnitOfWork, query: ListProjectEnvironments
+) -> ProjectEnvironmentsView:
+    '''list_project_environments：列出环境配置（敏感值脱敏）。'''
+
+    with uow:
+        project = _require_project(uow, query.project_id)
+        return _environments_view(project.web_config)
+
+
+def get_project_config_raw(
+    uow: AbstractUnitOfWork, query: GetProjectConfigRaw
+) -> ProjectConfigView:
+    '''内部读端口：返回项目 web_config 的明文副本，不挂 HTTP 路由。'''
+
+    with uow:
+        project = _require_project(uow, query.project_id)
+        return ProjectConfigView(
+            project_id=project.project_id,
+            web_config=json.loads(json.dumps(project.web_config)),
+        )
 
 
 def add_user_to_project(uow: AbstractUnitOfWork,
@@ -497,6 +658,176 @@ def _require_project(uow: AbstractUnitOfWork, project_id: str) -> Project:
     if project is None:
         raise ProjectNotFound(project_id)
     return project
+
+
+def _require_multi_environment_config(
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    '''项目 web_config 只接受多环境格式，不再兼容旧的平铺单环境结构。'''
+
+    if not is_multi_environment_config(config):
+        raise InvalidArgument(
+            "web_config must be multi-environment format with an "
+            "'environments' list"
+        )
+    environments = config['environments']
+    seen: set[str] = set()
+    for item in environments:
+        if not isinstance(item, Mapping):
+            raise InvalidArgument('each environment must be a mapping')
+        raw_id = item.get('id')
+        if not isinstance(raw_id, str) or not valid_env_id(raw_id):
+            raise InvalidArgument(
+                'environment id must match [A-Za-z0-9_.-]{1,64}'
+            )
+        env_id = raw_id.strip()
+        if env_id in seen:
+            raise InvalidArgument(f'duplicate environment id {env_id!r}')
+        seen.add(env_id)
+    default_id = config.get('default_env_id')
+    if default_id is not None and not isinstance(default_id, str):
+        raise InvalidArgument('default_env_id must be a string')
+    if isinstance(default_id, str) and default_id and default_id not in seen:
+        raise InvalidArgument(
+            f'default_env_id {default_id!r} does not reference an environment'
+        )
+    return dict(config)
+
+
+def _has_valid_default(config: Mapping[str, Any]) -> bool:
+    default_id = config.get('default_env_id')
+    return (
+        isinstance(default_id, str)
+        and bool(default_id)
+        and get_environment(config, default_id) is not None
+    )
+
+
+def _environment_view(env: Mapping[str, Any]) -> ProjectEnvironmentView:
+    return ProjectEnvironmentView(
+        id=str(env.get('id', '')),
+        name=str(env.get('name', '')),
+        target_version=str(env.get('target_version', '')),
+        base_url=str(env.get('base_url', '')),
+        variables=dict(env.get('variables') or {}),
+        hooks=dict(env.get('hooks') or {}),
+        allow_trial=bool(env.get('allow_trial', True)),
+    )
+
+
+def _environments_view(raw_config: object) -> ProjectEnvironmentsView:
+    config = normalize_web_config(raw_config)
+    return ProjectEnvironmentsView(
+        default_env_id=str(config.get('default_env_id') or ''),
+        environments=tuple(
+            _environment_view(mask_environment(env))
+            for env in config['environments']
+        ),
+    )
+
+
+def _validate_environment_input(
+    payload: object,
+    *,
+    env_id: str | None = None,
+    generate_id: bool = False,
+) -> dict[str, Any]:
+    '''校验环境写入载荷；None / 脱敏占位符的语义交给合并函数。'''
+
+    if not isinstance(payload, Mapping):
+        raise InvalidArgument('environment must be a mapping')
+
+    raw_id = payload.get('id')
+    if raw_id is not None and env_id is not None:
+        if not isinstance(raw_id, str) or raw_id.strip() != env_id:
+            raise InvalidArgument('environment id does not match path env_id')
+    chosen_id = env_id if env_id is not None else raw_id
+    if chosen_id is None:
+        if not generate_id:
+            raise InvalidArgument('environment id is required')
+        chosen_id = f'env-{new_id()[:12]}'
+    if not isinstance(chosen_id, str) or not valid_env_id(chosen_id):
+        raise InvalidArgument(
+            'environment id must match [A-Za-z0-9_.-]{1,64}'
+        )
+    chosen_id = chosen_id.strip()
+
+    def _string_field(field: str) -> str:
+        value = payload.get(field, '')
+        if value is None:
+            return ''
+        if not isinstance(value, str):
+            raise InvalidArgument(f'environment {field} must be a string')
+        return value
+
+    variables = payload.get('variables', {})
+    if variables is None:
+        variables = {}
+    if not isinstance(variables, Mapping):
+        raise InvalidArgument('environment variables must be a mapping')
+    for key, value in variables.items():
+        if not isinstance(key, str) or not key.strip():
+            raise InvalidArgument(
+                'environment variable names must be non-empty strings'
+            )
+        if value is None or isinstance(value, str) or is_masked_value(value):
+            continue
+        raise InvalidArgument(
+            f'environment variable {key!r} must be a string, null or '
+            'a masked placeholder'
+        )
+
+    hooks = payload.get('hooks', {})
+    if hooks is None:
+        hooks = {}
+    if not isinstance(hooks, Mapping):
+        raise InvalidArgument('environment hooks must be a mapping')
+    clean_hooks: dict[str, Any] = {}
+    for name, spec in hooks.items():
+        if not isinstance(name, str) or not name:
+            raise InvalidArgument('hook names must be non-empty strings')
+        if spec is None:
+            continue
+        if not isinstance(spec, Mapping):
+            raise InvalidArgument(f'hook {name!r} must be a mapping')
+        headers = spec.get('headers')
+        if headers is not None:
+            if not isinstance(headers, Mapping):
+                raise InvalidArgument(
+                    f'hook {name!r} headers must be a mapping'
+                )
+            for header, value in headers.items():
+                if not isinstance(header, str) or not header:
+                    raise InvalidArgument(
+                        'hook header names must be non-empty strings'
+                    )
+                if value is None or isinstance(value, str) or is_masked_value(
+                    value
+                ):
+                    continue
+                raise InvalidArgument(
+                    f'hook {name!r} header {header!r} must be a string, '
+                    'null or a masked placeholder'
+                )
+        clean_hooks[name] = json.loads(json.dumps(dict(spec)))
+
+    allow_trial = payload.get('allow_trial', True)
+    if not isinstance(allow_trial, bool):
+        raise InvalidArgument('environment allow_trial must be a boolean')
+    is_default = payload.get('is_default')
+    if is_default is not None and not isinstance(is_default, bool):
+        raise InvalidArgument('environment is_default must be a boolean')
+
+    return {
+        'id': chosen_id,
+        'name': _string_field('name'),
+        'base_url': _string_field('base_url'),
+        'target_version': _string_field('target_version'),
+        'variables': dict(variables),
+        'hooks': clean_hooks,
+        'allow_trial': allow_trial,
+        'is_default': is_default,
+    }
 
 
 def _normalize_web_config(web_config: Mapping[str, Any]) -> dict[str, Any]:

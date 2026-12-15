@@ -15,6 +15,7 @@ class CreateTask:
     project_id: str
     project_version: str | int | None
     title: str | None = None
+    env_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,13 @@ class RenameTask:
     project_id: str
     task_id: str
     title: str | None = None
+
+
+@dataclass(frozen=True)
+class SetTaskEnvironment:
+    project_id: str
+    task_id: str
+    env_id: str | None = None
 
 
 @dataclass(frozen=True)

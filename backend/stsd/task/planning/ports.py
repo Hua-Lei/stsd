@@ -6,9 +6,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 RevisionKey = tuple[str, int]
 
@@ -24,6 +24,16 @@ class FrozenRevision:
 class ProjectVersionLookup(Protocol):
     def project_version_exists(self, project_id: str, proj_ver: str) -> bool:
         """项目版本存在返回 True，否则返回 False。"""
+        ...
+
+
+class ProjectConfigLookup(Protocol):
+    """内部明文读端口：取项目 ``web_config`` 用于锁定时冻结快照。"""
+
+    def get_web_config(
+        self, project_id: str
+    ) -> Mapping[str, Any] | None:
+        """项目不存在时返回 None。"""
         ...
 
 

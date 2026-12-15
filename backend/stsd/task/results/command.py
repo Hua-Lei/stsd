@@ -23,6 +23,8 @@ class RecordTaskResults:
     task_name: str = ""
     project_version: str = ""
     target_base_url: str = ""
+    env_name: str = ""
+    target_version: str = ""
     testpoint_names: Mapping[tuple[str, int], str] = field(
         default_factory=dict
     )

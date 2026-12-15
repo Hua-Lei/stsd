@@ -8,6 +8,7 @@ Task 只管理一件事：一份任务属于哪个项目与项目版本、标题
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -41,6 +42,17 @@ def normalize_title(value: object) -> str | None:
         return None
     if not isinstance(value, str):
         raise InvalidArgument("任务标题必须是字符串")
+    stripped = value.strip()
+    return stripped or None
+
+
+def normalize_env_id(value: object) -> str | None:
+    """环境 id 是可选字符串；空串视为未选择。"""
+
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise InvalidArgument("环境 id 必须是字符串")
     stripped = value.strip()
     return stripped or None
 
@@ -88,6 +100,10 @@ class Task:
     items: list[TaskItem]
     created_at: datetime
     updated_at: datetime
+    # 草稿阶段选择的环境配置 id；锁定时解析并固化快照。
+    env_id: str | None = None
+    # 锁定时冻结的完整环境配置副本；执行器只读快照，不再读实时配置。
+    config_snapshot: dict[str, object] | None = None
 
     @classmethod
     def create(
@@ -97,6 +113,7 @@ class Task:
         title: object = None,
         *,
         task_id: str | None = None,
+        env_id: object = None,
     ) -> Self:
         if not isinstance(project_id, str) or not project_id:
             raise InvalidArgument("project_id 必须是非空字符串")
@@ -111,6 +128,7 @@ class Task:
             items=[],
             created_at=now,
             updated_at=now,
+            env_id=normalize_env_id(env_id),
         )
 
     @property
@@ -178,12 +196,29 @@ class Task:
         self._bump_rev()
         return removed
 
-    def lock(self) -> None:
-        """DRAFT → LOCKED；锁定不是内容编辑，``rev`` 不变。"""
+    def set_environment(self, env_id: object) -> None:
+        """草稿阶段选择环境配置；锁定后不可改。"""
+
+        self.ensure_draft()
+        self.env_id = normalize_env_id(env_id)
+        self.updated_at = utc_now()
+        self._bump_rev()
+
+    def lock(
+        self,
+        *,
+        env_id: str | None = None,
+        config_snapshot: object = None,
+    ) -> None:
+        """DRAFT → LOCKED；锁定时固化环境快照，``rev`` 不变。"""
 
         self.ensure_draft("task is already locked")
         if not self.items:
             raise EmptyTask(task_id=self.task_id)
+        if env_id is not None:
+            self.env_id = normalize_env_id(env_id)
+        if config_snapshot is not None:
+            self.config_snapshot = json.loads(json.dumps(config_snapshot))
         self.status = Status.LOCKED
         self.updated_at = utc_now()
 

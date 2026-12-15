@@ -89,6 +89,32 @@ class DeleteProject:
 
 
 @dataclass(frozen=True)
+class AddProjectEnvironment:
+    '''新增一条环境配置；仍然保存在项目的 ``web_config`` 里。'''
+
+    actor_id: str
+    project_id: str
+    environment: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class UpdateProjectEnvironment:
+    '''按 ``env_id`` 整体替换一条环境配置的非敏感字段。'''
+
+    actor_id: str
+    project_id: str
+    env_id: str
+    environment: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class RemoveProjectEnvironment:
+    actor_id: str
+    project_id: str
+    env_id: str
+
+
+@dataclass(frozen=True)
 class UpdateProject:
     actor_id: str
     project_id: str
@@ -160,3 +186,17 @@ class GetProjectVersionDocument:
     project_id: str
     proj_ver: str
     doc_id: str
+
+
+@dataclass(frozen=True)
+class ListProjectEnvironments:
+    '''列出项目的环境配置（对外读模型，敏感值已脱敏）。'''
+
+    project_id: str
+
+
+@dataclass(frozen=True)
+class GetProjectConfigRaw:
+    '''内部读端口：返回项目 ``web_config`` 的明文副本，不挂 HTTP 路由。'''
+
+    project_id: str

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from stsd.access import (
+    AddProjectEnvironment,
     AddProjectVersion,
     AddProjectVersionDocument,
     AddUserToProject,
@@ -21,16 +22,21 @@ from stsd.access import (
     GetProjectVersion,
     GetProjectVersionDocument,
     GetUserProjects,
+    ListProjectEnvironments,
     ListProjectVersionDocuments,
     ListProjectVersions,
+    ProjectEnvironmentView,
+    ProjectEnvironmentsView,
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
+    RemoveProjectEnvironment,
     RemoveProjectMemberResult,
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
     ReplaceProjectVersionDocs,
     UpdateProject,
+    UpdateProjectEnvironment,
     UpdateProjectVersionDocument,
     UserInfo,
     UserView,
@@ -44,15 +50,28 @@ from stsd.api.schemas import (
     CreateProjectRequest,
     CreateUserRequest,
     DocumentRequest,
+    EnvironmentRequest,
     LoginRequest,
     ReplaceProjectVersionDocsRequest,
     UpdateProjectRequest,
     UpdateProjectVersionDocumentRequest,
 )
+from stsd.shared.env_config import mask_web_config
 
 router = APIRouter(
     prefix='/api', tags=['access'], responses=ERROR_RESPONSES
 )
+
+
+def _masked_project(project: ProjectView) -> ProjectView:
+    '''HTTP 出站读模型永不返回敏感明文。'''
+
+    return ProjectView(
+        project_id=project.project_id,
+        name=project.name,
+        web_config=mask_web_config(project.web_config),
+        created_at=project.created_at,
+    )
 
 
 def _document(payload: DocumentRequest) -> Document:
@@ -94,20 +113,25 @@ def login(payload: LoginRequest, context: ContextDep) -> UserView:
 def get_user_projects(
     user_id: str, context: ContextDep
 ) -> list[ProjectView]:
-    return context.access.get_user_projects(
-        GetUserProjects(user_id=user_id)
-    )
+    return [
+        _masked_project(project)
+        for project in context.access.get_user_projects(
+            GetUserProjects(user_id=user_id)
+        )
+    ]
 
 
 @router.post('/projects', status_code=201)
 def create_project(
     payload: CreateProjectRequest, context: ContextDep, actor: ActorDep
 ) -> ProjectView:
-    return context.access.create_project(
-        CreateProject(
-            actor_id=actor,
-            project_name=payload.name,
-            web_config=payload.web_config,
+    return _masked_project(
+        context.access.create_project(
+            CreateProject(
+                actor_id=actor,
+                project_name=payload.name,
+                web_config=payload.web_config,
+            )
         )
     )
 
@@ -119,19 +143,84 @@ def update_project(
     context: ContextDep,
     actor: ActorDep,
 ) -> ProjectView:
-    return context.access.update_project(
-        UpdateProject(
-            actor_id=actor,
-            project_id=project_id,
-            project_name=payload.name,
-            web_config=payload.web_config,
+    return _masked_project(
+        context.access.update_project(
+            UpdateProject(
+                actor_id=actor,
+                project_id=project_id,
+                project_name=payload.name,
+                web_config=payload.web_config,
+            )
         )
     )
 
 
 @router.get('/projects/{project_id}')
 def get_project(project_id: str, context: ContextDep) -> ProjectView:
-    return context.access.get_project(GetProject(project_id=project_id))
+    return _masked_project(
+        context.access.get_project(GetProject(project_id=project_id))
+    )
+
+
+@router.get('/projects/{project_id}/environments')
+def list_project_environments(
+    project_id: str, context: ContextDep
+) -> ProjectEnvironmentsView:
+    return context.access.list_project_environments(
+        ListProjectEnvironments(project_id=project_id)
+    )
+
+
+@router.post(
+    '/projects/{project_id}/environments', status_code=201
+)
+def add_project_environment(
+    project_id: str,
+    payload: EnvironmentRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectEnvironmentView:
+    return context.access.add_project_environment(
+        AddProjectEnvironment(
+            actor_id=actor,
+            project_id=project_id,
+            environment=payload.model_dump(exclude_none=False),
+        )
+    )
+
+
+@router.put('/projects/{project_id}/environments/{env_id}')
+def update_project_environment(
+    project_id: str,
+    env_id: str,
+    payload: EnvironmentRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectEnvironmentView:
+    return context.access.update_project_environment(
+        UpdateProjectEnvironment(
+            actor_id=actor,
+            project_id=project_id,
+            env_id=env_id,
+            environment=payload.model_dump(
+                exclude_unset=True, exclude_none=False
+            ),
+        )
+    )
+
+
+@router.delete('/projects/{project_id}/environments/{env_id}')
+def remove_project_environment(
+    project_id: str,
+    env_id: str,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectEnvironmentsView:
+    return context.access.remove_project_environment(
+        RemoveProjectEnvironment(
+            actor_id=actor, project_id=project_id, env_id=env_id
+        )
+    )
 
 
 @router.delete('/projects/{project_id}')

@@ -43,6 +43,8 @@ export interface LocalTask {
   projectVersion?: string
   revision?: number
   createdAt?: string
+  /** 后端任务选择的环境配置；草稿阶段可改。 */
+  envId?: string | null
   snapshots?: { id: string; name: string; revision: number; json: JsonObject }[]
 }
 export interface LibraryData {

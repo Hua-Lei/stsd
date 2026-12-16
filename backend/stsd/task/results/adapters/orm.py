@@ -147,6 +147,20 @@ run_results = Table(
         server_default=text("'[]'"),
     ),
     Column("trace_count", Integer, nullable=False, default=0),
+    Column(
+        "outcome_kind",
+        String,
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    ),
+    Column(
+        "outcome_reason",
+        Text,
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    ),
     PrimaryKeyConstraint(
         "run_id", "testpoint_id", "revision_ver", name="pk_run_results"
     ),
@@ -247,6 +261,16 @@ def upgrade_schema(engine: Engine) -> None:
         statements.append(
             'ALTER TABLE run_results ADD COLUMN trace_count INTEGER NOT NULL '
             'DEFAULT 0'
+        )
+    if 'outcome_kind' not in result_columns:
+        statements.append(
+            "ALTER TABLE run_results ADD COLUMN outcome_kind VARCHAR NOT NULL "
+            "DEFAULT ''"
+        )
+    if 'outcome_reason' not in result_columns:
+        statements.append(
+            "ALTER TABLE run_results ADD COLUMN outcome_reason TEXT NOT NULL "
+            "DEFAULT ''"
         )
     if not statements:
         return

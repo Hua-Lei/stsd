@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
-from stsd.shared.execution import HttpTrace
+from stsd.shared.execution import (
+    HttpTrace,
+    classify_revision_outcome,
+    summarize_outcome_reason,
+)
 
 from collections.abc import Sequence
 
@@ -37,6 +41,25 @@ def record_task_results(
         evidence = []
         for position, result in enumerate(command.results):
             traces = tuple(result.http_traces)
+            outcome_kind = (
+                result.outcome_kind
+                or classify_revision_outcome(
+                    result.status,
+                    output=result.output,
+                    checks=tuple(result.checks),
+                    http_traces=traces,
+                )
+            )
+            outcome_reason = (
+                result.outcome_reason
+                or summarize_outcome_reason(
+                    outcome_kind,
+                    status=result.status,
+                    output=result.output,
+                    checks=tuple(result.checks),
+                    http_traces=traces,
+                )
+            )
             records.append(
                 RevisionResultRecord.from_values(
                     position,
@@ -50,6 +73,8 @@ def record_task_results(
                     ),
                     checks=tuple(result.checks),
                     trace_count=len(traces),
+                    outcome_kind=outcome_kind,
+                    outcome_reason=outcome_reason,
                 )
             )
             if traces:

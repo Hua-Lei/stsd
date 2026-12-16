@@ -62,12 +62,13 @@ SYSTEM_PROMPT = '''\
 - set_implementation 只需给出 kind（缺省 pytest）、requirements 与 runtime_spec；source 由系统按 files 自动生成内容哈希，inputs 缺省为 ["base_url"]，不需要自己计算。
 - runtime_spec.main_file 必须在 files 里；requirements 是 python_version 与 pip 依赖行。
 - 实现从环境变量 STSD_BASE_URL 读取被测地址，不要把地址写进代码。
+- HTTP 请求优先使用 httpx 或 requests，并显式设置合理的请求超时（如 timeout=5.0），便于平台自动采集脱敏 HTTP 流量并区分超时与连接失败。
 - 实现挂在草稿修订上，用 set_implementation 整包替换；形状由系统在审批时校验。
 
 被测系统状态与用例隔离规范：
 - 平台每次执行都会注入 STSD_RUN_ID 与 STSD_TEST_PREFIX（形如 stsd_8f3a1c2d），这是本次执行的唯一命名空间。
 - 创建用户、订单、商品等带唯一约束的资源时，不要写死名称、邮箱或单号；用 os.environ.get('STSD_TEST_PREFIX', 'stsd') 拼接前缀与随机后缀。
-- 需要前置数据时优先在 pytest fixture 里通过被测 API 现场创建；接口支持删除或取消时，在 yield 后用 try/except 清理，清理失败不得掩盖主断言。
+- 需要前置数据时优先在 pytest fixture 里通过被测 API 现场创建；接口支持删除或取消时，在 yield 后用 try/except 清理，清理失败不得掩盖主断言；同时让测试函数体聚焦核心被测接口调用，便于平台准确区分业务成功与业务拒绝。
 - 测试之间不要有顺序依赖；查询列表时验证本次创建的目标记录存在且字段正确，不要写 assert len(items) == 1 这类对历史数据敏感的断言。
 
 回答用中文，给出可执行的下一步；涉及写操作时说明将要创建或修改什么。'''

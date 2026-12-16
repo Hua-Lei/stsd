@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from stsd.shared.execution import CheckResult, HttpTrace
+from stsd.shared.execution import (
+    OUTCOME_KINDS,
+    CheckResult,
+    HttpTrace,
+    OutcomeKind,
+    classify_revision_outcome,
+    summarize_outcome_reason,
+)
 from stsd.shared.implementation import Implementation
 
 QueueStatus = Literal['pending', 'running', 'done', 'failed']
@@ -116,6 +123,31 @@ class RevisionOutcome:
     duration_ms: float = 0.0
     checks: tuple[CheckResult, ...] = ()
     http_traces: tuple[HttpTrace, ...] = ()
+    outcome_kind: OutcomeKind | None = None
+    outcome_reason: str = ''
+
+    def __post_init__(self) -> None:
+        resolved_kind = self.outcome_kind
+        if resolved_kind not in OUTCOME_KINDS:
+            resolved_kind = classify_revision_outcome(
+                self.status,
+                output=self.output,
+                checks=self.checks,
+                http_traces=self.http_traces,
+            )
+            object.__setattr__(self, 'outcome_kind', resolved_kind)
+        if not self.outcome_reason:
+            object.__setattr__(
+                self,
+                'outcome_reason',
+                summarize_outcome_reason(
+                    resolved_kind,
+                    status=self.status,
+                    output=self.output,
+                    checks=self.checks,
+                    http_traces=self.http_traces,
+                ),
+            )
 
     @property
     def key(self) -> RevisionKey:

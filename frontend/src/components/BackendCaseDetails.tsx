@@ -68,6 +68,7 @@ import {
   normalizeRequirementsForSubmit,
   normalizeSpecForSubmit,
 } from '../features/library/spec'
+import { outcomeKindMeta, resolveOutcomeKind } from '../features/task/outcome'
 import {
   snapshotFromBaseline,
   snapshotFromRevision,
@@ -1010,7 +1011,18 @@ export default function BackendCaseDetails({
                     : 'warning'
               }
               title={`r${trial.revision_ver} 试跑：${{ passed: '通过', failed: '断言失败', error: '执行出错', not_run: '未运行' }[trial.status]}`}
-              description={`耗时 ${trial.duration_ms.toFixed(1)} ms`}
+              description={(() => {
+                const kindLabel =
+                  outcomeKindMeta[
+                    resolveOutcomeKind({
+                      status: trial.status,
+                      outcomeKind: trial.outcome_kind,
+                      output: trial.output,
+                    })
+                  ].label
+                const reason = trial.outcome_reason ? `（${trial.outcome_reason}）` : ''
+                return `交互分类：${kindLabel}${reason} · 耗时 ${trial.duration_ms.toFixed(1)} ms`
+              })()}
             />
             <pre>{trial.output || '暂无输出'}</pre>
           </section>

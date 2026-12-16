@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from stsd.shared.execution import CheckResult
+from stsd.shared.execution import (
+    OUTCOME_KINDS,
+    CheckResult,
+    classify_revision_outcome,
+    summarize_outcome_reason,
+)
 
 from ...common import to_iso
 from ..domain.model import RunRecord
@@ -21,6 +26,8 @@ class RevisionResultView:
     duration_ms: float
     checks: tuple[CheckResult, ...] = ()
     trace_count: int = 0
+    outcome_kind: str = ""
+    outcome_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -34,6 +41,7 @@ class RunSummary:
     target_base_url: str = ""
     env_name: str = ""
     target_version: str = ""
+    outcome_counts: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -94,24 +102,47 @@ def summary(run: RunRecord) -> RunSummary:
         target_base_url=run.target_base_url,
         env_name=run.env_name,
         target_version=run.target_version,
+        outcome_counts=run.outcome_counts(),
     )
 
 
 def revision_view(result) -> RevisionResultView:
+    status = (
+        result.status.value
+        if hasattr(result.status, "value")
+        else str(result.status)
+    )
+    raw_kind = getattr(result, "outcome_kind", "")
+    outcome_kind = (
+        raw_kind
+        if isinstance(raw_kind, str) and raw_kind in OUTCOME_KINDS
+        else classify_revision_outcome(
+            status, output=result.output, checks=result.checks
+        )
+    )
+    raw_reason = getattr(result, "outcome_reason", "")
+    outcome_reason = (
+        raw_reason
+        if isinstance(raw_reason, str) and raw_reason.strip()
+        else summarize_outcome_reason(
+            outcome_kind,
+            status=status,
+            output=result.output,
+            checks=result.checks,
+        )
+    )
     return RevisionResultView(
         position=result.position,
         testpoint_id=result.testpoint_id,
         revision_ver=result.revision_ver,
         testpoint_name=result.testpoint_name,
-        status=(
-            result.status.value
-            if hasattr(result.status, "value")
-            else str(result.status)
-        ),
+        status=status,
         output=result.output,
         duration_ms=result.duration_ms,
         checks=result.checks,
         trace_count=result.trace_count,
+        outcome_kind=outcome_kind,
+        outcome_reason=outcome_reason,
     )
 
 

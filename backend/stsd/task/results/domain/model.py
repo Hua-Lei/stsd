@@ -13,7 +13,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
-from stsd.shared.execution import CheckResult
+from stsd.shared.execution import (
+    OUTCOME_KINDS,
+    CheckResult,
+    classify_revision_outcome,
+    summarize_outcome_reason,
+)
 
 from ...common import utc_now
 from .errors import InvalidEvent
@@ -39,6 +44,8 @@ class RevisionResultRecord:
     testpoint_name: str = ""
     checks: tuple[CheckResult, ...] = ()
     trace_count: int = 0
+    outcome_kind: str = ""
+    outcome_reason: str = ""
 
     @property
     def key(self) -> tuple[str, int]:
@@ -56,6 +63,8 @@ class RevisionResultRecord:
         testpoint_name: str = "",
         checks: Sequence[CheckResult] = (),
         trace_count: int = 0,
+        outcome_kind: str = "",
+        outcome_reason: str = "",
     ) -> RevisionResultRecord:
         if not isinstance(position, int) or position < 0:
             raise InvalidEvent("result position must be a non-negative integer")
@@ -97,6 +106,25 @@ class RevisionResultRecord:
             raise InvalidEvent(
                 f"unknown revision status {status!r}"
             ) from exc
+        resolved_outcome = (
+            outcome_kind
+            if isinstance(outcome_kind, str) and outcome_kind in OUTCOME_KINDS
+            else classify_revision_outcome(
+                normalized_status.value,
+                output=output,
+                checks=tuple(checks),
+            )
+        )
+        resolved_reason = (
+            outcome_reason.strip()
+            if isinstance(outcome_reason, str) and outcome_reason.strip()
+            else summarize_outcome_reason(
+                resolved_outcome,
+                status=normalized_status.value,
+                output=output,
+                checks=tuple(checks),
+            )
+        )
         return cls(
             position=position,
             testpoint_id=testpoint_id,
@@ -107,6 +135,8 @@ class RevisionResultRecord:
             testpoint_name=testpoint_name,
             checks=tuple(checks),
             trace_count=trace_count,
+            outcome_kind=resolved_outcome,
+            outcome_reason=resolved_reason,
         )
 
 
@@ -184,4 +214,29 @@ class RunRecord:
         }
         for result in self.results:
             counts[result.status.value] += 1
+        return counts
+
+    def outcome_counts(self) -> dict[str, int]:
+        """按结构化交互结果分类计数。"""
+
+        counts = {
+            "business_success": 0,
+            "business_rejected": 0,
+            "timeout": 0,
+            "connection_error": 0,
+            "assertion_failed": 0,
+            "execution_error": 0,
+            "not_run": 0,
+        }
+        for result in self.results:
+            kind = (
+                result.outcome_kind
+                if result.outcome_kind in OUTCOME_KINDS
+                else classify_revision_outcome(
+                    result.status.value,
+                    output=result.output,
+                    checks=result.checks,
+                )
+            )
+            counts[kind] = counts.get(kind, 0) + 1
         return counts

@@ -389,6 +389,8 @@ def _build_event(
                 duration_ms=outcome.duration_ms,
                 checks=outcome.checks,
                 http_traces=outcome.http_traces,
+                outcome_kind=outcome.outcome_kind,
+                outcome_reason=outcome.outcome_reason,
             )
             for outcome in outcomes
         ),

@@ -130,6 +130,15 @@ export interface RevisionTrialResult {
   status: 'passed' | 'failed' | 'error' | 'not_run'
   output: string
   duration_ms: number
+  outcome_kind?:
+    | 'business_success'
+    | 'business_rejected'
+    | 'timeout'
+    | 'connection_error'
+    | 'assertion_failed'
+    | 'execution_error'
+    | 'not_run'
+  outcome_reason?: string
 }
 
 export type FullLibraryTreeNode =

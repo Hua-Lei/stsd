@@ -87,6 +87,21 @@ export interface ExecutionStatus {
 
 export type RunStatus = 'passed' | 'failed' | 'error' | 'not_run'
 export type CheckStatus = 'passed' | 'failed' | 'error' | 'skipped'
+export type HttpPhase = '' | 'setup' | 'call' | 'teardown'
+export type HttpOutcome =
+  | 'business_success'
+  | 'business_rejected'
+  | 'timeout'
+  | 'connection_error'
+  | 'unknown'
+export type OutcomeKind =
+  | 'business_success'
+  | 'business_rejected'
+  | 'timeout'
+  | 'connection_error'
+  | 'assertion_failed'
+  | 'execution_error'
+  | 'not_run'
 
 export interface RunCounts {
   total: number
@@ -106,6 +121,7 @@ export interface RunSummary {
   target_base_url?: string
   env_name?: string
   target_version?: string
+  outcome_counts?: Record<string, number>
 }
 
 /** 平台无关的子检查项明细（pytest 用例、断言项等）。 */
@@ -128,6 +144,8 @@ export interface HttpTraceView {
   response_body: string
   duration_ms: number
   error: string
+  outcome?: HttpOutcome
+  phase?: HttpPhase
 }
 
 export interface RevisionResultView {
@@ -140,6 +158,8 @@ export interface RevisionResultView {
   duration_ms: number
   checks?: CheckResultView[]
   trace_count?: number
+  outcome_kind?: OutcomeKind
+  outcome_reason?: string
 }
 
 export interface RunView extends RunSummary {

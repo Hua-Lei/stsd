@@ -38,6 +38,7 @@ _TEXTUAL_TYPES = (
 
 _TRACES = []
 _CURRENT = contextvars.ContextVar('stsd_check_name', default='')
+_PHASE = contextvars.ContextVar('stsd_phase', default='')
 
 
 def pytest_sessionstart(session):
@@ -47,10 +48,22 @@ def pytest_sessionstart(session):
 
 def pytest_runtest_setup(item):
     _CURRENT.set(item.name)
+    _PHASE.set('setup')
+
+
+def pytest_runtest_call(item):
+    _CURRENT.set(item.name)
+    _PHASE.set('call')
 
 
 def pytest_runtest_teardown(item, nextitem):
+    _CURRENT.set(item.name)
+    _PHASE.set('teardown')
+
+
+def pytest_runtest_logfinish(nodeid, location):
     _CURRENT.set('')
+    _PHASE.set('')
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -137,6 +150,7 @@ def _remember(request, response, started, error):
     body = _request_body(request)
     trace = {
         'check_name': _CURRENT.get(),
+        'phase': _PHASE.get(),
         'method': str(getattr(request, 'method', '')).upper(),
         'url': str(getattr(request, 'url', '')),
         'request_headers': _headers(request_headers),

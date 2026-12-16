@@ -169,14 +169,30 @@ def _run_command(
 def _kill_process_group(
     process: subprocess.Popen[str],
 ) -> tuple[str | None, str | None]:
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    except OSError as exc:
-        raise SandboxBroken(
-            f'failed to kill process group {process.pid}'
-        ) from exc
+    if hasattr(os, 'killpg'):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
+            raise SandboxBroken(
+                f'failed to kill process group {process.pid}'
+            ) from exc
+    else:
+        # Windows 没有 os.killpg，使用 taskkill 终止整个进程树并回退到 process.kill。
+        try:
+            subprocess.run(
+                ['taskkill', '/F', '/T', '/PID', str(process.pid)],
+                capture_output=True,
+                check=False,
+                timeout=5,
+            )
+        except OSError:
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
 
     try:
         return process.communicate(timeout=5)

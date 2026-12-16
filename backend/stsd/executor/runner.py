@@ -10,6 +10,7 @@ import logging
 import time
 from collections.abc import Sequence
 
+from stsd.shared.execution import OutcomeKind
 from stsd.shared.implementation import Implementation
 
 from .errors import (
@@ -152,7 +153,9 @@ class RevisionRunner:
             outcomes[item.key] = _error_outcome(item, exc, started)
             return False
         except ExecutionTimeout as exc:
-            outcomes[item.key] = _error_outcome(item, exc, started)
+            outcomes[item.key] = _error_outcome(
+                item, exc, started, outcome_kind='timeout'
+            )
         except Exception as exc:  # noqa: BLE001 - 平台错误也要落成结论
             outcomes[item.key] = _error_outcome(item, exc, started)
         return True
@@ -185,11 +188,16 @@ def _not_run_outcome(
         revision_ver=item.revision_ver,
         status='not_run',
         output=str(error),
+        outcome_kind='not_run',
     )
 
 
 def _error_outcome(
-    item: RevisionInput, error: Exception, started: float
+    item: RevisionInput,
+    error: Exception,
+    started: float,
+    *,
+    outcome_kind: OutcomeKind | None = None,
 ) -> RevisionOutcome:
     return RevisionOutcome(
         testpoint_id=item.testpoint_id,
@@ -197,4 +205,5 @@ def _error_outcome(
         status='error',
         output=str(error),
         duration_ms=_elapsed_ms(started),
+        outcome_kind=outcome_kind,
     )

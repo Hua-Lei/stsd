@@ -18,6 +18,7 @@ import {
   Spin,
   Table,
   Tag,
+  Tooltip,
   Tree,
 } from 'antd'
 import type { TreeDataNode } from 'antd'
@@ -42,6 +43,13 @@ import type { DemoRun, ProjectWorkspace, RunCheck, RunItem } from '../types/plat
 import { isBackendProject } from '../types/platform'
 import type { LocalTask } from '../types/library'
 import type { HttpTraceView, TaskLoadState } from '../features/task/types'
+import {
+  httpOutcomeMeta,
+  httpPhaseLabels,
+  outcomeKindMeta,
+  resolveHttpOutcome,
+  resolveOutcomeKind,
+} from '../features/task/outcome'
 import { addTaskItems, createTask, getRevisionTraces, getRun } from '../features/task/api'
 import { toDemoRun } from '../features/task/sync'
 import { listProjectEnvironments, type ProjectEnvironmentView } from '../features/access/api'
@@ -1432,6 +1440,21 @@ export default function TasksPage({
                         render: (s: RunItem['status']) => <ResultTag status={s} />,
                       },
                       {
+                        title: '交互分类',
+                        width: 90,
+                        render: (_: unknown, row: RunItem) => {
+                          const kind = resolveOutcomeKind(row)
+                          const meta = outcomeKindMeta[kind]
+                          return (
+                            <Tooltip title={row.outcomeReason || meta.description}>
+                              <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>
+                                {meta.label}
+                              </Tag>
+                            </Tooltip>
+                          )
+                        },
+                      },
+                      {
                         title: '检查项',
                         dataIndex: 'checks',
                         width: 80,
@@ -1508,6 +1531,24 @@ export default function TasksPage({
                                   key: 'status',
                                   label: '结果状态',
                                   children: <ResultTag status={item.status} />,
+                                },
+                                {
+                                  key: 'outcomeKind',
+                                  label: '交互分类',
+                                  children: (() => {
+                                    const kind = resolveOutcomeKind(item)
+                                    const meta = outcomeKindMeta[kind]
+                                    return (
+                                      <Space size={6} wrap>
+                                        <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>
+                                          {meta.label}
+                                        </Tag>
+                                        <span className="muted">
+                                          {item.outcomeReason || meta.description}
+                                        </span>
+                                      </Space>
+                                    )
+                                  })(),
                                 },
                                 {
                                   key: 'duration',
@@ -1668,9 +1709,30 @@ export default function TasksPage({
                                             {trace.method}
                                           </Tag>
                                           <code>{trace.status_code ?? 'ERR'}</code>
+                                          {(() => {
+                                            const httpOutcome = resolveHttpOutcome(trace)
+                                            if (httpOutcome === 'unknown') return null
+                                            const meta = httpOutcomeMeta[httpOutcome]
+                                            return (
+                                              <Tag
+                                                color={meta.color}
+                                                style={{ marginInlineEnd: 0, fontSize: 11 }}
+                                              >
+                                                {meta.label}
+                                              </Tag>
+                                            )
+                                          })()}
                                           <span className="trace-url" title={trace.url}>
                                             {trace.url}
                                           </span>
+                                          {trace.phase && httpPhaseLabels[trace.phase] && (
+                                            <Tag
+                                              color={httpPhaseLabels[trace.phase].color}
+                                              style={{ marginInlineEnd: 0, fontSize: 11 }}
+                                            >
+                                              {httpPhaseLabels[trace.phase].label}
+                                            </Tag>
+                                          )}
                                           <span className="muted">
                                             {trace.check_name || '模块级'}
                                           </span>

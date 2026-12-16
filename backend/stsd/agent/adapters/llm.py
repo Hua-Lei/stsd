@@ -68,11 +68,15 @@ class OpenAICompatibleClient:
     def _stream(self, request: LLMRequest) -> Iterator[LLMEvent]:
         text_parts: list[str] = []
         pending: dict[int, dict[str, str]] = {}
+        response_model: str | None = None
         try:
             stream = self._get_client().chat.completions.create(
                 **self._create_kwargs(request)
             )
             for chunk in stream:
+                chunk_model = getattr(chunk, 'model', None)
+                if isinstance(chunk_model, str) and chunk_model.strip():
+                    response_model = chunk_model.strip()
                 delta = _first_delta(chunk)
                 if delta is None:
                     continue
@@ -95,6 +99,7 @@ class OpenAICompatibleClient:
         yield LLMCompleted(
             text=''.join(text_parts),
             tool_calls=_tool_calls(pending),
+            model=response_model or self._model,
         )
 
     def _get_client(self) -> Any:

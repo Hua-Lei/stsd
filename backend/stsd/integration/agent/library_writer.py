@@ -20,6 +20,7 @@ from stsd.library import (
     RequirementRef,
     ReviseTestPoint,
     RevisionDetail,
+    RevisionProvenance,
     SetImplementation,
     TestCaseSpec,
 )
@@ -62,12 +63,18 @@ class LibraryWriterAdapter(LibraryWriter):
         description: str,
         requirements: Sequence[Mapping[str, Any]] = (),
         spec: Mapping[str, Any] | None = None,
+        provenance: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             req_refs = tuple(
                 RequirementRef.from_dict(item) for item in requirements
             )
             parsed_spec = TestCaseSpec.from_dict(spec)
+            parsed_provenance = (
+                RevisionProvenance.from_dict(provenance)
+                if provenance is not None
+                else None
+            )
             testpoint = self._library.add_testpoint(
                 AddTestPoint(
                     actor_id=actor_id,
@@ -78,6 +85,7 @@ class LibraryWriterAdapter(LibraryWriter):
                     description=description,
                     requirements=req_refs,
                     spec=parsed_spec,
+                    provenance=parsed_provenance,
                 )
             )
         except LibraryError as exc:
@@ -96,12 +104,18 @@ class LibraryWriterAdapter(LibraryWriter):
         description: str,
         requirements: Sequence[Mapping[str, Any]] = (),
         spec: Mapping[str, Any] | None = None,
+        provenance: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             req_refs = tuple(
                 RequirementRef.from_dict(item) for item in requirements
             )
             parsed_spec = TestCaseSpec.from_dict(spec)
+            parsed_provenance = (
+                RevisionProvenance.from_dict(provenance)
+                if provenance is not None
+                else None
+            )
             detail = self._library.revise_testpoint(
                 ReviseTestPoint(
                     actor_id=actor_id,
@@ -113,6 +127,7 @@ class LibraryWriterAdapter(LibraryWriter):
                         requirements=req_refs,
                         spec=parsed_spec,
                     ),
+                    provenance=parsed_provenance,
                 )
             )
         except LibraryError as exc:
@@ -129,12 +144,18 @@ class LibraryWriterAdapter(LibraryWriter):
         revision_ver: int,
         implementation: Mapping[str, Any],
         files: Mapping[str, str],
+        provenance: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             declaration = parse_implementation(implementation)
         except InvalidImplementation as exc:
             raise ToolFailure('INVALID_IMPLEMENTATION', str(exc)) from exc
         try:
+            parsed_provenance = (
+                RevisionProvenance.from_dict(provenance)
+                if provenance is not None
+                else None
+            )
             detail = self._library.set_implementation(
                 SetImplementation(
                     actor_id=actor_id,
@@ -142,6 +163,7 @@ class LibraryWriterAdapter(LibraryWriter):
                     revision_ver=revision_ver,
                     implementation=declaration,
                     files=files,
+                    provenance=parsed_provenance,
                 )
             )
         except LibraryError as exc:

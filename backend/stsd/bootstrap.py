@@ -387,6 +387,7 @@ def _create_schema(engine: Engine) -> None:
     analysis_orm.upgrade_schema(engine)
     # 新增操作类型后，旧 SQLite 库的 CHECK 约束需要重建表才能接受新 kind。
     agent_store.upgrade_operation_kinds(engine)
+    agent_store.upgrade_schema(engine)
 
 
 def _repair_project_memberships(engine: Engine) -> None:

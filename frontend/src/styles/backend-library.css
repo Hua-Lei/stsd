@@ -54,9 +54,8 @@
 }
 .backend-case-heading .backend-revision-status {
   margin: 0;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
-  white-space: nowrap;
 }
 .backend-library-toolbar {
   display: flex;
@@ -132,6 +131,38 @@
   color: var(--text-muted);
   font-size: 10px;
   border-bottom: 1px solid #edf0f6;
+}
+.backend-library-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.backend-library-main > .backend-library-name {
+  flex: 1 1 auto;
+}
+.backend-library-ai-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+.backend-library-ai-pill.is-ai {
+  color: #531dab;
+  background: #f9f0ff;
+  border: 1px solid #d3adf7;
+}
+.backend-library-ai-pill.is-ai-edited {
+  color: #1d39c4;
+  background: #f0f5ff;
+  border: 1px solid #adc6ff;
 }
 .backend-library-name,
 .backend-library-name > span {

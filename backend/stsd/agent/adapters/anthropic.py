@@ -74,6 +74,7 @@ class AnthropicCompatibleClient:
     def _stream(self, request: LLMRequest) -> Iterator[LLMEvent]:
         text_parts: list[str] = []
         pending: dict[int, dict[str, str]] = {}
+        response_model: str | None = None
         payload = _request_payload(
             request, model=self._model, max_tokens=self._max_tokens
         )
@@ -93,7 +94,12 @@ class AnthropicCompatibleClient:
                 for data in _sse_data(response.iter_lines()):
                     event = _parse_event(data)
                     kind = event.get('type')
-                    if kind == 'content_block_start':
+                    if kind == 'message_start':
+                        msg = event.get('message') or {}
+                        msg_model = msg.get('model')
+                        if isinstance(msg_model, str) and msg_model.strip():
+                            response_model = msg_model.strip()
+                    elif kind == 'content_block_start':
                         block = event.get('content_block') or {}
                         if block.get('type') == 'text' and block.get('text'):
                             text = block['text']
@@ -143,6 +149,7 @@ class AnthropicCompatibleClient:
         yield LLMCompleted(
             text=''.join(text_parts),
             tool_calls=_tool_calls(pending),
+            model=response_model or self._model,
         )
 
     def _get_client(self) -> Any:

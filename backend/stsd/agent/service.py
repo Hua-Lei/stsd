@@ -359,7 +359,21 @@ class AgentService:
             raise AgentError(
                 f'operation kind {operation.kind!r} has no tool'
             )
-        context = self._tool_context(state)
+        operation_provenance = {
+            'source': 'ai',
+            'model': operation.model,
+            'prompt_version': operation.prompt_version,
+            'agent_session_id': operation.session_id,
+            'agent_operation_id': operation.operation_id,
+            'generated_at': (
+                operation.created_at.isoformat()
+                if operation.created_at is not None
+                else None
+            ),
+        }
+        context = self._tool_context(
+            state, operation_provenance=operation_provenance
+        )
         try:
             result = spec.execute(context, dict(operation.payload))
         except ToolFailure as exc:
@@ -370,7 +384,12 @@ class AgentService:
             )
         return Approved(result=result)
 
-    def _tool_context(self, state: SessionState) -> ToolContext:
+    def _tool_context(
+        self,
+        state: SessionState,
+        *,
+        operation_provenance: dict[str, object] | None = None,
+    ) -> ToolContext:
         deps = self._deps
         return ToolContext(
             actor_id=state.actor_id,
@@ -383,6 +402,7 @@ class AgentService:
             settings=deps.settings,
             trials=deps.trials,
             environments=deps.environments,
+            operation_provenance=operation_provenance,
         )
 
     def _drain_turn(self, turn: SessionTurn) -> views.SessionView:

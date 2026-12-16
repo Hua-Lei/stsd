@@ -52,6 +52,7 @@ from stsd.library.domain.errors import (
 from stsd.library.domain.model import (
     LibNode,
     RevisionDetail,
+    RevisionProvenance,
     Section,
     TestPoint,
     TestPointVersion,
@@ -119,6 +120,7 @@ def add_testpoint(uow: AbstractUnitOfWork, dep: ProjectVersionLookup,
                 spec=command.spec,
             ),
             actor_id=command.actor_id,
+            provenance=command.provenance,
         )
         uow.library.save(testpoint)
         uow.commit()
@@ -179,7 +181,10 @@ def revise_testpoint(uow: AbstractUnitOfWork, dep: ProjectVersionLookup,
             return _detail(testpoint, latest)
 
         revision = testpoint.add_revision(
-            proj_ver, command.revision_detail, command.actor_id
+            proj_ver,
+            command.revision_detail,
+            command.actor_id,
+            provenance=command.provenance,
         )
         try:
             uow.library.save(testpoint)
@@ -233,7 +238,11 @@ def set_implementation(uow: AbstractUnitOfWork,
     with uow:
         testpoint = _require_testpoint(uow, command.testpoint_id)
         revision = testpoint.set_implementation(
-            command.revision_ver, implementation, command.actor_id
+            command.revision_ver,
+            implementation,
+            command.actor_id,
+            files=files,
+            provenance=command.provenance,
         )
         # 内容先落盘，声明随后与事务一起提交；提交失败最多留下孤儿内容。
         for item in implementation.source.files:
@@ -504,6 +513,11 @@ def _testpoint_node(testpoint: TestPoint) -> TestPointTreeNode | None:
         category=(
             latest.spec.category if latest.spec is not None else None
         ),
+        latest_revision_source=(
+            latest.provenance.source
+            if latest.provenance is not None
+            else 'manual'
+        ),
     )
 
 
@@ -523,4 +537,6 @@ def _detail(testpoint: TestPoint,
         created_by=revision.created_by,
         requirements=tuple(revision.requirements or ()),
         spec=revision.spec,
+        provenance=revision.provenance or RevisionProvenance(),
+        ai_baseline=revision.ai_baseline,
     )

@@ -53,6 +53,8 @@ class OperationView:
     result: dict[str, Any] | None = None
     error_code: str | None = None
     error_message: str | None = None
+    model: str | None = None
+    prompt_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,8 @@ def operation_view(operation: Operation) -> OperationView:
         result=dict(operation.result) if operation.result is not None else None,
         error_code=operation.error_code,
         error_message=operation.error_message,
+        model=operation.model,
+        prompt_version=operation.prompt_version,
     )
 
 

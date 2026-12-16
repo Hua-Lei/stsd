@@ -86,6 +86,10 @@ def _detail_payload(detail: TestPointDetail) -> dict[str, Any]:
     )
     payload['requirements'] = [ref.to_dict() for ref in detail.requirements]
     payload['spec'] = None if detail.spec is None else detail.spec.to_dict()
+    payload['provenance'] = detail.provenance.to_dict()
+    payload['ai_baseline'] = (
+        None if detail.ai_baseline is None else detail.ai_baseline.to_dict()
+    )
     return payload
 
 

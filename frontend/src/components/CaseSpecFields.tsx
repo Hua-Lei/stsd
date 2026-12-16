@@ -1,8 +1,9 @@
-import { Button, Descriptions, Divider, Form, Input, Select, Space, Tag } from 'antd'
+import { Button, Descriptions, Divider, Form, Input, Select, Space, Tag, Tooltip } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import type { DocumentSummaryView } from '../features/access/api'
 import type {
   RequirementRef,
+  RevisionSource,
   TestCaseCategory,
   TestCaseSpec,
 } from '../features/library/types'
@@ -12,6 +13,8 @@ import {
   categoryColors,
   categoryLabels,
   priorityColors,
+  sourceColors,
+  sourceLabels,
 } from '../features/library/spec'
 
 export function CaseSpecFormFields({
@@ -312,4 +315,40 @@ export function RequirementIdTags({
       )}
     </Space>
   )
+}
+
+export function SourceBadge({
+  source,
+  model,
+  promptVersion,
+  compact = false,
+}: {
+  source?: RevisionSource | null
+  model?: string | null
+  promptVersion?: string | null
+  compact?: boolean
+}) {
+  const resolved: RevisionSource = source ?? 'manual'
+  const tooltipParts: string[] = [
+    resolved === 'ai'
+      ? '由模型生成（尚未被人工修改）'
+      : resolved === 'ai_edited'
+        ? '包含模型生成内容，并经人工审改/补充'
+        : '由人工手动编写',
+  ]
+  if (model) tooltipParts.push(`模型：${model}`)
+  if (promptVersion) tooltipParts.push(`提示词版本：${promptVersion}`)
+  const tag = (
+    <Tag
+      color={sourceColors[resolved]}
+      style={
+        compact
+          ? { marginInlineEnd: 0, fontSize: 11, lineHeight: '16px', padding: '0 4px' }
+          : { marginInlineEnd: 0 }
+      }
+    >
+      {sourceLabels[resolved]}
+    </Tag>
+  )
+  return <Tooltip title={tooltipParts.join(' · ')}>{tag}</Tooltip>
 }

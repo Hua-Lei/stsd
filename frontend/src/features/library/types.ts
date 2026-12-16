@@ -1,7 +1,35 @@
 /** 用例库接口的数据类型，本地演示数据类型位于 src/types/library.ts。 */
 export type TestPointStatus = 'frozen' | 'draft'
+export type RevisionSource = 'manual' | 'ai' | 'ai_edited'
 export type TestCaseCategory = 'normal' | 'boundary' | 'permission' | 'exception' | 'other'
 export type TestCasePriority = 'P0' | 'P1' | 'P2' | 'P3'
+
+export interface RevisionEditEntry {
+  actor_id: string
+  edited_at: string
+  fields: string[]
+}
+
+export interface RevisionProvenance {
+  source: RevisionSource
+  model?: string | null
+  prompt_version?: string | null
+  agent_session_id?: string | null
+  agent_operation_id?: string | null
+  generated_at?: string | null
+  frozen_by?: string | null
+  frozen_at?: string | null
+  edits?: RevisionEditEntry[]
+}
+
+export interface RevisionBaseline {
+  name: string
+  description: string
+  proj_ver: string
+  requirements?: RequirementRef[]
+  spec?: TestCaseSpec | null
+  implementation_files?: Record<string, string> | null
+}
 
 export interface RequirementRef {
   req_id: string
@@ -43,6 +71,7 @@ export interface TestPointTreeNode extends Omit<SectionTreeNode, 'node_type'> {
   latest_frozen_revision_ver: number | null
   requirement_ids?: string[]
   category?: TestCaseCategory | null
+  latest_revision_source?: RevisionSource
 }
 
 export type LibraryTreeNode = SectionTreeNode | TestPointTreeNode
@@ -54,6 +83,8 @@ export interface CreateTestPointInput {
   description?: string
   requirements?: RequirementRef[]
   spec?: TestCaseSpec | null
+  provenance?: RevisionProvenance | null
+  ai_baseline?: RevisionBaseline | null
 }
 
 export interface CreateRevisionInput {
@@ -62,6 +93,8 @@ export interface CreateRevisionInput {
   description: string
   requirements?: RequirementRef[]
   spec?: TestCaseSpec | null
+  provenance?: RevisionProvenance | null
+  ai_baseline?: RevisionBaseline | null
 }
 
 export interface UpdateDraftRevisionInput {
@@ -70,6 +103,8 @@ export interface UpdateDraftRevisionInput {
   proj_ver?: string | null
   requirements?: RequirementRef[]
   spec?: TestCaseSpec | null
+  provenance?: RevisionProvenance | null
+  ai_baseline?: RevisionBaseline | null
 }
 
 export interface ImplementationDraft {
@@ -114,4 +149,6 @@ export interface TestPointRevision {
   created_by: string
   requirements?: RequirementRef[]
   spec?: TestCaseSpec | null
+  provenance?: RevisionProvenance | null
+  ai_baseline?: RevisionBaseline | null
 }

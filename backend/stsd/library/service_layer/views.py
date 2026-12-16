@@ -6,12 +6,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
 from stsd.library.domain.model import (
     RequirementRef,
+    RevisionBaseline,
+    RevisionProvenance,
+    RevisionSource,
     RevisionStatus,
     TestCaseCategory,
     TestCaseSpec,
@@ -42,6 +45,7 @@ class TestPointTreeNode:
     created_at: datetime
     requirement_ids: tuple[str, ...] = ()
     category: TestCaseCategory | None = None
+    latest_revision_source: RevisionSource = 'manual'
 
 
 TreeNode = SectionTreeNode | TestPointTreeNode
@@ -62,3 +66,5 @@ class TestPointDetail:
     created_by: str
     requirements: tuple[RequirementRef, ...] = ()
     spec: TestCaseSpec | None = None
+    provenance: RevisionProvenance = field(default_factory=RevisionProvenance)
+    ai_baseline: RevisionBaseline | None = None

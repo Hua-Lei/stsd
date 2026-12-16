@@ -16,6 +16,7 @@ requires_approval, execute)``：
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -77,6 +78,7 @@ class ToolContext:
     settings: Any
     trials: TrialRunner | None = None
     environments: EnvironmentReader | None = None
+    operation_provenance: Mapping[str, Any] | None = None
 
 
 ToolExecute = Callable[[ToolContext, Mapping[str, Any]], Mapping[str, Any]]
@@ -1074,6 +1076,19 @@ def _create_section(
     )
 
 
+def _accepts_kwarg(func: Any, name: str) -> bool:
+    try:
+        sig = inspect.signature(func)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+        if param.name == name:
+            return True
+    return False
+
+
 def _add_testpoint(
     context: ToolContext, payload: Mapping[str, Any]
 ) -> Mapping[str, Any]:
@@ -1082,6 +1097,10 @@ def _add_testpoint(
         kwargs['requirements'] = payload['requirements']
     if payload.get('spec') is not None:
         kwargs['spec'] = payload['spec']
+    if context.operation_provenance is not None and _accepts_kwarg(
+        context.writer.add_testpoint, 'provenance'
+    ):
+        kwargs['provenance'] = dict(context.operation_provenance)
     return context.writer.add_testpoint(
         context.actor_id,
         context.project_id,
@@ -1101,6 +1120,10 @@ def _revise_testpoint(
         kwargs['requirements'] = payload['requirements']
     if payload.get('spec') is not None:
         kwargs['spec'] = payload['spec']
+    if context.operation_provenance is not None and _accepts_kwarg(
+        context.writer.revise_testpoint, 'provenance'
+    ):
+        kwargs['provenance'] = dict(context.operation_provenance)
     return context.writer.revise_testpoint(
         context.actor_id,
         payload['testpoint_id'],
@@ -1114,12 +1137,18 @@ def _revise_testpoint(
 def _set_implementation(
     context: ToolContext, payload: Mapping[str, Any]
 ) -> Mapping[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if context.operation_provenance is not None and _accepts_kwarg(
+        context.writer.set_implementation, 'provenance'
+    ):
+        kwargs['provenance'] = dict(context.operation_provenance)
     return context.writer.set_implementation(
         context.actor_id,
         payload['testpoint_id'],
         payload['revision_ver'],
         payload['implementation'],
         payload['files'],
+        **kwargs,
     )
 
 

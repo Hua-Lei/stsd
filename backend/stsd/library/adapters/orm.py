@@ -34,6 +34,8 @@ from sqlalchemy.orm import clear_mappers, registry, relationship
 from stsd.library.domain.model import (
     LibNode,
     RequirementRef,
+    RevisionBaseline,
+    RevisionProvenance,
     Section,
     TestCaseSpec,
     TestPoint,
@@ -150,6 +152,66 @@ class SpecJSON(TypeDecorator):
         return TestCaseSpec.from_dict(json.loads(value))
 
 
+class ProvenanceJSON(TypeDecorator):
+    '''把修订来源、模型/提示版本与人工修改记录序列化为 JSON。'''
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        payload = (
+            value.to_dict()
+            if isinstance(value, RevisionProvenance)
+            else RevisionProvenance.from_dict(value).to_dict()
+        )
+        return json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(',', ':'),
+        )
+
+    def process_result_value(self, value, dialect):
+        if not value:
+            return RevisionProvenance()
+        if isinstance(value, RevisionProvenance):
+            return value
+        return RevisionProvenance.from_dict(json.loads(value))
+
+
+class BaselineJSON(TypeDecorator):
+    '''把 AI 初稿快照序列化为 JSON；非 AI 来源存 NULL。'''
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        baseline = (
+            value
+            if isinstance(value, RevisionBaseline)
+            else RevisionBaseline.from_dict(value)
+        )
+        if baseline is None:
+            return None
+        return json.dumps(
+            baseline.to_dict(),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(',', ':'),
+        )
+
+    def process_result_value(self, value, dialect):
+        if not value:
+            return None
+        if isinstance(value, RevisionBaseline):
+            return value
+        return RevisionBaseline.from_dict(json.loads(value))
+
+
 lib_nodes = Table(
     'lib_nodes', metadata,
     Column('node_id', String, primary_key=True),
@@ -186,6 +248,8 @@ testpoint_revisions = Table(
         server_default=text("'[]'"),
     ),
     Column('spec_json', SpecJSON, nullable=True),
+    Column('provenance_json', ProvenanceJSON, nullable=True),
+    Column('ai_baseline_json', BaselineJSON, nullable=True),
     CheckConstraint("status IN ('draft', 'frozen')",
                     name='ck_testpoint_revisions_status'),
     CheckConstraint('revision_ver >= 1',
@@ -203,6 +267,8 @@ def start_mappers() -> None:
         properties={
             'requirements': testpoint_revisions.c.requirements_json,
             'spec': testpoint_revisions.c.spec_json,
+            'provenance': testpoint_revisions.c.provenance_json,
+            'ai_baseline': testpoint_revisions.c.ai_baseline_json,
         },
     )
 
@@ -250,6 +316,14 @@ def upgrade_schema(engine: Engine) -> None:
     if 'spec_json' not in columns:
         statements.append(
             'ALTER TABLE testpoint_revisions ADD COLUMN spec_json TEXT'
+        )
+    if 'provenance_json' not in columns:
+        statements.append(
+            'ALTER TABLE testpoint_revisions ADD COLUMN provenance_json TEXT'
+        )
+    if 'ai_baseline_json' not in columns:
+        statements.append(
+            'ALTER TABLE testpoint_revisions ADD COLUMN ai_baseline_json TEXT'
         )
     if not statements:
         return

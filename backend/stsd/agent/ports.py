@@ -91,6 +91,7 @@ class LLMCompleted:
 
     text: str
     tool_calls: tuple[LLMToolCall, ...] = ()
+    model: str | None = None
 
 
 LLMEvent = LLMTextDelta | LLMThinkingDelta | LLMCompleted
@@ -218,6 +219,7 @@ class LibraryWriter(Protocol):
         description: str,
         requirements: Sequence[Mapping[str, Any]] = (),
         spec: Mapping[str, Any] | None = None,
+        provenance: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         ...
 
@@ -230,6 +232,7 @@ class LibraryWriter(Protocol):
         description: str,
         requirements: Sequence[Mapping[str, Any]] = (),
         spec: Mapping[str, Any] | None = None,
+        provenance: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         ...
 
@@ -240,6 +243,7 @@ class LibraryWriter(Protocol):
         revision_ver: int,
         implementation: Mapping[str, Any],
         files: Mapping[str, str],
+        provenance: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         ...
 

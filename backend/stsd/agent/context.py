@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -70,6 +71,12 @@ SYSTEM_PROMPT = '''\
 - 测试之间不要有顺序依赖；查询列表时验证本次创建的目标记录存在且字段正确，不要写 assert len(items) == 1 这类对历史数据敏感的断言。
 
 回答用中文，给出可执行的下一步；涉及写操作时说明将要创建或修改什么。'''
+
+SYSTEM_PROMPT_SEMVER = 'v1.0'
+SYSTEM_PROMPT_VERSION = (
+    f'{SYSTEM_PROMPT_SEMVER}-'
+    f'{hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:8]}'
+)
 
 _REFERENCE_TITLES: Mapping[ContextKind, str] = {
     'project_version': '项目版本',

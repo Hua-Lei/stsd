@@ -1,10 +1,42 @@
 import type {
   RequirementRef,
+  RevisionSource,
   TestCaseCategory,
   TestCasePriority,
   TestCaseSpec,
   TestPointRevision,
 } from './types'
+
+export const sourceLabels: Record<RevisionSource, string> = {
+  manual: '人工',
+  ai: 'AI 生成',
+  ai_edited: 'AI · 已审改',
+}
+
+export const sourceColors: Record<RevisionSource, string> = {
+  manual: 'default',
+  ai: 'purple',
+  ai_edited: 'geekblue',
+}
+
+export const editFieldLabels: Record<string, string> = {
+  name: '名称',
+  description: '补充说明',
+  proj_ver: '项目版本',
+  requirements: '需求关联',
+  'spec.category': '场景分类',
+  'spec.priority': '优先级',
+  'spec.endpoint': '目标接口',
+  'spec.preconditions': '前置条件',
+  'spec.request_params': '请求参数',
+  'spec.expected': '期望与判据',
+  'spec.cleanup': '清理策略',
+  implementation: '实现代码',
+}
+
+export function formatEditField(field: string): string {
+  return editFieldLabels[field] ?? field
+}
 
 export const categoryLabels: Record<TestCaseCategory, string> = {
   normal: '正常',

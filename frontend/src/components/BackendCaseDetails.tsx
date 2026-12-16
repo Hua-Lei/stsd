@@ -6,6 +6,8 @@ import {
   Descriptions,
   Drawer,
   Empty,
+  Form,
+  Input,
   Modal,
   Popover,
   Select,
@@ -13,6 +15,8 @@ import {
   Tooltip,
 } from 'antd'
 import {
+  DiffOutlined,
+  EditOutlined,
   FileAddOutlined,
   HistoryOutlined,
   InfoCircleOutlined,
@@ -25,10 +29,12 @@ import {
 import {
   freezeRevision,
   getImplementationFiles,
+  getLibraryProjectVersions,
   getRevisionHistory,
   getTestPointRevision,
   saveImplementation,
   trialRevision,
+  updateDraftRevision,
 } from '../features/library/api'
 import {
   createPytestDraft,
@@ -40,14 +46,42 @@ import type {
   TestPointRevision,
   TestPointTreeNode,
   RevisionTrialResult,
+  UpdateDraftRevisionInput,
 } from '../features/library/types'
 import { RevisionBadge } from './StatusMark'
-import { listProjectEnvironments, listProjectMembers } from '../features/access/api'
+import {
+  listProjectEnvironments,
+  listProjectMembers,
+  listProjectVersionDocuments,
+  type DocumentSummaryView,
+} from '../features/access/api'
+import {
+  CaseSpecCard,
+  CaseSpecFormFields,
+  RequirementIdTags,
+  SourceBadge,
+} from './CaseSpecFields'
+import { RevisionDiffModal } from './RevisionDiffModal'
+import {
+  formatEditField,
+  missingFreezeItems,
+  normalizeRequirementsForSubmit,
+  normalizeSpecForSubmit,
+} from '../features/library/spec'
+import {
+  snapshotFromBaseline,
+  snapshotFromRevision,
+  type RevisionSnapshot,
+} from '../features/library/diff'
 
 const PytestImplementationEditor = lazy(() => import('./PytestImplementationEditor'))
 type Load<T> =
   { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: T }
-type LoadedRevision = { revision: TestPointRevision; baseline: string }
+type LoadedRevision = {
+  revision: TestPointRevision
+  baseline: string
+  files: Record<string, string>
+}
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : '请求失败，请重试。'
 
@@ -90,6 +124,32 @@ export default function BackendCaseDetails({
   const [history, setHistory] = useState<Load<TestPointRevision[]>>({ status: 'loading' })
   const [historyReload, setHistoryReload] = useState(0)
   const [freezeOpen, setFreezeOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editSaving, setEditSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [editVersions, setEditVersions] = useState<string[]>([])
+  const [editDocs, setEditDocs] = useState<DocumentSummaryView[]>([])
+  const [editForm] = Form.useForm<UpdateDraftRevisionInput>()
+  const editProjVer = Form.useWatch('proj_ver', editForm) as string | undefined
+  const [diffState, setDiffState] = useState<{
+    open: boolean
+    title: string
+    beforeLabel: string
+    afterLabel: string
+    before: RevisionSnapshot | null
+    after: RevisionSnapshot | null
+    loading: boolean
+    error: string
+  }>({
+    open: false,
+    title: '',
+    beforeLabel: '',
+    afterLabel: '',
+    before: null,
+    after: null,
+    loading: false,
+    error: '',
+  })
   const [savingImplementation, setSavingImplementation] = useState(false)
   const [trialRunning, setTrialRunning] = useState(false)
   const [trial, setTrial] = useState<RevisionTrialResult | null>(null)
@@ -110,6 +170,69 @@ export default function BackendCaseDetails({
   const dirty = loaded.status === 'ready' && text !== loaded.data.baseline
   const readOnly = revision?.status === 'frozen' || revision?.testpoint_deleted === true
   const latestVersion = Math.max(point.latest_revision_ver, version)
+
+  useEffect(() => {
+    if (!editOpen || !editProjVer) return
+    const controller = new AbortController()
+    listProjectVersionDocuments(point.project_id, editProjVer, { signal: controller.signal })
+      .then((docs) => {
+        if (!controller.signal.aborted) setEditDocs(docs)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setEditDocs([])
+      })
+    return () => controller.abort()
+  }, [editOpen, editProjVer, point.project_id])
+
+  function openEditDraft() {
+    if (!revision || readOnly) return
+    setEditError('')
+    editForm.setFieldsValue({
+      name: revision.name,
+      description: revision.description,
+      proj_ver: revision.proj_ver,
+      requirements: revision.requirements ?? [],
+      spec: revision.spec ?? undefined,
+    })
+    setEditOpen(true)
+    void getLibraryProjectVersions(point.project_id)
+      .then(setEditVersions)
+      .catch(() => setEditVersions(revision.proj_ver ? [revision.proj_ver] : []))
+  }
+
+  async function submitEditDraft(values: UpdateDraftRevisionInput) {
+    if (!revision || readOnly || editSaving) return
+    setEditSaving(true)
+    setEditError('')
+    try {
+      const updated = await updateDraftRevision(
+        point.node_id,
+        revision.revision_ver,
+        {
+          name: values.name.trim(),
+          description: values.description?.trim() ?? '',
+          proj_ver: values.proj_ver || revision.proj_ver,
+          requirements: normalizeRequirementsForSubmit(values.requirements),
+          spec: normalizeSpecForSubmit(values.spec),
+        },
+        { actorId },
+      )
+      setLoaded((current) =>
+        current.status === 'ready'
+          ? { status: 'ready', data: { ...current.data, revision: updated } }
+          : current,
+      )
+      setEditOpen(false)
+      void message.success(`已更新草稿 r${updated.revision_ver}`)
+      await onChanged()
+    } catch (error: unknown) {
+      setEditError(errorText(error))
+    } finally {
+      setEditSaving(false)
+    }
+  }
+
+  const freezeWarnings = missingFreezeItems(revision)
 
   useEffect(() => {
     if (
@@ -185,6 +308,7 @@ export default function BackendCaseDetails({
           data: {
             revision: item,
             baseline,
+            files,
           },
         })
       })
@@ -268,12 +392,12 @@ export default function BackendCaseDetails({
       saved = true
       if (!result.implementation) throw new Error('保存响应中缺少实现声明，请刷新核对。')
       const baseline = implementationText(result.implementation, input.files)
-      setLoaded({ status: 'ready', data: { revision: result, baseline } })
+      setLoaded({ status: 'ready', data: { revision: result, baseline, files: input.files } })
       setText(baseline)
       setTrial(null)
       const files = await getImplementationFiles(point.node_id, version)
       const confirmed = implementationText(result.implementation, files)
-      setLoaded({ status: 'ready', data: { revision: result, baseline: confirmed } })
+      setLoaded({ status: 'ready', data: { revision: result, baseline: confirmed, files } })
       setText(confirmed)
       clearDraft()
       void message.success('pytest 草稿已保存到后端并回读')
@@ -437,6 +561,73 @@ export default function BackendCaseDetails({
               ? '用户名读取失败'
               : '当前项目成员中未找到此用户')
 
+  const resolveActorLabel = (uid?: string | null) => {
+    if (!uid) return '—'
+    if (creatorNames.status === 'ready' && creatorNames.data[uid]) {
+      return `${creatorNames.data[uid]} (${uid})`
+    }
+    if (uid === actorId && actorName) return `${actorName} (${uid})`
+    return uid
+  }
+
+  function openAiBaselineDiff() {
+    if (loaded.status !== 'ready' || !loaded.data.revision.ai_baseline) return
+    const currentRev = loaded.data.revision
+    setDiffState({
+      open: true,
+      title: `AI 初稿与当前修订对比 · r${currentRev.revision_ver}`,
+      beforeLabel: currentRev.provenance?.model
+        ? `AI 初稿（${currentRev.provenance.model}）`
+        : 'AI 初稿',
+      afterLabel: `当前 r${currentRev.revision_ver}（${currentRev.status === 'frozen' ? '已冻结' : '草稿'}）`,
+      before: snapshotFromBaseline(currentRev.ai_baseline!),
+      after: snapshotFromRevision(currentRev, loaded.data.files),
+      loading: false,
+      error: '',
+    })
+  }
+
+  async function openRevisionCompare(other: TestPointRevision) {
+    if (loaded.status !== 'ready') return
+    const currentRev = loaded.data.revision
+    const currentFiles = loaded.data.files
+    const olderFirst = other.revision_ver < currentRev.revision_ver
+    const beforeLabel = olderFirst ? `r${other.revision_ver}` : `r${currentRev.revision_ver}`
+    const afterLabel = olderFirst ? `r${currentRev.revision_ver}` : `r${other.revision_ver}`
+    setDiffState({
+      open: true,
+      title: `修订差异对比 · ${beforeLabel} → ${afterLabel}`,
+      beforeLabel,
+      afterLabel,
+      before: null,
+      after: null,
+      loading: true,
+      error: '',
+    })
+    try {
+      const otherFiles = other.implementation
+        ? await getImplementationFiles(point.node_id, other.revision_ver)
+        : {}
+      const otherSnap = snapshotFromRevision(other, otherFiles)
+      const currentSnap = snapshotFromRevision(currentRev, currentFiles)
+      setDiffState((prev) => ({
+        ...prev,
+        before: olderFirst ? otherSnap : currentSnap,
+        after: olderFirst ? currentSnap : otherSnap,
+        loading: false,
+      }))
+    } catch (error: unknown) {
+      setDiffState((prev) => ({
+        ...prev,
+        loading: false,
+        error: errorText(error),
+      }))
+    }
+  }
+
+  const provenance = revision.provenance
+  const editEntries = provenance?.edits ?? []
+
   return (
     <>
       <header className="detail-panel-heading backend-case-heading">
@@ -448,8 +639,23 @@ export default function BackendCaseDetails({
           <div className="backend-revision-toolbar">
             <div className="backend-revision-status">
               <RevisionBadge status={revision.status} />
+              <SourceBadge
+                source={provenance?.source}
+                model={provenance?.model}
+                promptVersion={provenance?.prompt_version}
+              />
               <span>项目版本：{revision.proj_ver}</span>
               {dirty && <span className="draft-indicator">未保存</span>}
+              {revision.ai_baseline && (
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<DiffOutlined aria-hidden="true" />}
+                  onClick={openAiBaselineDiff}
+                >
+                  与 AI 初稿对比
+                </Button>
+              )}
               <Popover
                 open={revisionInfoOpen}
                 onOpenChange={(open) => {
@@ -458,45 +664,151 @@ export default function BackendCaseDetails({
                 }}
                 trigger="click"
                 placement="bottomLeft"
-                title="修订信息"
+                title="修订信息与留痕"
                 content={
-                  <Descriptions
-                    size="small"
-                    column={1}
-                    items={[
-                      { key: 'project', label: '项目', children: projectName },
-                      { key: 'projectId', label: '项目 ID', children: revision.project_id },
-                      { key: 'id', label: '用例 ID', children: revision.testpoint_id },
-                      {
-                        key: 'authorName',
-                        label: '创建者用户名',
-                        children: (
-                          <>
-                            <span>{creatorDisplay}</span>
-                            {creatorNames.status === 'error' && !knownCreatorName && (
-                              <Button
-                                size="small"
-                                type="link"
-                                title={creatorNames.message}
-                                onClick={() => {
-                                  setCreatorNames({ status: 'loading' })
-                                  setCreatorReload((value) => value + 1)
-                                }}
-                              >
-                                重试
-                              </Button>
-                            )}
-                          </>
-                        ),
-                      },
-                      { key: 'author', label: '创建者标识', children: revision.created_by },
-                      {
-                        key: 'created',
-                        label: '创建时间',
-                        children: new Date(revision.created_at).toLocaleString('zh-CN'),
-                      },
-                    ]}
-                  />
+                  <div style={{ maxWidth: 420 }}>
+                    <Descriptions
+                      size="small"
+                      column={1}
+                      items={[
+                        { key: 'project', label: '项目', children: projectName },
+                        { key: 'projectId', label: '项目 ID', children: revision.project_id },
+                        { key: 'id', label: '用例 ID', children: revision.testpoint_id },
+                        {
+                          key: 'source',
+                          label: '来源',
+                          children: (
+                            <SourceBadge
+                              source={provenance?.source}
+                              model={provenance?.model}
+                              promptVersion={provenance?.prompt_version}
+                            />
+                          ),
+                        },
+                        ...(provenance?.model
+                          ? [{ key: 'model', label: '生成模型', children: <code>{provenance.model}</code> }]
+                          : []),
+                        ...(provenance?.prompt_version
+                          ? [
+                              {
+                                key: 'promptVersion',
+                                label: '提示词版本',
+                                children: <code>{provenance.prompt_version}</code>,
+                              },
+                            ]
+                          : []),
+                        ...(provenance?.generated_at
+                          ? [
+                              {
+                                key: 'generatedAt',
+                                label: '模型生成时间',
+                                children: new Date(provenance.generated_at).toLocaleString('zh-CN'),
+                              },
+                            ]
+                          : []),
+                        ...(provenance?.agent_session_id
+                          ? [
+                              {
+                                key: 'agentSession',
+                                label: '来源会话',
+                                children: <code>{provenance.agent_session_id}</code>,
+                              },
+                            ]
+                          : []),
+                        {
+                          key: 'authorName',
+                          label: '创建/入库人',
+                          children: (
+                            <>
+                              <span>{creatorDisplay}</span>
+                              {creatorNames.status === 'error' && !knownCreatorName && (
+                                <Button
+                                  size="small"
+                                  type="link"
+                                  title={creatorNames.message}
+                                  onClick={() => {
+                                    setCreatorNames({ status: 'loading' })
+                                    setCreatorReload((value) => value + 1)
+                                  }}
+                                >
+                                  重试
+                                </Button>
+                              )}
+                            </>
+                          ),
+                        },
+                        { key: 'author', label: '操作人标识', children: revision.created_by },
+                        {
+                          key: 'created',
+                          label: '创建时间',
+                          children: new Date(revision.created_at).toLocaleString('zh-CN'),
+                        },
+                        ...(provenance?.frozen_by
+                          ? [
+                              {
+                                key: 'frozenBy',
+                                label: '审核冻结人',
+                                children: resolveActorLabel(provenance.frozen_by),
+                              },
+                            ]
+                          : []),
+                        ...(provenance?.frozen_at
+                          ? [
+                              {
+                                key: 'frozenAt',
+                                label: '冻结时间',
+                                children: new Date(provenance.frozen_at).toLocaleString('zh-CN'),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                    {editEntries.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: 10,
+                          paddingTop: 8,
+                          borderTop: '1px solid #f0f0f0',
+                        }}
+                      >
+                        <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
+                          人工修改记录（{editEntries.length} 次）
+                        </div>
+                        <div
+                          style={{
+                            maxHeight: 160,
+                            overflow: 'auto',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                            fontSize: 12,
+                          }}
+                        >
+                          {editEntries.map((entry, idx) => (
+                            <div
+                              key={`${entry.edited_at}-${idx}`}
+                              style={{
+                                padding: '4px 8px',
+                                background: '#fafafa',
+                                borderRadius: 4,
+                                border: '1px solid #f0f0f0',
+                              }}
+                            >
+                              <div style={{ color: 'rgba(0,0,0,0.85)' }}>
+                                {resolveActorLabel(entry.actor_id)} ·{' '}
+                                <span style={{ color: 'rgba(0,0,0,0.45)' }}>
+                                  {new Date(entry.edited_at).toLocaleString('zh-CN')}
+                                </span>
+                              </div>
+                              <div style={{ color: 'rgba(0,0,0,0.65)', marginTop: 2 }}>
+                                修改项：{entry.fields.map(formatEditField).join('、')}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 }
               >
                 <Button
@@ -572,6 +884,19 @@ export default function BackendCaseDetails({
                   </Button>
                 </span>
               </Tooltip>
+              <Tooltip title={readOnly ? '已冻结修订不可修改' : '编辑草稿要素'}>
+                <span className="backend-revision-action">
+                  <Button
+                    size="small"
+                    aria-label="编辑草稿要素"
+                    icon={<EditOutlined aria-hidden="true" />}
+                    disabled={busy || readOnly}
+                    onClick={openEditDraft}
+                  >
+                    <span className="backend-action-label">编辑要素</span>
+                  </Button>
+                </span>
+              </Tooltip>
               <Tooltip title="加入任务">
                 <span className="backend-revision-action">
                   <Button
@@ -639,6 +964,7 @@ export default function BackendCaseDetails({
         />
       </header>
       <div className="task-detail-scroll backend-library-detail-body">
+        <CaseSpecCard requirements={revision.requirements} spec={revision.spec} />
         {revision.description && <p className="case-description">{revision.description}</p>}
         {actionError && (
           <Alert
@@ -714,23 +1040,104 @@ export default function BackendCaseDetails({
         ) : (
           <div className="backend-revision-history">
             {history.data.map((item) => (
-              <button
-                disabled={busy}
+              <div
                 key={item.revision_ver}
-                onClick={() => showRevision(item.revision_ver)}
+                style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
               >
-                <strong>
-                  r{item.revision_ver} · {item.name}
-                </strong>
-                <span>
-                  {item.proj_ver} <RevisionBadge status={item.status} />
-                </span>
-                <span>{item.description || '暂无描述'}</span>
-              </button>
+                <button
+                  disabled={busy}
+                  onClick={() => showRevision(item.revision_ver)}
+                >
+                  <strong>
+                    r{item.revision_ver} · {item.name}
+                  </strong>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                    {item.proj_ver} <RevisionBadge status={item.status} />
+                    <SourceBadge
+                      source={item.provenance?.source}
+                      model={item.provenance?.model}
+                      promptVersion={item.provenance?.prompt_version}
+                      compact
+                    />
+                    <RequirementIdTags
+                      requirementIds={item.requirements?.map((ref) => ref.req_id)}
+                      category={item.spec?.category}
+                    />
+                  </span>
+                  <span>{item.description || item.spec?.expected || '暂无描述'}</span>
+                </button>
+                {item.revision_ver !== version && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -2 }}>
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<DiffOutlined aria-hidden="true" />}
+                      onClick={() => void openRevisionCompare(item)}
+                    >
+                      与 r{version} 对比
+                    </Button>
+                  </div>
+                )}
+              </div>
             ))}
           </div>
         )}
       </Drawer>
+      <Modal
+        title={`编辑草稿要素 · r${version}`}
+        open={editOpen}
+        width={680}
+        forceRender
+        okText="保存修改"
+        cancelText="取消"
+        confirmLoading={editSaving}
+        closable={!editSaving}
+        maskClosable={!editSaving}
+        keyboard={!editSaving}
+        cancelButtonProps={{ disabled: editSaving }}
+        onCancel={() => {
+          if (!editSaving) setEditOpen(false)
+        }}
+        onOk={() => editForm.submit()}
+      >
+        {editError && (
+          <Alert
+            className="backend-library-form-notice"
+            type="error"
+            showIcon
+            title="保存草稿要素失败"
+            description={editError}
+          />
+        )}
+        <Form
+          form={editForm}
+          layout="vertical"
+          disabled={editSaving}
+          onFinish={(values) => void submitEditDraft(values)}
+        >
+          <Form.Item
+            name="proj_ver"
+            label="项目版本"
+            rules={[{ required: true, message: '请选择项目版本' }]}
+          >
+            <Select
+              aria-label="编辑项目版本"
+              options={editVersions.map((ver) => ({ value: ver, label: ver }))}
+            />
+          </Form.Item>
+          <Form.Item
+            name="name"
+            label="修订名称"
+            rules={[{ required: true, whitespace: true, message: '请填写名称' }]}
+          >
+            <Input maxLength={80} />
+          </Form.Item>
+          <Form.Item name="description" label="补充说明">
+            <Input.TextArea rows={2} />
+          </Form.Item>
+          <CaseSpecFormFields versionDocs={editDocs} disabled={editSaving} />
+        </Form>
+      </Modal>
       <Modal
         title="冻结修订"
         open={freezeOpen}
@@ -744,8 +1151,28 @@ export default function BackendCaseDetails({
         onCancel={() => setFreezeOpen(false)}
         onOk={() => void freeze()}
       >
-        冻结 r{version} 后，其实现不可修改。后续修改需要新建修订。
+        <p>冻结 r{version} 后，其要素与实现均不可修改。后续修改需要新建修订。</p>
+        {freezeWarnings.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginTop: 10 }}
+            title="以下建议要素尚未填写（不阻断冻结，建议审改补齐）"
+            description={freezeWarnings.join('、')}
+          />
+        )}
       </Modal>
+      <RevisionDiffModal
+        open={diffState.open}
+        onClose={() => setDiffState((prev) => ({ ...prev, open: false }))}
+        title={diffState.title}
+        beforeLabel={diffState.beforeLabel}
+        afterLabel={diffState.afterLabel}
+        before={diffState.before}
+        after={diffState.after}
+        loading={diffState.loading}
+        error={diffState.error}
+      />
     </>
   )
 }

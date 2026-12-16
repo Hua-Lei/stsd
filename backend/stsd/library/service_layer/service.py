@@ -34,6 +34,7 @@ from stsd.library.command import (
     ListTestPointRevisions,
     ReviseTestPoint,
     SetImplementation,
+    UpdateDraftRevision,
 )
 from stsd.library.domain.errors import (
     ImplementationInvalid,
@@ -51,6 +52,7 @@ from stsd.library.domain.errors import (
 from stsd.library.domain.model import (
     LibNode,
     RevisionDetail,
+    RevisionProvenance,
     Section,
     TestPoint,
     TestPointVersion,
@@ -112,9 +114,13 @@ def add_testpoint(uow: AbstractUnitOfWork, dep: ProjectVersionLookup,
         testpoint.add_revision(
             proj_ver=proj_ver,
             detail=RevisionDetail(
-                name=name, description=command.description
+                name=name,
+                description=command.description,
+                requirements=tuple(command.requirements),
+                spec=command.spec,
             ),
             actor_id=command.actor_id,
+            provenance=command.provenance,
         )
         uow.library.save(testpoint)
         uow.commit()
@@ -175,13 +181,48 @@ def revise_testpoint(uow: AbstractUnitOfWork, dep: ProjectVersionLookup,
             return _detail(testpoint, latest)
 
         revision = testpoint.add_revision(
-            proj_ver, command.revision_detail, command.actor_id
+            proj_ver,
+            command.revision_detail,
+            command.actor_id,
+            provenance=command.provenance,
         )
         try:
             uow.library.save(testpoint)
             uow.commit()
         except IntegrityError as exc:
             raise RevisionConflict(command.testpoint_id) from exc
+        return _detail(testpoint, revision)
+
+
+def update_draft_revision(
+    uow: AbstractUnitOfWork,
+    dep: ProjectVersionLookup,
+    command: UpdateDraftRevision,
+) -> TestPointDetail:
+    '''UpdateDraftRevision：原地更新草稿修订的文案、需求关联与结构化规格。'''
+    _require_actor(command.actor_id)
+    if not isinstance(command.revision_detail, RevisionDetail):
+        raise InvalidArgument(
+            'command.revision_detail must be a RevisionDetail'
+        )
+    proj_ver = (
+        _require_text(command.proj_ver, 'proj_ver')
+        if command.proj_ver is not None
+        else None
+    )
+
+    with uow:
+        testpoint = _require_testpoint(uow, command.testpoint_id)
+        if proj_ver is not None:
+            _require_project_version(dep, testpoint.project_id, proj_ver)
+        revision = testpoint.update_draft_revision(
+            command.revision_ver,
+            command.revision_detail,
+            command.actor_id,
+            proj_ver=proj_ver,
+        )
+        uow.library.save(testpoint)
+        uow.commit()
         return _detail(testpoint, revision)
 
 
@@ -197,7 +238,11 @@ def set_implementation(uow: AbstractUnitOfWork,
     with uow:
         testpoint = _require_testpoint(uow, command.testpoint_id)
         revision = testpoint.set_implementation(
-            command.revision_ver, implementation, command.actor_id
+            command.revision_ver,
+            implementation,
+            command.actor_id,
+            files=files,
+            provenance=command.provenance,
         )
         # 内容先落盘，声明随后与事务一起提交；提交失败最多留下孤儿内容。
         for item in implementation.source.files:
@@ -449,6 +494,7 @@ def _testpoint_node(testpoint: TestPoint) -> TestPointTreeNode | None:
     if latest is None:
         return None
     latest_frozen = testpoint.latest_frozen_revision
+    requirements = tuple(latest.requirements or ())
     return TestPointTreeNode(
         node_type='testpoint',
         node_id=testpoint.node_id,
@@ -461,6 +507,17 @@ def _testpoint_node(testpoint: TestPoint) -> TestPointTreeNode | None:
             latest_frozen.revision_ver if latest_frozen is not None else None
         ),
         created_at=testpoint.created_at,
+        requirement_ids=tuple(
+            dict.fromkeys(ref.req_id for ref in requirements)
+        ),
+        category=(
+            latest.spec.category if latest.spec is not None else None
+        ),
+        latest_revision_source=(
+            latest.provenance.source
+            if latest.provenance is not None
+            else 'manual'
+        ),
     )
 
 
@@ -478,4 +535,8 @@ def _detail(testpoint: TestPoint,
         testpoint_deleted=testpoint.is_deleted,
         created_at=revision.created_at,
         created_by=revision.created_by,
+        requirements=tuple(revision.requirements or ()),
+        spec=revision.spec,
+        provenance=revision.provenance or RevisionProvenance(),
+        ai_baseline=revision.ai_baseline,
     )

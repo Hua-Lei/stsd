@@ -18,6 +18,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    Engine,
     ForeignKey,
     Integer,
     MetaData,
@@ -25,10 +26,21 @@ from sqlalchemy import (
     Table,
     Text,
     TypeDecorator,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import clear_mappers, registry, relationship
 
-from stsd.library.domain.model import LibNode, Section, TestPoint, TestPointVersion
+from stsd.library.domain.model import (
+    LibNode,
+    RequirementRef,
+    RevisionBaseline,
+    RevisionProvenance,
+    Section,
+    TestCaseSpec,
+    TestPoint,
+    TestPointVersion,
+)
 from stsd.shared.implementation import Implementation, parse_implementation
 
 metadata = MetaData()
@@ -86,6 +98,120 @@ class ImplementationJSON(TypeDecorator):
         return parse_implementation(data)
 
 
+class RequirementsJSON(TypeDecorator):
+    '''把需求关联列表序列化成 JSON 存在 TEXT 列里。'''
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        items = () if value is None else value
+        return json.dumps(
+            [item.to_dict() for item in items],
+            ensure_ascii=False,
+            separators=(',', ':'),
+        )
+
+    def process_result_value(self, value, dialect):
+        if not value:
+            return ()
+        if isinstance(value, tuple):
+            return value
+        return tuple(
+            RequirementRef.from_dict(item) for item in json.loads(value)
+        )
+
+
+class SpecJSON(TypeDecorator):
+    '''把结构化用例规格序列化成 JSON 存在 TEXT 列里；为空存 NULL。'''
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, TestCaseSpec):
+            if value.is_empty:
+                return None
+            payload = value.to_dict()
+        else:
+            payload = value
+        return json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(',', ':'),
+        )
+
+    def process_result_value(self, value, dialect):
+        if not value:
+            return None
+        if isinstance(value, TestCaseSpec):
+            return None if value.is_empty else value
+        return TestCaseSpec.from_dict(json.loads(value))
+
+
+class ProvenanceJSON(TypeDecorator):
+    '''把修订来源、模型/提示版本与人工修改记录序列化为 JSON。'''
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        payload = (
+            value.to_dict()
+            if isinstance(value, RevisionProvenance)
+            else RevisionProvenance.from_dict(value).to_dict()
+        )
+        return json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(',', ':'),
+        )
+
+    def process_result_value(self, value, dialect):
+        if not value:
+            return RevisionProvenance()
+        if isinstance(value, RevisionProvenance):
+            return value
+        return RevisionProvenance.from_dict(json.loads(value))
+
+
+class BaselineJSON(TypeDecorator):
+    '''把 AI 初稿快照序列化为 JSON；非 AI 来源存 NULL。'''
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        baseline = (
+            value
+            if isinstance(value, RevisionBaseline)
+            else RevisionBaseline.from_dict(value)
+        )
+        if baseline is None:
+            return None
+        return json.dumps(
+            baseline.to_dict(),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(',', ':'),
+        )
+
+    def process_result_value(self, value, dialect):
+        if not value:
+            return None
+        if isinstance(value, RevisionBaseline):
+            return value
+        return RevisionBaseline.from_dict(json.loads(value))
+
+
 lib_nodes = Table(
     'lib_nodes', metadata,
     Column('node_id', String, primary_key=True),
@@ -114,6 +240,16 @@ testpoint_revisions = Table(
     Column('status', String, nullable=False),
     Column('created_at', UTCDateTime, nullable=False),
     Column('created_by', String, nullable=False),
+    Column(
+        'requirements_json',
+        RequirementsJSON,
+        nullable=False,
+        default=(),
+        server_default=text("'[]'"),
+    ),
+    Column('spec_json', SpecJSON, nullable=True),
+    Column('provenance_json', ProvenanceJSON, nullable=True),
+    Column('ai_baseline_json', BaselineJSON, nullable=True),
     CheckConstraint("status IN ('draft', 'frozen')",
                     name='ck_testpoint_revisions_status'),
     CheckConstraint('revision_ver >= 1',
@@ -125,7 +261,16 @@ def start_mappers() -> None:
     '''装配映射。重复调用安全：已装配时直接返回。'''
     if mapper_registry.mappers:
         return
-    mapper_registry.map_imperatively(TestPointVersion, testpoint_revisions)
+    mapper_registry.map_imperatively(
+        TestPointVersion,
+        testpoint_revisions,
+        properties={
+            'requirements': testpoint_revisions.c.requirements_json,
+            'spec': testpoint_revisions.c.spec_json,
+            'provenance': testpoint_revisions.c.provenance_json,
+            'ai_baseline': testpoint_revisions.c.ai_baseline_json,
+        },
+    )
 
     mapper_registry.map_imperatively(
         LibNode, lib_nodes,
@@ -151,6 +296,40 @@ def start_mappers() -> None:
             ),
         },
     )
+
+
+def upgrade_schema(engine: Engine) -> None:
+    '''给旧版 testpoint_revisions 表补上需求关联与结构化规格列；重复执行安全。'''
+    inspector = inspect(engine)
+    if 'testpoint_revisions' not in set(inspector.get_table_names()):
+        return
+    columns = {
+        column['name']
+        for column in inspector.get_columns('testpoint_revisions')
+    }
+    statements: list[str] = []
+    if 'requirements_json' not in columns:
+        statements.append(
+            "ALTER TABLE testpoint_revisions ADD COLUMN requirements_json "
+            "TEXT NOT NULL DEFAULT '[]'"
+        )
+    if 'spec_json' not in columns:
+        statements.append(
+            'ALTER TABLE testpoint_revisions ADD COLUMN spec_json TEXT'
+        )
+    if 'provenance_json' not in columns:
+        statements.append(
+            'ALTER TABLE testpoint_revisions ADD COLUMN provenance_json TEXT'
+        )
+    if 'ai_baseline_json' not in columns:
+        statements.append(
+            'ALTER TABLE testpoint_revisions ADD COLUMN ai_baseline_json TEXT'
+        )
+    if not statements:
+        return
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
 
 
 def stop_mappers() -> None:

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, App, Button, Form, Input, Modal, Select, Spin } from 'antd'
+import { listProjectVersionDocuments, type DocumentSummaryView } from '../features/access/api'
 import {
   createRevision,
   getLatestTestPointRevision,
@@ -10,6 +11,11 @@ import type {
   TestPointRevision,
   TestPointTreeNode,
 } from '../features/library/types'
+import { CaseSpecFormFields } from './CaseSpecFields'
+import {
+  normalizeRequirementsForSubmit,
+  normalizeSpecForSubmit,
+} from '../features/library/spec'
 
 export default function CreateLibraryRevisionDialog({
   point,
@@ -25,11 +31,14 @@ export default function CreateLibraryRevisionDialog({
   const { message } = App.useApp()
   const [form] = Form.useForm<CreateRevisionInput>()
   const [versions, setVersions] = useState<string[]>([])
+  const [versionDocs, setVersionDocs] = useState<DocumentSummaryView[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [reload, setReload] = useState(0)
   const lock = useRef(false)
+  const selectedProjVer = Form.useWatch('proj_ver', form) as string | undefined
+
   useEffect(() => {
     if (!point) return
     const controller = new AbortController()
@@ -43,6 +52,8 @@ export default function CreateLibraryRevisionDialog({
           name: revision.name,
           description: revision.description,
           proj_ver: revision.proj_ver,
+          requirements: revision.requirements ?? [],
+          spec: revision.spec ?? undefined,
         })
         setVersions(items)
       })
@@ -55,6 +66,24 @@ export default function CreateLibraryRevisionDialog({
       })
     return () => controller.abort()
   }, [point, form, reload])
+
+  useEffect(() => {
+    if (!point || !selectedProjVer) {
+      return
+    }
+    const controller = new AbortController()
+    listProjectVersionDocuments(point.project_id, selectedProjVer, {
+      signal: controller.signal,
+    })
+      .then((docs) => {
+        if (!controller.signal.aborted) setVersionDocs(docs)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setVersionDocs([])
+      })
+    return () => controller.abort()
+  }, [point, selectedProjVer])
+
   async function submit(values: CreateRevisionInput) {
     if (!point || lock.current || !versions.includes(values.proj_ver)) return
     lock.current = true
@@ -64,15 +93,17 @@ export default function CreateLibraryRevisionDialog({
       const revision = await createRevision(
         point.node_id,
         {
-          ...values,
+          proj_ver: values.proj_ver,
           name: values.name.trim(),
           description: values.description?.trim() ?? '',
+          requirements: normalizeRequirementsForSubmit(values.requirements),
+          spec: normalizeSpecForSubmit(values.spec),
         },
         { actorId },
       )
       if (revision.revision_ver > point.latest_revision_ver)
         void message.success(`已创建 r${revision.revision_ver}，实现为空`)
-      else void message.info(`名称和描述未变化，后端返回已有的 r${revision.revision_ver}`)
+      else void message.info(`修订内容未变化，后端返回已有的 r${revision.revision_ver}`)
       await onCreated(revision)
       onClose()
     } catch (reason: unknown) {
@@ -86,6 +117,7 @@ export default function CreateLibraryRevisionDialog({
     <Modal
       title="新建修订"
       open={point !== null}
+      width={680}
       forceRender
       okText="创建修订"
       cancelText="取消"
@@ -142,10 +174,11 @@ export default function CreateLibraryRevisionDialog({
         >
           <Input maxLength={80} />
         </Form.Item>
-        <Form.Item name="description" label="修订描述">
-          <Input.TextArea rows={3} />
+        <Form.Item name="description" label="补充说明">
+          <Input.TextArea rows={2} />
         </Form.Item>
-        <p className="muted">新建修订不复制实现；名称和描述均未变化时，当前后端返回已有修订。</p>
+        <CaseSpecFormFields versionDocs={versionDocs} disabled={loading || saving} />
+        <p className="muted">新建修订不复制实现；名称、描述、需求关联和结构化要素均未变化时，后端返回已有修订。</p>
       </Form>
     </Modal>
   )

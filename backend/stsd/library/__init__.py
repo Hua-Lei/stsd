@@ -23,6 +23,7 @@ from stsd.library.command import (
     ListTestPointRevisions,
     ReviseTestPoint,
     SetImplementation,
+    UpdateDraftRevision,
 )
 from stsd.library.domain.errors import (
     ImplementationFileMissing,
@@ -43,7 +44,21 @@ from stsd.library.domain.errors import (
 
 # 只导出命令的输入类型与读模型用到的字面量类型。Section、TestPoint、
 # TestPointVersion 是被 ORM 映射的聚合，留在模块内部，外部改不到它们。
-from stsd.library.domain.model import RevisionDetail, RevisionStatus
+from stsd.library.domain.model import (
+    REVISION_SOURCES,
+    TEST_CASE_CATEGORIES,
+    TEST_CASE_PRIORITIES,
+    RequirementRef,
+    RevisionBaseline,
+    RevisionDetail,
+    RevisionEditEntry,
+    RevisionProvenance,
+    RevisionSource,
+    RevisionStatus,
+    TestCaseCategory,
+    TestCasePriority,
+    TestCaseSpec,
+)
 from stsd.library.ports import ImplementationFileStore, ProjectVersionLookup
 from stsd.library.service_layer.service import (
     add_testpoint,
@@ -57,6 +72,7 @@ from stsd.library.service_layer.service import (
     list_testpoint_revisions,
     revise_testpoint,
     set_implementation,
+    update_draft_revision,
 )
 from stsd.library.service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -94,18 +110,30 @@ __all__ = [
     'NotATestPoint',
     'ProjectVersionLookup',
     'ProjectVersionNotFound',
+    'REVISION_SOURCES',
+    'RequirementRef',
     'ReviseTestPoint',
+    'RevisionBaseline',
     'RevisionConflict',
     'RevisionDetail',
+    'RevisionEditEntry',
     'RevisionFrozen',
     'RevisionNotFound',
+    'RevisionProvenance',
+    'RevisionSource',
     'RevisionStatus',
     'SectionTreeNode',
     'SetImplementation',
     'SqlAlchemyUnitOfWork',
+    'TEST_CASE_CATEGORIES',
+    'TEST_CASE_PRIORITIES',
+    'TestCaseCategory',
+    'TestCasePriority',
+    'TestCaseSpec',
     'TestPointDetail',
     'TestPointTreeNode',
     'TreeNode',
+    'UpdateDraftRevision',
     'add_testpoint',
     'audit_and_freeze',
     'build_library_app',
@@ -118,4 +146,5 @@ __all__ = [
     'list_testpoint_revisions',
     'revise_testpoint',
     'set_implementation',
+    'update_draft_revision',
 ]

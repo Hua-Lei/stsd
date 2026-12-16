@@ -2,6 +2,8 @@ import { Alert, Button, Drawer, Spin, Tag } from 'antd'
 import type { OperationDecisionItem } from '../features/agent/api'
 import type { AgentOperation } from '../features/agent/types'
 import { operationNames, operationStatus } from '../features/agent/presentation'
+import type { RequirementRef, TestCaseSpec } from '../features/library/types'
+import { CaseSpecCard } from './CaseSpecFields'
 
 export default function AgentOperationDrawer({
   operation,
@@ -25,6 +27,19 @@ export default function AgentOperationDrawer({
           (entry): entry is [string, string] => typeof entry[1] === 'string',
         )
       : []
+  const isTestPointOp =
+    operation?.kind === 'add_testpoint' || operation?.kind === 'revise_testpoint'
+  const payloadRequirements =
+    isTestPointOp && Array.isArray(operation?.payload.requirements)
+      ? (operation.payload.requirements as RequirementRef[])
+      : undefined
+  const payloadSpec =
+    isTestPointOp &&
+    operation?.payload.spec &&
+    typeof operation.payload.spec === 'object' &&
+    !Array.isArray(operation.payload.spec)
+      ? (operation.payload.spec as TestCaseSpec)
+      : undefined
   return (
     <Drawer
       title={operation ? (operationNames[operation.kind] ?? operation.kind) : '操作详情'}
@@ -102,6 +117,12 @@ export default function AgentOperationDrawer({
               }
               description={requestError}
             />
+          )}
+          {(payloadRequirements?.length || payloadSpec) && (
+            <>
+              <h3>用例要素预览</h3>
+              <CaseSpecCard requirements={payloadRequirements} spec={payloadSpec} compact />
+            </>
           )}
           <h3>操作内容</h3>
           <pre className="approval-code">

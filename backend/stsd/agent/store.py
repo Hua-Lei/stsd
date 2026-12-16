@@ -33,6 +33,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    inspect,
     select,
     text,
     update,
@@ -117,6 +118,8 @@ agent_operations = Table(
     Column('created_at', DateTime, nullable=False),
     Column('decided_at', DateTime),
     Column('claimed_at', DateTime),
+    Column('model', String),
+    Column('prompt_version', String),
     CheckConstraint(
         "kind IN ('create_section', 'add_testpoint', 'revise_testpoint', "
         "'set_implementation', 'create_task', 'add_task_items')",
@@ -234,6 +237,8 @@ def _operation_row(operation: Operation) -> dict[str, Any]:
         'error_message': operation.error_message,
         'created_at': _db_time(operation.created_at),
         'decided_at': _db_time(operation.decided_at),
+        'model': operation.model,
+        'prompt_version': operation.prompt_version,
     }
 
 
@@ -250,6 +255,8 @@ def _operation_from_row(row: Any) -> Operation:
         error_code=row.error_code,
         error_message=row.error_message,
         decided_at=_domain_time(row.decided_at),
+        model=getattr(row, 'model', None),
+        prompt_version=getattr(row, 'prompt_version', None),
     )
 
 
@@ -740,17 +747,46 @@ def upgrade_operation_kinds(engine: Engine) -> None:
         rows = [
             dict(row)
             for row in connection.execute(
-                select(agent_operations)
+                text('SELECT * FROM agent_operations')
             ).mappings()
         ]
         connection.execute(text('DROP TABLE agent_operations'))
         agent_operations.create(bind=connection)
         if rows:
+            for row in rows:
+                row.setdefault('model', None)
+                row.setdefault('prompt_version', None)
             connection.execute(agent_operations.insert(), rows)
         logger.warning(
             'upgraded agent_operations for new operation kinds (%s rows)',
             len(rows),
         )
+
+
+def upgrade_schema(engine: Engine) -> None:
+    '''给旧版 agent_operations 表补上模型与提示词版本列；重复执行安全。'''
+
+    inspector = inspect(engine)
+    if 'agent_operations' not in set(inspector.get_table_names()):
+        return
+    columns = {
+        column['name']
+        for column in inspector.get_columns('agent_operations')
+    }
+    statements: list[str] = []
+    if 'model' not in columns:
+        statements.append(
+            'ALTER TABLE agent_operations ADD COLUMN model VARCHAR'
+        )
+    if 'prompt_version' not in columns:
+        statements.append(
+            'ALTER TABLE agent_operations ADD COLUMN prompt_version VARCHAR'
+        )
+    if not statements:
+        return
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
 
 
 # 供应用启动时一次性回收上一进程的残留。

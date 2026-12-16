@@ -228,6 +228,8 @@ class Operation:
     error_code: str | None = None
     error_message: str | None = None
     decided_at: datetime | None = None
+    model: str | None = None
+    prompt_version: str | None = None
 
     @property
     def is_pending(self) -> bool:
@@ -264,6 +266,8 @@ def make_operation(
     *,
     operation_id: str,
     created_at: datetime,
+    model: str | None = None,
+    prompt_version: str | None = None,
 ) -> Operation:
     return Operation(
         operation_id=operation_id,
@@ -273,6 +277,8 @@ def make_operation(
         payload=dict(payload),
         tool_call_id=tool_call_id,
         created_at=created_at,
+        model=model,
+        prompt_version=prompt_version,
     )
 
 

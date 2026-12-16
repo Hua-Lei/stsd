@@ -118,6 +118,8 @@ def _section_node(node: SectionTreeNode | TestPointTreeNode) -> SectionNode:
             latest_revision_ver=node.latest_revision_ver,
             latest_revision_status=node.latest_revision_status,
             latest_frozen_revision_ver=node.latest_frozen_revision_ver,
+            requirement_ids=node.requirement_ids,
+            category=node.category,
         )
     return SectionNode(
         node_type='section',
@@ -142,4 +144,6 @@ def _revision_detail(
         proj_ver=detail.proj_ver,
         status=detail.status,
         testpoint_deleted=detail.testpoint_deleted,
+        requirements=tuple(ref.to_dict() for ref in detail.requirements),
+        spec=None if detail.spec is None else detail.spec.to_dict(),
     )

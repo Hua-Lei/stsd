@@ -169,7 +169,10 @@ class AgentLoopEngine:
                 intercepted = False
                 for call in write_calls:
                     operation, error_message = _intercept_write(
-                        state.session_id, call
+                        state.session_id,
+                        call,
+                        model=completed.model,
+                        prompt_version=context_module.SYSTEM_PROMPT_VERSION,
                     )
                     if operation is not None:
                         turn_operations.append(operation)
@@ -327,7 +330,11 @@ def _execute_read_call(
 
 
 def _intercept_write(
-    session_id: str, call: ToolCall
+    session_id: str,
+    call: ToolCall,
+    *,
+    model: str | None = None,
+    prompt_version: str | None = None,
 ) -> tuple[Operation | None, str | None]:
     try:
         arguments = tools.parse_arguments(call.arguments)
@@ -341,6 +348,8 @@ def _intercept_write(
         call.call_id,
         operation_id=new_id('op'),
         created_at=now_utc(),
+        model=model,
+        prompt_version=prompt_version,
     )
     return operation, None
 
@@ -429,7 +438,9 @@ def _stream_model_step(
     if completed.text:
         return completed
     return LLMCompleted(
-        text=''.join(text_parts), tool_calls=completed.tool_calls
+        text=''.join(text_parts),
+        tool_calls=completed.tool_calls,
+        model=completed.model,
     )
 
 

@@ -87,14 +87,27 @@ class LLMAnalysisAssistant(AnalysisAssistant):
         self, request: AnalysisAssistRequest
     ) -> AnalysisSuggestion:
         result = request.result
+        revision_detail = self._revision_detail(
+            result.testpoint_id, result.revision_ver
+        )
         evidence = {
             "task_name": result.task_name,
             "project_version": result.project_version,
             "target_base_url": result.target_base_url,
             "testpoint_name": result.testpoint_name,
             "testpoint_description": _head(
-                self._description(result.testpoint_id, result.revision_ver),
+                revision_detail.description if revision_detail else "",
                 _DESCRIPTION_LIMIT,
+            ),
+            "testpoint_requirements": (
+                [ref.to_dict() for ref in revision_detail.requirements]
+                if revision_detail
+                else []
+            ),
+            "testpoint_spec": (
+                revision_detail.spec.to_dict()
+                if revision_detail and revision_detail.spec is not None
+                else None
             ),
             "result_status": result.status,
             "output": _limit(result.output, _OUTPUT_LIMIT),
@@ -244,17 +257,18 @@ class LLMAnalysisAssistant(AnalysisAssistant):
             }
         return payload
 
-    def _description(self, testpoint_id: str, revision_ver: int) -> str:
+    def _revision_detail(
+        self, testpoint_id: str, revision_ver: int
+    ) -> Any | None:
         try:
-            detail = self._library.get_testpoint_detail(
+            return self._library.get_testpoint_detail(
                 GetTestPointDetail(
                     testpoint_id=testpoint_id,
                     revision_ver=revision_ver,
                 )
             )
         except LibraryError:
-            return ""
-        return detail.description if detail is not None else ""
+            return None
 
     def _traces(self, result: ResultSnapshot) -> list[dict[str, Any]]:
         if not result.trace_count:

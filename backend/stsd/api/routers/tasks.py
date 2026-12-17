@@ -15,7 +15,10 @@ from stsd.api.schemas import (
     SetTaskEnvironmentRequest,
     TaskItemsRequest,
 )
-from stsd.shared.env_config import mask_environment
+from stsd.shared.env_config import (
+    EnvironmentConfig,
+    InvalidEnvironmentConfig,
+)
 from stsd.task.planning import (
     AddItems,
     AddItemsResult,
@@ -46,9 +49,13 @@ def _masked_task(view: TaskView) -> TaskView:
     '''任务快照暴露到 HTTP 前同样脱敏，内部执行读取保留明文。'''
 
     snapshot = view.config_snapshot
-    if isinstance(snapshot, dict):
-        return replace(view, config_snapshot=mask_environment(snapshot))
-    return view
+    if not isinstance(snapshot, dict) or not snapshot:
+        return view
+    try:
+        masked = EnvironmentConfig.from_dict(snapshot).masked_dict()
+    except InvalidEnvironmentConfig:
+        masked = {}
+    return replace(view, config_snapshot=masked)
 
 
 @router.post(

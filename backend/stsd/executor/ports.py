@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from stsd.shared.env_config import HookConfig
 from stsd.shared.implementation import Implementation
 
 from .records import (
@@ -49,14 +49,7 @@ class BindingLookup(Protocol):
         ...
 
 
-@dataclass(frozen=True)
-class HookSpec:
-    '''一次任务级钩子调用的配置。'''
-
-    url: str
-    method: str = 'POST'
-    headers: Mapping[str, str] = field(default_factory=dict)
-    timeout: float = 15.0
+HookSpec = HookConfig
 
 
 class HookCaller(Protocol):

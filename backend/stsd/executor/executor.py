@@ -14,12 +14,10 @@ from typing import Any
 from uuid import uuid4
 
 from stsd.shared.env_config import (
-    default_environment,
-    get_environment,
-    normalize_environment,
-    normalize_web_config,
-    resolve_environment,
-    runtime_config,
+    EnvironmentConfig,
+    HookConfig,
+    InvalidEnvironmentConfig,
+    ProjectEnvironments,
 )
 from stsd.shared.events import EventPublisher, TaskExecCompleted
 from stsd.shared.execution import RevisionResult
@@ -37,7 +35,6 @@ from .errors import (
     TaskNotExecutable,
     TaskNotFound,
 )
-from .hooks import parse_hook
 from .ports import BindingLookup, HookCaller, TaskReader, TestPointReader
 from .records import (
     ExecutionStatus,
@@ -174,60 +171,66 @@ class Executor:
             raise TaskNotFound(entry.task_id)
         if task.status != 'LOCKED':
             raise TaskNotExecutable(entry.task_id, task.status)
-        web_config, env_name, target_version = self._resolve_task_config(task)
-        outcomes = self._execute_task(task, web_config, entry.task_run_id)
+        try:
+            environment, env_name, target_version = self._resolve_task_config(
+                task
+            )
+        except InvalidEnvironmentConfig as exc:
+            outcomes = [
+                _hook_failed_outcome(item, exc) for item in task.items
+            ]
+            return _build_event(
+                task, entry.task_run_id, outcomes, '', '', ''
+            )
+        outcomes = self._execute_task(task, environment, entry.task_run_id)
         return _build_event(
             task,
             entry.task_run_id,
             outcomes,
-            _target_base_url(web_config),
+            _target_base_url(environment),
             env_name,
             target_version,
         )
 
     def _resolve_task_config(
         self, task: TaskDetail
-    ) -> tuple[Mapping[str, Any] | None, str, str]:
+    ) -> tuple[EnvironmentConfig | None, str, str]:
         '''优先使用任务上冻结的快照；历史任务回落到项目实时配置。'''
 
         snapshot = task.config_snapshot
         if isinstance(snapshot, Mapping) and snapshot:
-            env = normalize_environment(snapshot)
-            if env is not None:
-                return (
-                    runtime_config(env),
-                    env['name'],
-                    env['target_version'],
-                )
+            env = EnvironmentConfig.from_dict(snapshot)
+            return env, env.name, env.target_version
         raw = self._binding_lookup.get_web_config(task.project_id)
         if raw is None:
             return None, '', ''
-        normalized = normalize_web_config(raw)
-        env = resolve_environment(normalized, task.env_id)
+        env = ProjectEnvironments.from_dict(raw).resolve(task.env_id)
         if env is None:
             return None, '', ''
-        return runtime_config(env), env['name'], env['target_version']
+        return env, env.name, env.target_version
 
     # ------------------------------------------------------------------ 执行
     def _execute_task(
         self,
         task: TaskDetail,
-        web_config: Mapping[str, Any] | None,
+        environment: EnvironmentConfig | None,
         run_id: str,
     ) -> list[RevisionOutcome]:
+        before = environment.hooks.before_run if environment else None
         try:
-            self._invoke_hook('before_run', web_config, run_id, task.task_id)
+            self._invoke_hook(before, run_id, task.task_id)
         except HookFailed as exc:
             return [_hook_failed_outcome(item, exc) for item in task.items]
         try:
-            return self._run_revisions(task, web_config, run_id)
+            return self._run_revisions(task, environment, run_id)
         finally:
-            self._invoke_after_run(web_config, run_id, task.task_id)
+            after = environment.hooks.after_run if environment else None
+            self._invoke_after_run(after, run_id, task.task_id)
 
     def _run_revisions(
         self,
         task: TaskDetail,
-        web_config: Mapping[str, Any] | None,
+        environment: EnvironmentConfig | None,
         run_id: str,
     ) -> list[RevisionOutcome]:
         outcomes: dict[RevisionKey, RevisionOutcome] = {}
@@ -239,7 +242,7 @@ class Executor:
                     item.testpoint_id,
                     item.revision_ver,
                     require_frozen=True,
-                    web_config=web_config,
+                    environment=environment,
                     run_id=run_id,
                 )
             except BindingUnavailable as exc:
@@ -265,12 +268,10 @@ class Executor:
 
     def _invoke_hook(
         self,
-        name: str,
-        web_config: Mapping[str, Any] | None,
+        hook: HookConfig | None,
         run_id: str,
         task_id: str,
     ) -> None:
-        hook = parse_hook(web_config, name)
         if hook is None:
             return
         self._hook_caller.invoke(
@@ -282,12 +283,12 @@ class Executor:
 
     def _invoke_after_run(
         self,
-        web_config: Mapping[str, Any] | None,
+        hook: HookConfig | None,
         run_id: str,
         task_id: str,
     ) -> None:
         try:
-            self._invoke_hook('after_run', web_config, run_id, task_id)
+            self._invoke_hook(hook, run_id, task_id)
         except Exception as exc:  # noqa: BLE001 - 清理失败不能覆盖执行结论
             logger.warning(
                 'after_run hook failed for task %s: %s', task_id, exc
@@ -300,7 +301,9 @@ class Executor:
         *,
         require_frozen: bool,
         run_id: str,
-        web_config: Mapping[str, Any] | None | object = _USE_REVISION_PROJECT,
+        environment: EnvironmentConfig | None | object = (
+            _USE_REVISION_PROJECT
+        ),
         env_id: str | None = None,
     ) -> RevisionInput:
         revision = self._testpoint_reader.get_revision(
@@ -319,18 +322,24 @@ class Executor:
         if files is None:
             raise ImplementationMissing(testpoint_id, revision_ver)
 
-        if web_config is _USE_REVISION_PROJECT:
+        resolved: EnvironmentConfig | None
+        if environment is _USE_REVISION_PROJECT:
             raw_config = self._binding_lookup.get_web_config(
                 revision.project_id
             )
-            resolved_config = _resolve_trial_config(raw_config, env_id)
+            resolved = _resolve_trial_config(raw_config, env_id)
         else:
-            resolved_config = web_config  # type: ignore[assignment]
-        bindings = {
-            **_resolve_bindings(implementation.inputs, resolved_config),
-            'run_id': run_id,
-            'test_prefix': _test_prefix(run_id),
-        }
+            resolved = environment  # type: ignore[assignment]
+        if resolved is None:
+            raise BindingUnavailable(
+                'project web_config is missing or has no environment'
+            )
+        try:
+            bindings = resolved.resolve_bindings(implementation.inputs)
+        except InvalidEnvironmentConfig as exc:
+            raise BindingUnavailable(str(exc)) from exc
+        bindings['run_id'] = run_id
+        bindings['test_prefix'] = _test_prefix(run_id)
         return RevisionInput(
             testpoint_id=testpoint_id,
             revision_ver=revision_ver,
@@ -342,31 +351,36 @@ class Executor:
 
 def _resolve_trial_config(
     raw_config: Mapping[str, Any] | None, env_id: str | None
-) -> Mapping[str, Any] | None:
-    '''试跑时按显式 env_id 或默认环境解析成执行器认识的原生配置形状。'''
+) -> EnvironmentConfig | None:
+    '''试跑时按显式 env_id 或默认环境解析出强类型环境配置。'''
 
     if raw_config is None:
         return None
     if not isinstance(raw_config, Mapping):
-        return raw_config  # type: ignore[return-value]
-    normalized = normalize_web_config(raw_config)
+        raise BindingUnavailable(
+            'project web_config is missing or not a mapping'
+        )
+    try:
+        environments = ProjectEnvironments.from_dict(raw_config)
+    except InvalidEnvironmentConfig as exc:
+        raise BindingUnavailable(str(exc)) from exc
     if env_id is not None:
-        env = get_environment(normalized, env_id)
+        env = environments.get(env_id)
         if env is None:
             raise BindingUnavailable(
                 f'environment {env_id!r} is missing from project web_config'
             )
     else:
-        env = default_environment(normalized)
+        env = environments.default()
         if env is None:
             raise BindingUnavailable(
                 'project web_config has no environment'
             )
-    if not env.get('allow_trial', True):
+    if not env.allow_trial:
         raise BindingUnavailable(
-            f'environment {env["id"]!r} is not allowed for trial runs'
+            f'environment {env.id!r} is not allowed for trial runs'
         )
-    return runtime_config(env)
+    return env
 
 
 def _build_event(
@@ -400,31 +414,9 @@ def _build_event(
     )
 
 
-def _target_base_url(web_config: Mapping[str, Any] | None) -> str:
+def _target_base_url(environment: EnvironmentConfig | None) -> str:
     '''执行目标快照：项目绑定里的 base_url，取不到时为空串。'''
-    if not isinstance(web_config, Mapping):
-        return ''
-    value = web_config.get('base_url')
-    return value if isinstance(value, str) else ''
-
-
-def _resolve_bindings(
-    names: Sequence[str],
-    web_config: Mapping[str, Any] | None,
-) -> dict[str, str]:
-    if not isinstance(web_config, Mapping):
-        raise BindingUnavailable(
-            'project web_config is missing or not a mapping'
-        )
-    bindings: dict[str, str] = {}
-    for name in names:
-        value = web_config.get(name)
-        if not isinstance(value, str) or not value.strip():
-            raise BindingUnavailable(
-                f'binding {name!r} is missing from project web_config'
-            )
-        bindings[name] = value
-    return bindings
+    return environment.base_url if environment is not None else ''
 
 
 def _test_prefix(run_id: str) -> str:

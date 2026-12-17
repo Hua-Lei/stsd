@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from stsd.shared.env_config import normalize_web_config, resolve_environment
+from stsd.shared.env_config import (
+    InvalidEnvironmentConfig,
+    ProjectEnvironments,
+)
 from stsd.shared.events import EventPublisher, TaskStarted
 
 from ..command import (
@@ -29,8 +32,8 @@ from ..domain.errors import (
     InvalidArgument,
     ProjectVersionNotFound,
     RevisionNotFound,
-    TaskNotLocked,
     TaskNotFound,
+    TaskNotLocked,
 )
 from ..domain.model import Status, Task, require_project_version
 from ..ports import ProjectConfigLookup, ProjectVersionLookup
@@ -113,15 +116,21 @@ def lock_task(
             raise EnvironmentNotFound(
                 task.project_id, task.env_id or "default"
             )
-        config = normalize_web_config(raw_config)
-        environment = resolve_environment(config, task.env_id)
+        try:
+            environments = ProjectEnvironments.from_dict(raw_config)
+        except InvalidEnvironmentConfig as exc:
+            raise EnvironmentNotFound(
+                task.project_id, task.env_id or "default"
+            ) from exc
+        environment = environments.resolve(task.env_id)
         if environment is None:
             raise EnvironmentNotFound(
                 task.project_id, task.env_id or "default"
             )
 
         task.lock(
-            env_id=environment["id"], config_snapshot=environment
+            env_id=environment.id,
+            config_snapshot=environment.to_dict(),
         )
         uow.tasks.save(task)
         uow.commit()

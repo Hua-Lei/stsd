@@ -1,22 +1,25 @@
-'''项目 ``web_config`` 的多环境归一化、脱敏与合并规则。
+'''项目 ``web_config`` 的强类型值对象。
 
-项目配置保存在 Access 的 ``projects.web_config`` 这一 JSON 列里，统一为
-多环境格式 ``{"environments": [...], "default_env_id": "..."}``，不再
-支持旧的单条环境平铺格式。这里提供一组纯函数，让 Access（读写/脱敏）、
-Task 规划（锁定快照）和执行器（运行绑定）共用同一套解释：
-
-- 对外读模型里的敏感值统一替换为 ``{"value": None, "is_set": ..., "hint": ...}``；
-- 写入时遇到脱敏标记或 ``None`` 表示“保留原值”。
+项目配置统一保存为多环境结构
+``{"default_env_id": "...", "environments": [...]}``。这里定义不可变的
+Hook、环境与项目环境集合，并统一负责校验、脱敏、密钥合并与运行绑定解析。
 '''
 
 from __future__ import annotations
 
-import copy
+import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
+from urllib.parse import urlsplit
 
 REDACTED = '***REDACTED***'
+
+_ALLOWED_HOOK_METHODS = frozenset({'GET', 'POST', 'PUT', 'DELETE'})
+_DEFAULT_HOOK_TIMEOUT = 15.0
+_MAX_HOOK_TIMEOUT = 120.0
 
 _SENSITIVE_HEADERS = frozenset(
     {
@@ -38,6 +41,10 @@ _SENSITIVE_PARTS = (
 )
 
 _ENV_ID_PATTERN = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+
+
+class InvalidEnvironmentConfig(ValueError):
+    '''环境配置的形状或取值不合法。'''
 
 
 def is_sensitive_name(name: object) -> bool:
@@ -78,303 +85,588 @@ def is_masked_value(value: object) -> bool:
     return False
 
 
-def normalize_environment(
-    raw: Mapping[str, Any] | None, *, fallback_id: str | None = None
-) -> dict[str, Any] | None:
-    '''把单条环境整理成统一形状；缺少合法 id 时返回 None。'''
-
-    if not isinstance(raw, Mapping):
-        return None
-    raw_id = raw.get('id', fallback_id)
-    if not isinstance(raw_id, str):
-        return None
-    env_id = raw_id.strip()
-    if not env_id:
-        return None
-
-    name = raw.get('name')
-    base_url = raw.get('base_url')
-    target_version = raw.get('target_version')
-    hooks = raw.get('hooks')
-    variables = raw.get('variables')
-    allow_trial = raw.get('allow_trial', True)
-
-    clean_variables: dict[str, str] = {}
-    if isinstance(variables, Mapping):
-        for key, value in variables.items():
-            if isinstance(key, str) and key and isinstance(value, str):
-                clean_variables[key] = value
-
-    return {
-        'id': env_id,
-        'name': name if isinstance(name, str) else '',
-        'base_url': base_url if isinstance(base_url, str) else '',
-        'target_version': (
-            target_version if isinstance(target_version, str) else ''
-        ),
-        'variables': clean_variables,
-        'hooks': copy.deepcopy(dict(hooks))
-        if isinstance(hooks, Mapping) else {},
-        'allow_trial': allow_trial if isinstance(allow_trial, bool) else True,
-    }
-
-
-def is_multi_environment_config(raw: object) -> bool:
-    '''判断是否为多环境形状（必须带 ``environments`` 列表）。'''
-
-    return isinstance(raw, Mapping) and isinstance(
-        raw.get('environments'), list
-    )
-
-
-def normalize_web_config(raw: object) -> dict[str, Any]:
-    '''把 ``web_config`` 归一化为多环境形状；非多环境形状视为空配置。'''
-
-    mapping: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
-    environments = mapping.get('environments')
-    if not isinstance(environments, list):
-        return {'environments': [], 'default_env_id': ''}
-    normalized: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in environments:
-        env = normalize_environment(item)
-        if env is None or env['id'] in seen:
-            continue
-        seen.add(env['id'])
-        normalized.append(env)
-    default_id = mapping.get('default_env_id')
-    if not isinstance(default_id, str) or default_id not in seen:
-        default_id = normalized[0]['id'] if normalized else ''
-    return {
-        'environments': normalized,
-        'default_env_id': default_id,
-    }
-
-
-def get_environment(
-    normalized: Mapping[str, Any], env_id: str
-) -> dict[str, Any] | None:
-    '''按 id 精确查找环境；找不到返回 None。'''
-
-    environments = normalized.get('environments')
-    if not isinstance(environments, list):
-        return None
-    for env in environments:
-        if isinstance(env, Mapping) and env.get('id') == env_id:
-            return env  # type: ignore[return-value]
-    return None
-
-
-def default_environment(
-    normalized: Mapping[str, Any],
-) -> dict[str, Any] | None:
-    '''取默认环境；默认 id 失效时回落到第一条。'''
-
-    environments = normalized.get('environments')
-    if not isinstance(environments, list) or not environments:
-        return None
-    default_id = normalized.get('default_env_id')
-    for env in environments:
-        if isinstance(env, Mapping) and env.get('id') == default_id:
-            return env  # type: ignore[return-value]
-    first = environments[0]
-    return first if isinstance(first, Mapping) else None  # type: ignore
-
-
-def resolve_environment(
-    normalized: Mapping[str, Any], env_id: str | None = None
-) -> dict[str, Any] | None:
-    '''显式 id 精确查找；未指定时回落到默认环境。'''
-
-    if env_id is not None:
-        return get_environment(normalized, env_id)
-    return default_environment(normalized)
-
-
-def runtime_config(env: Mapping[str, Any]) -> dict[str, Any]:
-    '''把一条环境展开成执行器/钩子解析器认识的原生 web_config 形状。'''
-
-    variables = env.get('variables')
-    resolved: dict[str, Any] = {}
-    if isinstance(variables, Mapping):
-        for key, value in variables.items():
-            if isinstance(key, str) and isinstance(value, str):
-                resolved[key] = value
-    base_url = env.get('base_url')
-    resolved['base_url'] = base_url if isinstance(base_url, str) else ''
-    hooks = env.get('hooks')
-    resolved['hooks'] = copy.deepcopy(dict(hooks)) if isinstance(hooks, Mapping) else {}
-    return resolved
-
-
-def _mask_hooks(hooks: object) -> dict[str, Any]:
-    if not isinstance(hooks, Mapping):
-        return {}
-    masked: dict[str, Any] = copy.deepcopy(dict(hooks))
-    for name, spec in list(masked.items()):
-        if not isinstance(spec, Mapping):
-            continue
-        headers = spec.get('headers')
-        if not isinstance(headers, Mapping):
-            continue
-        spec_copy = dict(spec)
-        spec_copy['headers'] = {
-            key: masked_value(value)
-            if isinstance(value, str) and is_sensitive_name(key)
-            else value
-            for key, value in headers.items()
-        }
-        masked[name] = spec_copy
-    return masked
-
-
-def mask_environment(env: Mapping[str, Any]) -> dict[str, Any]:
-    '''脱敏单条环境：敏感变量和敏感请求头不返回明文。'''
-
-    masked = copy.deepcopy(dict(env))
-    variables = env.get('variables')
-    if isinstance(variables, Mapping):
-        masked['variables'] = {
-            key: masked_value(value)
-            if isinstance(value, str) and is_sensitive_name(key)
-            else value
-            for key, value in variables.items()
-        }
-    masked['hooks'] = _mask_hooks(env.get('hooks'))
-    return masked
-
-
-def mask_web_config(raw: object) -> dict[str, Any]:
-    '''脱敏完整的 ``web_config``（多环境形状）。'''
-
-    normalized = normalize_web_config(raw)
-    return {
-        'environments': [
-            mask_environment(env) for env in normalized['environments']
-        ],
-        'default_env_id': normalized['default_env_id'],
-    }
-
-
-def _merge_variables(
-    old_values: Mapping[str, Any] | None,
-    incoming: Mapping[str, Any],
-) -> dict[str, str]:
-    old = old_values if isinstance(old_values, Mapping) else {}
-    merged: dict[str, str] = {}
-    for key, value in incoming.items():
-        if not isinstance(key, str) or not key:
-            continue
-        if value is None or is_masked_value(value):
-            if isinstance(old.get(key), str):
-                merged[key] = old[key]
-        elif isinstance(value, str):
-            merged[key] = value
-    return merged
-
-
-def _merge_hooks(old_hooks: object, incoming: Mapping[str, Any]) -> dict[str, Any]:
-    old = old_hooks if isinstance(old_hooks, Mapping) else {}
-    merged: dict[str, Any] = {}
-    for name, spec in incoming.items():
-        if not isinstance(spec, Mapping):
-            continue
-        spec_copy = copy.deepcopy(dict(spec))
-        headers = spec.get('headers')
-        if isinstance(headers, Mapping):
-            old_spec = old.get(name) if isinstance(old, Mapping) else None
-            old_headers = (
-                old_spec.get('headers', {})
-                if isinstance(old_spec, Mapping)
-                else {}
-            )
-            if not isinstance(old_headers, Mapping):
-                old_headers = {}
-            merged_headers: dict[str, Any] = {}
-            for key, value in headers.items():
-                if not isinstance(key, str) or not key:
-                    continue
-                if value is None or is_masked_value(value):
-                    if isinstance(old_headers.get(key), str):
-                        merged_headers[key] = old_headers[key]
-                elif isinstance(value, str):
-                    merged_headers[key] = value
-                else:
-                    merged_headers[key] = copy.deepcopy(value)
-            spec_copy['headers'] = merged_headers
-        merged[name] = spec_copy
-    return merged
-
-
-def merge_environment(
-    old_env: Mapping[str, Any] | None,
-    incoming: Mapping[str, Any],
-    *,
-    env_id: str | None = None,
-) -> dict[str, Any]:
-    '''合并一条环境：敏感字段的 ``None``/脱敏标记表示保留旧值。'''
-
-    old = old_env if isinstance(old_env, Mapping) else {}
-    resolved_id = env_id or incoming.get('id') or old.get('id')
-    name = incoming.get('name')
-    base_url = incoming.get('base_url')
-    target_version = incoming.get('target_version')
-    allow_trial = incoming.get('allow_trial', True)
-    incoming_variables = incoming.get('variables')
-    incoming_hooks = incoming.get('hooks')
-
-    variables = _merge_variables(
-        old.get('variables'),
-        incoming_variables if isinstance(incoming_variables, Mapping) else {},
-    )
-    hooks = _merge_hooks(
-        old.get('hooks'),
-        incoming_hooks if isinstance(incoming_hooks, Mapping) else {},
-    )
-    return {
-        'id': str(resolved_id) if resolved_id is not None else '',
-        'name': name if isinstance(name, str) else '',
-        'base_url': base_url if isinstance(base_url, str) else '',
-        'target_version': (
-            target_version if isinstance(target_version, str) else ''
-        ),
-        'variables': variables,
-        'hooks': hooks,
-        'allow_trial': allow_trial if isinstance(allow_trial, bool) else True,
-    }
-
-
-def merge_masked_web_config(old_raw: object, new_raw: object) -> dict[str, Any]:
-    '''写入前兜底合并：按环境 id 合并，绝不把脱敏占位符落盘。'''
-
-    if not is_multi_environment_config(new_raw):
-        return {'environments': [], 'default_env_id': ''}
-    assert isinstance(new_raw, Mapping)
-    old_normalized = normalize_web_config(old_raw)
-    old_by_id = {env['id']: env for env in old_normalized['environments']}
-    environments: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in new_raw['environments']:
-        if not isinstance(item, Mapping):
-            continue
-        raw_id = item.get('id')
-        if not isinstance(raw_id, str) or not raw_id.strip():
-            continue
-        env_id = raw_id.strip()
-        if env_id in seen:
-            continue
-        seen.add(env_id)
-        environments.append(
-            merge_environment(old_by_id.get(env_id), item, env_id=env_id)
-        )
-    default_id = new_raw.get('default_env_id')
-    if not isinstance(default_id, str) or default_id not in seen:
-        default_id = environments[0]['id'] if environments else ''
-    return {
-        'environments': environments,
-        'default_env_id': default_id,
-    }
-
-
 def valid_env_id(value: object) -> bool:
     return isinstance(value, str) and bool(_ENV_ID_PATTERN.match(value.strip()))
+
+
+def _normalize_secret_mapping(
+    raw: object, field_name: str
+) -> MappingProxyType[str, str]:
+    if not isinstance(raw, Mapping):
+        raise InvalidEnvironmentConfig(f'{field_name} must be a mapping')
+    normalized: dict[str, str] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not key.strip():
+            raise InvalidEnvironmentConfig(
+                f'{field_name} keys must be non-empty strings'
+            )
+        if value is None or is_masked_value(value):
+            normalized[key] = REDACTED
+        elif isinstance(value, str):
+            normalized[key] = value
+        else:
+            raise InvalidEnvironmentConfig(
+                f'{field_name} value for {key!r} must be a string, null or '
+                'a masked placeholder'
+            )
+    return MappingProxyType(normalized)
+
+
+def _normalize_hook_url(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidEnvironmentConfig(
+            'hook url must be a non-empty http:// or https:// URL'
+        )
+    text = value.strip()
+    if any(char.isspace() for char in text):
+        raise InvalidEnvironmentConfig(
+            'hook url must not contain whitespace'
+        )
+    parsed = urlsplit(text)
+    if parsed.scheme.lower() not in ('http', 'https') or not parsed.netloc:
+        raise InvalidEnvironmentConfig(
+            'hook url must be an absolute http:// or https:// URL'
+        )
+    return text
+
+
+def _normalize_hook_method(value: object) -> str:
+    if not isinstance(value, str):
+        raise InvalidEnvironmentConfig(
+            _hook_method_message()
+        )
+    method = value.strip().upper()
+    if method not in _ALLOWED_HOOK_METHODS:
+        raise InvalidEnvironmentConfig(_hook_method_message())
+    return method
+
+
+def _hook_method_message() -> str:
+    allowed = ', '.join(sorted(_ALLOWED_HOOK_METHODS))
+    return f'hook method must be one of {allowed}'
+
+
+@dataclass(frozen=True)
+class HookConfig:
+    '''一条任务级钩子配置。'''
+
+    url: str
+    method: str = 'POST'
+    headers: Mapping[str, str] = field(default_factory=dict)
+    timeout: float = _DEFAULT_HOOK_TIMEOUT
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, 'url', _normalize_hook_url(self.url))
+        object.__setattr__(
+            self, 'method', _normalize_hook_method(self.method)
+        )
+        if not isinstance(self.headers, Mapping):
+            raise InvalidEnvironmentConfig(
+                'hook headers must be a mapping of strings'
+            )
+        object.__setattr__(
+            self,
+            'headers',
+            _normalize_secret_mapping(self.headers, 'hook headers'),
+        )
+        timeout = self.timeout
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
+            or timeout <= 0
+        ):
+            raise InvalidEnvironmentConfig(
+                'hook timeout must be a positive number'
+            )
+        object.__setattr__(
+            self, 'timeout', min(float(timeout), _MAX_HOOK_TIMEOUT)
+        )
+
+    @classmethod
+    def from_dict(cls, raw: object) -> HookConfig:
+        if isinstance(raw, cls):
+            return raw
+        if not isinstance(raw, Mapping):
+            raise InvalidEnvironmentConfig('hook must be a mapping')
+        headers = raw.get('headers', {})
+        if headers is None:
+            headers = {}
+        return cls(
+            url=raw.get('url'),  # type: ignore[arg-type]
+            method=raw.get('method', 'POST'),  # type: ignore[arg-type]
+            headers=headers,  # type: ignore[arg-type]
+            timeout=raw.get('timeout', _DEFAULT_HOOK_TIMEOUT),  # type: ignore[arg-type]
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'url': self.url,
+            'method': self.method,
+            'headers': dict(self.headers),
+            'timeout': self.timeout,
+        }
+
+    def masked_dict(self) -> dict[str, Any]:
+        return {
+            'url': self.url,
+            'method': self.method,
+            'headers': {
+                key: (
+                    masked_value(value)
+                    if is_sensitive_name(key)
+                    else value
+                )
+                for key, value in self.headers.items()
+            },
+            'timeout': self.timeout,
+        }
+
+    def merge_secrets(self, old: HookConfig | None) -> HookConfig:
+        old_headers = old.headers if isinstance(old, HookConfig) else {}
+        headers: dict[str, str] = {}
+        for key, value in self.headers.items():
+            if is_masked_value(value):
+                previous = old_headers.get(key)
+                if isinstance(previous, str):
+                    headers[key] = previous
+            else:
+                headers[key] = value
+        return HookConfig(
+            url=self.url,
+            method=self.method,
+            headers=headers,
+            timeout=self.timeout,
+        )
+
+
+@dataclass(frozen=True)
+class EnvironmentHooks:
+    '''一条环境上的任务级钩子集合。'''
+
+    before_run: HookConfig | None = None
+    after_run: HookConfig | None = None
+
+    def __post_init__(self) -> None:
+        for name in ('before_run', 'after_run'):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, HookConfig):
+                raise InvalidEnvironmentConfig(
+                    f'{name} must be a HookConfig or None'
+                )
+
+    @classmethod
+    def from_dict(cls, raw: object) -> EnvironmentHooks:
+        if isinstance(raw, cls):
+            return raw
+        if raw is None:
+            return cls()
+        if not isinstance(raw, Mapping):
+            raise InvalidEnvironmentConfig('environment hooks must be a mapping')
+        before = raw.get('before_run')
+        after = raw.get('after_run')
+        return cls(
+            before_run=(
+                None if before is None else HookConfig.from_dict(before)
+            ),
+            after_run=(
+                None if after is None else HookConfig.from_dict(after)
+            ),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        if self.before_run is not None:
+            result['before_run'] = self.before_run.to_dict()
+        if self.after_run is not None:
+            result['after_run'] = self.after_run.to_dict()
+        return result
+
+    def masked_dict(self) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        if self.before_run is not None:
+            result['before_run'] = self.before_run.masked_dict()
+        if self.after_run is not None:
+            result['after_run'] = self.after_run.masked_dict()
+        return result
+
+    def merge_secrets(
+        self, old: EnvironmentHooks | None
+    ) -> EnvironmentHooks:
+        previous = old if isinstance(old, EnvironmentHooks) else None
+        return EnvironmentHooks(
+            before_run=(
+                self.before_run.merge_secrets(
+                    previous.before_run if previous else None
+                )
+                if self.before_run is not None
+                else None
+            ),
+            after_run=(
+                self.after_run.merge_secrets(
+                    previous.after_run if previous else None
+                )
+                if self.after_run is not None
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class EnvironmentConfig:
+    '''单条项目环境配置。'''
+
+    id: str
+    name: str = ''
+    base_url: str = ''
+    target_version: str = ''
+    variables: Mapping[str, str] = field(default_factory=dict)
+    hooks: EnvironmentHooks = field(default_factory=EnvironmentHooks)
+    allow_trial: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not valid_env_id(self.id):
+            raise InvalidEnvironmentConfig(
+                'environment id must match [A-Za-z0-9_.-]{1,64}'
+            )
+        object.__setattr__(self, 'id', self.id.strip())
+        for name in ('name', 'base_url', 'target_version'):
+            if not isinstance(getattr(self, name), str):
+                raise InvalidEnvironmentConfig(
+                    f'environment {name} must be a string'
+                )
+        if not isinstance(self.variables, Mapping):
+            raise InvalidEnvironmentConfig(
+                'environment variables must be a mapping of strings'
+            )
+        object.__setattr__(
+            self,
+            'variables',
+            _normalize_secret_mapping(self.variables, 'environment variables'),
+        )
+        if self.hooks is None:
+            object.__setattr__(self, 'hooks', EnvironmentHooks())
+        elif not isinstance(self.hooks, EnvironmentHooks):
+            raise InvalidEnvironmentConfig(
+                'environment hooks must be an EnvironmentHooks'
+            )
+        if not isinstance(self.allow_trial, bool):
+            raise InvalidEnvironmentConfig(
+                'environment allow_trial must be a boolean'
+            )
+
+    @classmethod
+    def from_dict(
+        cls, raw: object, *, fallback_id: str | None = None
+    ) -> EnvironmentConfig:
+        if isinstance(raw, cls):
+            return raw
+        if not isinstance(raw, Mapping):
+            raise InvalidEnvironmentConfig('environment must be a mapping')
+        raw_id = raw.get('id')
+        if raw_id is None:
+            raw_id = fallback_id
+        if raw_id is None:
+            raise InvalidEnvironmentConfig('environment id is required')
+        if not isinstance(raw_id, str):
+            raise InvalidEnvironmentConfig(
+                'environment id must match [A-Za-z0-9_.-]{1,64}'
+            )
+        def text_field(key: str) -> str:
+            value = raw.get(key, '')
+            if value is None:
+                return ''
+            if not isinstance(value, str):
+                raise InvalidEnvironmentConfig(
+                    f'environment {key} must be a string'
+                )
+            return value
+
+        variables = raw.get('variables', {})
+        if variables is None:
+            variables = {}
+        hooks = raw.get('hooks', {})
+        if hooks is None:
+            hooks = {}
+        allow_trial = raw.get('allow_trial', True)
+        return cls(
+            id=raw_id,
+            name=text_field('name'),
+            base_url=text_field('base_url'),
+            target_version=text_field('target_version'),
+            variables=variables,  # type: ignore[arg-type]
+            hooks=EnvironmentHooks.from_dict(hooks),
+            allow_trial=allow_trial,  # type: ignore[arg-type]
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'id': self.id,
+            'name': self.name,
+            'base_url': self.base_url,
+            'target_version': self.target_version,
+            'variables': dict(self.variables),
+            'hooks': self.hooks.to_dict(),
+            'allow_trial': self.allow_trial,
+        }
+
+    def masked_dict(self) -> dict[str, Any]:
+        return {
+            'id': self.id,
+            'name': self.name,
+            'base_url': self.base_url,
+            'target_version': self.target_version,
+            'variables': {
+                key: (
+                    masked_value(value)
+                    if is_sensitive_name(key)
+                    else value
+                )
+                for key, value in self.variables.items()
+            },
+            'hooks': self.hooks.masked_dict(),
+            'allow_trial': self.allow_trial,
+        }
+
+    def merge_secrets(self, old: EnvironmentConfig | None) -> EnvironmentConfig:
+        old_variables = old.variables if isinstance(old, EnvironmentConfig) else {}
+        variables: dict[str, str] = {}
+        for key, value in self.variables.items():
+            if is_masked_value(value):
+                previous = old_variables.get(key)
+                if isinstance(previous, str):
+                    variables[key] = previous
+            else:
+                variables[key] = value
+        old_hooks = old.hooks if isinstance(old, EnvironmentConfig) else None
+        return EnvironmentConfig(
+            id=self.id,
+            name=self.name,
+            base_url=self.base_url,
+            target_version=self.target_version,
+            variables=variables,
+            hooks=self.hooks.merge_secrets(old_hooks),
+            allow_trial=self.allow_trial,
+        )
+
+    def resolve_bindings(self, names: Sequence[str]) -> dict[str, str]:
+        resolved: dict[str, str] = {}
+        for name in names:
+            value = self.base_url if name == 'base_url' else self.variables.get(name)
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidEnvironmentConfig(
+                    f'binding {name!r} is missing from environment {self.id!r}'
+                )
+            resolved[name] = value
+        return resolved
+
+
+@dataclass(frozen=True)
+class ProjectEnvironments:
+    '''项目的完整环境集合。'''
+
+    environments: tuple[EnvironmentConfig, ...] = ()
+    default_env_id: str = ''
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.environments, tuple):
+            if isinstance(self.environments, Sequence) and not isinstance(
+                self.environments, (str, bytes)
+            ):
+                object.__setattr__(
+                    self, 'environments', tuple(self.environments)
+                )
+            else:
+                raise InvalidEnvironmentConfig(
+                    'environments must be a sequence of EnvironmentConfig'
+                )
+        for env in self.environments:
+            if not isinstance(env, EnvironmentConfig):
+                raise InvalidEnvironmentConfig(
+                    'environments must contain EnvironmentConfig objects'
+                )
+        ids: set[str] = set()
+        for env in self.environments:
+            if env.id in ids:
+                raise InvalidEnvironmentConfig(
+                    f'duplicate environment id {env.id!r}'
+                )
+            ids.add(env.id)
+        if not isinstance(self.default_env_id, str):
+            raise InvalidEnvironmentConfig('default_env_id must be a string')
+        if not self.environments:
+            if self.default_env_id:
+                object.__setattr__(self, 'default_env_id', '')
+        elif self.default_env_id not in ids:
+            object.__setattr__(
+                self, 'default_env_id', self.environments[0].id
+            )
+
+    @classmethod
+    def from_dict(
+        cls, raw: object, *, strict: bool = True
+    ) -> ProjectEnvironments:
+        if isinstance(raw, cls):
+            return raw
+        if raw is None:
+            if strict:
+                raise InvalidEnvironmentConfig('web_config must be an object')
+            return cls()
+        if not isinstance(raw, Mapping):
+            if strict:
+                raise InvalidEnvironmentConfig('web_config must be an object')
+            return cls()
+        if not raw:
+            return cls()
+        if 'environments' not in raw:
+            if strict:
+                raise InvalidEnvironmentConfig(
+                    "web_config must be multi-environment format with an "
+                    "'environments' list"
+                )
+            return cls()
+        raw_environments = raw.get('environments')
+        if isinstance(raw_environments, (str, bytes)) or not isinstance(
+            raw_environments, Sequence
+        ):
+            if strict:
+                raise InvalidEnvironmentConfig(
+                    "web_config 'environments' must be a list"
+                )
+            return cls()
+        parsed: list[EnvironmentConfig] = []
+        seen: set[str] = set()
+        for item in raw_environments:
+            try:
+                env = EnvironmentConfig.from_dict(item)
+            except InvalidEnvironmentConfig:
+                if strict:
+                    raise
+                continue
+            if env.id in seen:
+                if strict:
+                    raise InvalidEnvironmentConfig(
+                        f'duplicate environment id {env.id!r}'
+                    )
+                continue
+            seen.add(env.id)
+            parsed.append(env)
+        default_id = raw.get('default_env_id', '')
+        if default_id is None:
+            default_id = ''
+        if not isinstance(default_id, str):
+            if strict:
+                raise InvalidEnvironmentConfig(
+                    'default_env_id must be a string'
+                )
+            default_id = ''
+        return cls(
+            environments=tuple(parsed),
+            default_env_id=default_id,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'environments': [env.to_dict() for env in self.environments],
+            'default_env_id': self.default_env_id,
+        }
+
+    def masked_dict(self) -> dict[str, Any]:
+        return {
+            'environments': [
+                env.masked_dict() for env in self.environments
+            ],
+            'default_env_id': self.default_env_id,
+        }
+
+    def get(self, env_id: str) -> EnvironmentConfig | None:
+        for env in self.environments:
+            if env.id == env_id:
+                return env
+        return None
+
+    def default(self) -> EnvironmentConfig | None:
+        return self.get(self.default_env_id) if self.default_env_id else None
+
+    def resolve(self, env_id: str | None = None) -> EnvironmentConfig | None:
+        if env_id is None:
+            return self.default()
+        return self.get(env_id)
+
+    def add(
+        self, env: EnvironmentConfig, *, set_default: bool = False
+    ) -> ProjectEnvironments:
+        if not isinstance(env, EnvironmentConfig):
+            raise InvalidEnvironmentConfig(
+                'environment must be an EnvironmentConfig'
+            )
+        if self.get(env.id) is not None:
+            raise InvalidEnvironmentConfig(
+                f'duplicate environment id {env.id!r}'
+            )
+        return ProjectEnvironments(
+            environments=(*self.environments, env),
+            default_env_id=env.id if set_default else self.default_env_id,
+        )
+
+    def update(
+        self,
+        env_id: str,
+        incoming: EnvironmentConfig,
+        *,
+        set_default: bool = False,
+    ) -> ProjectEnvironments:
+        if not isinstance(incoming, EnvironmentConfig):
+            raise InvalidEnvironmentConfig(
+                'environment must be an EnvironmentConfig'
+            )
+        if incoming.id != env_id:
+            raise InvalidEnvironmentConfig(
+                f'environment id {incoming.id!r} does not match {env_id!r}'
+            )
+        old = self.get(env_id)
+        if old is None:
+            raise InvalidEnvironmentConfig(
+                f'environment {env_id!r} not found'
+            )
+        merged = incoming.merge_secrets(old)
+        return ProjectEnvironments(
+            environments=tuple(
+                merged if env.id == env_id else env
+                for env in self.environments
+            ),
+            default_env_id=env_id if set_default else self.default_env_id,
+        )
+
+    def remove(self, env_id: str) -> ProjectEnvironments:
+        if self.get(env_id) is None:
+            raise InvalidEnvironmentConfig(
+                f'environment {env_id!r} not found'
+            )
+        remaining = tuple(
+            env for env in self.environments if env.id != env_id
+        )
+        default_id = (
+            self.default_env_id
+            if self.default_env_id != env_id
+            else (remaining[0].id if remaining else '')
+        )
+        return ProjectEnvironments(
+            environments=remaining,
+            default_env_id=default_id,
+        )
+
+    def merge_secrets(self, old: ProjectEnvironments) -> ProjectEnvironments:
+        previous = old if isinstance(old, ProjectEnvironments) else None
+        old_by_id = (
+            {env.id: env for env in previous.environments}
+            if previous is not None
+            else {}
+        )
+        return ProjectEnvironments(
+            environments=tuple(
+                env.merge_secrets(old_by_id.get(env.id))
+                for env in self.environments
+            ),
+            default_env_id=self.default_env_id,
+        )

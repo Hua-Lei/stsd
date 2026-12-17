@@ -13,6 +13,10 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from stsd.access.domain.errors import InvalidArgument
+from stsd.shared.env_config import (
+    EnvironmentConfig,
+    ProjectEnvironments,
+)
 
 DocumentKind = Literal['requirements', 'openapi']
 DOCUMENT_KINDS: tuple[DocumentKind, ...] = ('requirements', 'openapi')
@@ -97,9 +101,41 @@ class User:
 class Project:
     project_id: str
     name: str
-    web_config: dict[str, Any]
     created_by: str
     created_at: datetime
+    web_config: ProjectEnvironments = field(
+        default_factory=ProjectEnvironments
+    )
+
+    def replace_environments(
+        self, environments: ProjectEnvironments
+    ) -> None:
+        if not isinstance(environments, ProjectEnvironments):
+            raise InvalidArgument(
+                'web_config must be a ProjectEnvironments'
+            )
+        self.web_config = environments
+
+    def add_environment(
+        self, environment: EnvironmentConfig, *, set_default: bool = False
+    ) -> None:
+        self.web_config = self.web_config.add(
+            environment, set_default=set_default
+        )
+
+    def update_environment(
+        self,
+        env_id: str,
+        incoming: EnvironmentConfig,
+        *,
+        set_default: bool = False,
+    ) -> None:
+        self.web_config = self.web_config.update(
+            env_id, incoming, set_default=set_default
+        )
+
+    def remove_environment(self, env_id: str) -> None:
+        self.web_config = self.web_config.remove(env_id)
 
 
 @dataclass(frozen=True)

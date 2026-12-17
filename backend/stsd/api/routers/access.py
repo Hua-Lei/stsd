@@ -22,15 +22,15 @@ from stsd.access import (
     ExclusionItem,
     GetProject,
     GetProjectMembers,
-    GetUser,
     GetProjectVersion,
     GetProjectVersionDocument,
+    GetUser,
     GetUserProjects,
     ListProjectEnvironments,
     ListProjectVersionDocuments,
     ListProjectVersions,
-    ProjectEnvironmentView,
     ProjectEnvironmentsView,
+    ProjectEnvironmentView,
     ProjectMemberView,
     ProjectVersionView,
     ProjectView,
@@ -72,7 +72,10 @@ from stsd.integration.version_coverage import (
     VersionCoverageSummary,
     compute_version_coverage,
 )
-from stsd.shared.env_config import mask_web_config
+from stsd.shared.env_config import (
+    InvalidEnvironmentConfig,
+    ProjectEnvironments,
+)
 
 router = APIRouter(
     prefix='/api', tags=['access'], responses=ERROR_RESPONSES
@@ -82,10 +85,16 @@ router = APIRouter(
 def _masked_project(project: ProjectView) -> ProjectView:
     '''HTTP 出站读模型永不返回敏感明文。'''
 
+    try:
+        web_config = ProjectEnvironments.from_dict(
+            project.web_config
+        ).masked_dict()
+    except InvalidEnvironmentConfig:
+        web_config = ProjectEnvironments().masked_dict()
     return ProjectView(
         project_id=project.project_id,
         name=project.name,
-        web_config=mask_web_config(project.web_config),
+        web_config=web_config,
         created_at=project.created_at,
     )
 

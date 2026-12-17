@@ -34,6 +34,10 @@ from stsd.access.domain.model import (
     User,
     VersionScope,
 )
+from stsd.shared.env_config import (
+    InvalidEnvironmentConfig,
+    ProjectEnvironments,
+)
 
 metadata = MetaData()
 mapper_registry = registry(metadata=metadata)
@@ -92,16 +96,40 @@ class DocumentsJSON(TypeDecorator):
 
 
 class WebConfigJSON(TypeDecorator):
-    '''项目的 Web 配置由调用方定义结构，Access 原样保存为 JSON 对象。'''
+    '''项目环境配置整体存成一列 JSON。
+
+    写入时要求领域值对象并输出规范化结构；读库兼容历史空对象或不规范
+    旧数据，遇到脏数据时丢弃坏环境而不打断读取。
+    '''
 
     impl = Text
     cache_ok = True
 
-    def process_bind_param(self, value: dict | None, dialect):
-        return json.dumps(value or {}, ensure_ascii=False, sort_keys=True)
+    def process_bind_param(
+        self, value: ProjectEnvironments | object | None, dialect
+    ):
+        if value is None:
+            config = ProjectEnvironments()
+        elif isinstance(value, ProjectEnvironments):
+            config = value
+        else:
+            try:
+                config = ProjectEnvironments.from_dict(value)
+            except InvalidEnvironmentConfig as exc:
+                raise InvalidArgument(str(exc)) from exc
+        return json.dumps(
+            config.to_dict(), ensure_ascii=False, sort_keys=True
+        )
 
     def process_result_value(self, value: str | None, dialect):
-        return json.loads(value or '{}')
+        try:
+            raw = json.loads(value or '{}')
+        except (TypeError, ValueError):
+            return ProjectEnvironments()
+        try:
+            return ProjectEnvironments.from_dict(raw, strict=False)
+        except (InvalidEnvironmentConfig, TypeError, ValueError):
+            return ProjectEnvironments()
 
 
 class VersionScopeJSON(TypeDecorator):

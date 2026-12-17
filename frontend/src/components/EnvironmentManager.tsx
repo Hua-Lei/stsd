@@ -411,7 +411,11 @@ export default function EnvironmentManager({
           >
             <Input maxLength={60} placeholder="例如 正确基线 / 变体1 / 本地调试" />
           </Form.Item>
-          <Form.Item name="target_version" label="被测目标版本标签">
+          <Form.Item
+            name="target_version"
+            label="被测目标版本标签"
+            rules={[{ required: true, whitespace: true, message: '请输入被测目标版本标签' }]}
+          >
             <Input maxLength={60} placeholder="例如 baseline-v1.0 / variant-1" />
           </Form.Item>
           <Form.Item

@@ -20,6 +20,12 @@ import {
   StarOutlined,
 } from '@ant-design/icons'
 import ProjectHooksFields from './ProjectHooksFields'
+import AuthProfilesFields from './AuthProfilesFields'
+import {
+  authProfilesFormValues,
+  buildAuthProfiles,
+  type AuthProfileFormItem,
+} from '../features/access/authProfiles'
 import {
   addProjectEnvironment,
   listProjectEnvironments,
@@ -94,6 +100,7 @@ interface EnvironmentFormValues {
   is_default?: boolean
   variables?: VariableRowValues[]
   hooks?: { before?: HookFormValues; after?: HookFormValues }
+  auth_profiles?: AuthProfileFormItem[]
 }
 
 /** 项目环境配置管理：增删改、设为默认；敏感值由后端脱敏返回。 */
@@ -163,6 +170,7 @@ export default function EnvironmentManager({
       is_default: !current?.environments.length,
       variables: [],
       hooks: projectHooksFormValues(undefined),
+      auth_profiles: [],
     })
     setEditing({ mode: 'create' })
   }
@@ -182,33 +190,37 @@ export default function EnvironmentManager({
           : { key, value: typeof value === 'string' ? value : '', masked: false },
       ),
       hooks: projectHooksFormValues({ hooks: env.hooks }),
+      auth_profiles: authProfilesFormValues(env.auth_profiles),
     })
     setEditing({ mode: 'edit', env })
   }
 
   async function submit(values: EnvironmentFormValues) {
-    const variables: Record<string, string | null> = {}
-    for (const row of values.variables ?? []) {
-      const key = row.key?.trim()
-      if (!key) continue
-      const text = row.value ?? ''
-      // 敏感值留空回传 null：服务端保留旧明文；删除该行即删除变量。
-      variables[key] = row.masked && !text ? null : text
-    }
-    const hooks = (buildProjectHooks(values.hooks?.before, values.hooks?.after) ?? {}) as Record<
-      string,
-      unknown
-    >
-    const payload: EnvironmentInput = {
-      name: values.name?.trim() ?? '',
-      target_version: values.target_version?.trim() ?? '',
-      base_url: values.base_url?.trim() ?? '',
-      allow_trial: values.allow_trial !== false,
-      variables,
-      hooks,
-    }
     setSaving(true)
     try {
+      const variables: Record<string, string | null> = {}
+      for (const row of values.variables ?? []) {
+        const key = row.key?.trim()
+        if (!key) continue
+        const text = row.value ?? ''
+        // 敏感值留空回传 null：服务端保留旧明文；删除该行即删除变量。
+        variables[key] = row.masked && !text ? null : text
+      }
+      const hooks = (buildProjectHooks(values.hooks?.before, values.hooks?.after) ?? {}) as Record<
+        string,
+        unknown
+      >
+      const authProfiles = buildAuthProfiles(values.auth_profiles)
+      const payload: EnvironmentInput = {
+        name: values.name?.trim() ?? '',
+        target_version: values.target_version?.trim() ?? '',
+        base_url: values.base_url?.trim() ?? '',
+        allow_trial: values.allow_trial !== false,
+        variables,
+        hooks,
+        // 显式提交（含空对象），确保清空全部角色时后端也能删除原有鉴权配置。
+        auth_profiles: authProfiles,
+      }
       if (editing?.mode === 'edit') {
         await updateProjectEnvironment(
           projectId,
@@ -274,7 +286,7 @@ export default function EnvironmentManager({
         <div className="env-manager">
           <div className="env-manager-toolbar">
             <p className="muted">
-              每个环境独立保存地址、目标版本、身份变量与执行钩子；任务锁定时会固化所用环境的完整快照。
+              每个环境独立保存地址、目标版本、身份变量、执行钩子与多角色鉴权；任务锁定时会固化所用环境的完整快照。
             </p>
             <Button
               type="primary"
@@ -306,6 +318,7 @@ export default function EnvironmentManager({
               {load.data.environments.map((env, index) => {
                 const isDefault = env.id === load.data.default_env_id
                 const hooks = configuredHooks(env.hooks)
+                const authRoles = Object.entries(env.auth_profiles ?? {})
                 return (
                   <Fragment key={env.id}>
                     {index > 0 && <Divider style={{ margin: '12px 0' }} />}
@@ -327,6 +340,16 @@ export default function EnvironmentManager({
                               <div key={hook.label}>
                                 {hook.label} {hook.method} {hook.url || '—'}
                               </div>
+                            ))}
+                          </div>
+                        )}
+                        {authRoles.length > 0 && (
+                          <div className="muted env-manager-auth">
+                            鉴权角色：
+                            {authRoles.map(([role, profile]) => (
+                              <Tag key={role} color="purple">
+                                {role} ({profile.kind})
+                              </Tag>
                             ))}
                           </div>
                         )}
@@ -376,7 +399,7 @@ export default function EnvironmentManager({
       <Modal
         title={editing?.mode === 'edit' ? '编辑环境' : '新增环境'}
         open={editing !== null}
-        width={680}
+        width={760}
         okText="保存"
         confirmLoading={saving}
         onCancel={() => setEditing(null)}
@@ -481,6 +504,7 @@ export default function EnvironmentManager({
             </Form.List>
           </section>
           <ProjectHooksFields form={form} />
+          <AuthProfilesFields form={form} />
         </Form>
       </Modal>
     </>

@@ -36,6 +36,42 @@ export interface MaskedValue {
   hint: string
 }
 
+export type AuthProfileKind = 'bearer' | 'api_key' | 'http_login'
+export type AuthExtractMode = 'json' | 'cookie'
+export type AuthProfileMethod = 'POST' | 'PUT' | 'GET'
+
+/** 环境角色鉴权视图；敏感值由后端以 MaskedValue 返回。 */
+export interface AuthProfileView {
+  kind: AuthProfileKind
+  header_name: string
+  header_prefix: string
+  token: MaskedValue
+  login_url: string
+  method: AuthProfileMethod
+  headers: Record<string, string | MaskedValue>
+  body: Record<string, unknown>
+  extract_mode: AuthExtractMode
+  token_path: string
+  cookie_name: string
+  timeout_seconds: number
+}
+
+/** 角色鉴权提交结构；null 或 MaskedValue 表示保留已有密文。 */
+export interface AuthProfileInput {
+  kind: AuthProfileKind
+  header_name?: string
+  header_prefix?: string
+  token?: string | null | MaskedValue
+  login_url?: string
+  method?: AuthProfileMethod
+  headers?: Record<string, string | null | MaskedValue>
+  body?: Record<string, unknown>
+  extract_mode?: AuthExtractMode
+  token_path?: string
+  cookie_name?: string
+  timeout_seconds?: number
+}
+
 export interface ProjectEnvironmentView {
   id: string
   name: string
@@ -44,6 +80,7 @@ export interface ProjectEnvironmentView {
   variables: Record<string, string | MaskedValue>
   hooks: Record<string, unknown>
   allow_trial: boolean
+  auth_profiles?: Record<string, AuthProfileView>
 }
 
 export interface ProjectEnvironmentsView {
@@ -59,6 +96,7 @@ export interface EnvironmentInput {
   /** null 或脱敏占位符表示保留旧明文；省略键表示删除该变量。 */
   variables?: Record<string, string | null | MaskedValue>
   hooks?: Record<string, unknown>
+  auth_profiles?: Record<string, AuthProfileInput>
   allow_trial?: boolean
   is_default?: boolean | null
 }

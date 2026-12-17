@@ -721,6 +721,51 @@
   grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr);
   gap: 12px;
 }
+.project-hooks .hook-inline-three {
+  grid-template-columns: repeat(3, minmax(100px, 1fr));
+}
+.auth-profiles .auth-profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.auth-profiles .auth-section-title {
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
+.auth-profiles .auth-profile-card > .muted {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.auth-profiles .auth-profile-extra {
+  margin: 10px 0 4px;
+}
+.auth-profiles .auth-profile-extra summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+  color: #334155;
+  font-size: 13px;
+}
+.auth-profiles .auth-kv-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(150px, 1.3fr) auto;
+  gap: 8px;
+  align-items: start;
+  margin-bottom: 8px;
+}
+.auth-profiles .auth-kv-row .ant-form-item {
+  margin-bottom: 0;
+}
+.env-manager-auth {
+  margin-top: 4px;
+}
+.env-manager-auth .ant-tag {
+  margin-inline-start: 4px;
+  margin-inline-end: 0;
+}
 .project-danger {
   margin-top: 18px;
   padding-top: 14px;

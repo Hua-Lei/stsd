@@ -62,6 +62,7 @@ class BootstrapTest(unittest.TestCase):
             names,
             {
                 'publisher',
+                'auth',
                 'access',
                 'library',
                 'task',
@@ -121,7 +122,18 @@ class BootstrapTest(unittest.TestCase):
         )
         project = self.ctx.access.create_project(
             CreateProject(
-                actor_id=user.user_id, project_name='Demo', web_config={}
+                actor_id=user.user_id,
+                project_name='Demo',
+                web_config={
+                    'default_env_id': 'default',
+                    'environments': [
+                        {
+                            'id': 'default',
+                            'name': '默认环境',
+                            'base_url': 'https://example.test',
+                        }
+                    ],
+                },
             )
         )
         self.ctx.access.add_project_version(

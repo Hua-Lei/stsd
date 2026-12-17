@@ -28,6 +28,7 @@ from stsd.task.analysis import (
 )
 from stsd.task.analysis.adapters import orm as analysis_orm
 from stsd.task.analysis.adapters.files import LocalAnalysisExporter
+from tests.auth_helpers import register_and_login
 from stsd.task.results import RecordTaskResults
 
 
@@ -259,18 +260,25 @@ class ExportApiTest(unittest.TestCase):
         )
         self.client = TestClient(self.app)
         self.client.__enter__()
-        self.headers = {'X-Actor-Id': 'actor-1'}
-        self.client.post(
-            '/api/users',
-            headers=self.headers,
-            json={'name': 'Alice', 'password': 'pw-1', 'email': 'alice@example.com'},
+        self.headers, self.user = register_and_login(
+            self.client, 'Alice', 'alice@example.com'
         )
+        self.client.headers.update(self.headers)
         project = self.client.post(
             '/api/projects',
             headers=self.headers,
             json={
                 'name': 'Demo',
-                'web_config': {'base_url': 'http://example.test'},
+                'web_config': {
+                    'default_env_id': 'default',
+                    'environments': [
+                        {
+                            'id': 'default',
+                            'name': '默认环境',
+                            'base_url': 'http://example.test',
+                        }
+                    ],
+                },
             },
         ).json()
         self.project_id = project['project_id']

@@ -245,6 +245,7 @@ class RunReportApiTest(unittest.TestCase):
         from stsd.library.adapters.files import LocalFileStore
         from stsd.task.results import RecordTaskResults
         from stsd.shared.execution import RevisionResult
+        from tests.auth_helpers import register_and_login
 
         class FakeLLM:
             def stream(self, request: LLMRequest):
@@ -270,18 +271,25 @@ class RunReportApiTest(unittest.TestCase):
         )
         self.client = TestClient(self.app)
         self.client.__enter__()
-        self.headers = {"X-Actor-Id": "actor-1"}
-        self.client.post(
-            "/api/users",
-            headers=self.headers,
-            json={"name": "Alice", "password": "pw-1", "email": "a@example.com"},
+        self.headers, self.user = register_and_login(
+            self.client, "Alice", "a@example.com"
         )
+        self.client.headers.update(self.headers)
         project = self.client.post(
             "/api/projects",
             headers=self.headers,
             json={
                 "name": "Demo",
-                "web_config": {"base_url": "http://example.test"},
+                "web_config": {
+                    "default_env_id": "default",
+                    "environments": [
+                        {
+                            "id": "default",
+                            "name": "默认环境",
+                            "base_url": "http://example.test",
+                        }
+                    ],
+                },
             },
         ).json()
         self.project_id = project["project_id"]

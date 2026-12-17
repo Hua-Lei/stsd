@@ -22,6 +22,10 @@ from stsd.config import get_engine
 from stsd.library.adapters import orm as library_orm
 from stsd.library.adapters.files import LocalFileStore
 from stsd.shared.implementation import package_from_files
+from tests.auth_helpers import (
+    add_project_member,
+    register_and_login,
+)
 
 
 def _impl_payload(code: str) -> tuple[dict, dict[str, str]]:
@@ -70,7 +74,10 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         client = TestClient(app)
         client.__enter__()
 
-        headers = {'X-Actor-Id': 'actor-1'}
+        headers, owner = register_and_login(
+            client, 'Alice', 'alice@example.com'
+        )
+        client.headers.update(headers)
         project = client.post(
             '/api/projects',
             headers=headers,
@@ -115,6 +122,26 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         self.assertEqual(sec.status_code, 201, sec.text)
         section_id = sec.json()['node_id']
 
+        reviewer_headers, reviewer = add_project_member(
+            client, project_id, headers, 'reviewer-2', 'reviewer@example.com'
+        )
+        auditor_headers, auditor = add_project_member(
+            client, project_id, headers, 'auditor-3', 'auditor@example.com'
+        )
+        qa_headers, qa = add_project_member(
+            client, project_id, headers, 'qa-lead', 'qa@example.com'
+        )
+        actors = {
+            'owner': owner,
+            'headers': headers,
+            'reviewer': reviewer,
+            'reviewer_headers': reviewer_headers,
+            'auditor': auditor,
+            'auditor_headers': auditor_headers,
+            'qa': qa,
+            'qa_headers': qa_headers,
+        }
+
         def cleanup() -> None:
             client.__exit__(None, None, None)
             engine.dispose()
@@ -122,10 +149,12 @@ class ProvenanceAndEditsTest(unittest.TestCase):
             tmp.cleanup()
 
         self.addCleanup(cleanup)
-        return app, client, project_id, section_id, headers
+        return app, client, project_id, section_id, headers, actors
 
     def test_manual_revision_provenance_edits_and_freeze(self) -> None:
-        _app, client, project_id, section_id, headers = self._create_client()
+        _app, client, project_id, section_id, headers, actors = (
+            self._create_client()
+        )
         created = client.post(
             f'/api/projects/{project_id}/library/testpoints',
             headers=headers,
@@ -153,7 +182,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         # 原地编辑：只修改 expected
         updated = client.put(
             f'/api/library/testpoints/{tp_id}/revisions/1',
-            headers={'X-Actor-Id': 'reviewer-2'},
+            headers=actors['reviewer_headers'],
             json={
                 'name': '手动用例',
                 'description': '初始说明',
@@ -165,13 +194,16 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         body = updated.json()
         self.assertEqual(body['provenance']['source'], 'manual')
         self.assertEqual(len(body['provenance']['edits']), 1)
-        self.assertEqual(body['provenance']['edits'][0]['actor_id'], 'reviewer-2')
+        self.assertEqual(
+            body['provenance']['edits'][0]['actor_id'],
+            actors['reviewer']['user_id'],
+        )
         self.assertEqual(body['provenance']['edits'][0]['fields'], ['spec.expected'])
 
         # 幂等保存（无实质变更）不追加空修改记录
         noop = client.put(
             f'/api/library/testpoints/{tp_id}/revisions/1',
-            headers={'X-Actor-Id': 'reviewer-2'},
+            headers=actors['reviewer_headers'],
             json={
                 'name': '手动用例',
                 'description': '初始说明',
@@ -195,11 +227,13 @@ class ProvenanceAndEditsTest(unittest.TestCase):
 
         frozen = client.post(
             f'/api/library/testpoints/{tp_id}/revisions/1/freeze',
-            headers={'X-Actor-Id': 'auditor-3'},
+            headers=actors['auditor_headers'],
         )
         self.assertEqual(frozen.status_code, 200, frozen.text)
         f_prov = frozen.json()['provenance']
-        self.assertEqual(f_prov['frozen_by'], 'auditor-3')
+        self.assertEqual(
+            f_prov['frozen_by'], actors['auditor']['user_id']
+        )
         self.assertIsNotNone(f_prov['frozen_at'])
 
     def test_agent_generation_ai_baseline_and_human_edit_flow(self) -> None:
@@ -207,7 +241,10 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         human_code = 'def test_order_create():\n    assert 201 == 201\n    assert "id" in {"id": 1}\n'
 
         llm = _ScriptedLLM([])
-        app, client, project_id, section_id, headers = self._create_client(llm=llm)
+        app, client, project_id, section_id, headers, actors = (
+            self._create_client(llm=llm)
+        )
+        owner_id = actors['owner']['user_id']
 
         # 第 1 轮：Agent 提出 add_testpoint
         llm._turns = [
@@ -243,7 +280,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
 
         session = app.state.context.agent.start_session(
             StartSession(
-                actor_id='actor-1',
+                actor_id=owner_id,
                 project_id=project_id,
                 prompt='请按 REQ-01 生成订单用例',
             )
@@ -257,7 +294,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         llm._turns = [LLMCompleted(text='已入库。', model='deepseek-chat-v3')]
         resolved = app.state.context.agent.resolve_operations(
             ResolveOperations(
-                actor_id='actor-1',
+                actor_id=owner_id,
                 session_id=session.session_id,
                 decisions=[
                     OperationDecision(operation_id=op_add.operation_id, action='approve')
@@ -277,7 +314,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         self.assertEqual(tree[0]['latest_revision_source'], 'ai')
 
         detail = client.get(f'/api/library/testpoints/{tp_id}/revisions/1').json()
-        self.assertEqual(detail['created_by'], 'actor-1')
+        self.assertEqual(detail['created_by'], owner_id)
         self.assertEqual(detail['provenance']['source'], 'ai')
         self.assertEqual(detail['provenance']['model'], 'deepseek-chat-v3')
         self.assertEqual(detail['provenance']['prompt_version'], SYSTEM_PROMPT_VERSION)
@@ -318,7 +355,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         ]
         session2 = app.state.context.agent.chat(
             Chat(
-                actor_id='actor-1',
+                actor_id=owner_id,
                 session_id=session.session_id,
                 prompt='请补充 pytest 代码',
             )
@@ -327,7 +364,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         llm._turns = [LLMCompleted(text='实现已写入。', model='deepseek-chat-v3')]
         app.state.context.agent.resolve_operations(
             ResolveOperations(
-                actor_id='actor-1',
+                actor_id=owner_id,
                 session_id=session.session_id,
                 decisions=[
                     OperationDecision(operation_id=op_impl.operation_id, action='approve')
@@ -348,7 +385,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         # 人工审改要素 + 改写代码
         edited = client.put(
             f'/api/library/testpoints/{tp_id}/revisions/1',
-            headers={'X-Actor-Id': 'qa-lead'},
+            headers=actors['qa_headers'],
             json={
                 'name': 'AI 生成创建订单',
                 'description': '验证合法订单创建与返回体校验',
@@ -378,7 +415,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         impl_human, files_human = _impl_payload(human_code)
         edited_code = client.put(
             f'/api/library/testpoints/{tp_id}/revisions/1/implementation',
-            headers={'X-Actor-Id': 'qa-lead'},
+            headers=actors['qa_headers'],
             json={'implementation': impl_human, 'files': files_human},
         )
         self.assertEqual(edited_code.status_code, 200, edited_code.text)
@@ -401,7 +438,10 @@ class ProvenanceAndEditsTest(unittest.TestCase):
     def test_manual_testpoint_with_ai_implementation_follows_plan_a(self) -> None:
         ai_code = 'def test_ai_assisted():\n    assert 1 == 1\n'
         llm = _ScriptedLLM([])
-        app, client, project_id, section_id, headers = self._create_client(llm=llm)
+        app, client, project_id, section_id, headers, actors = (
+            self._create_client(llm=llm)
+        )
+        owner_id = actors['owner']['user_id']
 
         created = client.post(
             f'/api/projects/{project_id}/library/testpoints',
@@ -442,7 +482,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         ]
         session = app.state.context.agent.start_session(
             StartSession(
-                actor_id='actor-1',
+                actor_id=owner_id,
                 project_id=project_id,
                 prompt='帮这个用例写 pytest 代码',
             )
@@ -451,7 +491,7 @@ class ProvenanceAndEditsTest(unittest.TestCase):
         llm._turns = [LLMCompleted(text='完成', model='claude-sonnet-4')]
         app.state.context.agent.resolve_operations(
             ResolveOperations(
-                actor_id='actor-1',
+                actor_id=owner_id,
                 session_id=session.session_id,
                 decisions=[
                     OperationDecision(operation_id=op_impl.operation_id, action='approve')

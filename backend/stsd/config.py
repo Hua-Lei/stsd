@@ -2,12 +2,33 @@
 应用配置与数据库连接的辅助函数。
 '''
 
+import logging
+import secrets
 import sqlite3
 
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
+
+logger = logging.getLogger(__name__)
+
+_ephemeral_auth_secret: str | None = None
+
+
+def _generate_auth_secret() -> str:
+    '''本地未配置密钥时生成一次进程级随机密钥。'''
+
+    global _ephemeral_auth_secret
+    if _ephemeral_auth_secret is None:
+        _ephemeral_auth_secret = secrets.token_urlsafe(32)
+    logger.warning(
+        'STSD_AUTH_SECRET is not set; using an ephemeral secret for '
+        'this process. Set it in production to keep tokens valid '
+        'across restarts.'
+    )
+    return _ephemeral_auth_secret
 
 
 class DbSettings(BaseSettings):
@@ -37,6 +58,19 @@ class ApiSettings(BaseSettings):
 
     api_host: str = '127.0.0.1'
     api_port: int = 8000
+
+
+class AuthSettings(BaseSettings):
+    '''平台令牌配置：STSD_AUTH_SECRET / STSD_AUTH_TTL_SECONDS。'''
+    model_config = SettingsConfigDict(env_prefix='STSD_')
+
+    auth_secret: str = Field(default_factory=_generate_auth_secret)
+    auth_ttl_seconds: int = 86400
+
+    @field_validator('auth_secret')
+    @classmethod
+    def _require_secret(cls, value: str) -> str:
+        return value if value.strip() else _generate_auth_secret()
 
 
 class ExecutionSettings(BaseSettings):

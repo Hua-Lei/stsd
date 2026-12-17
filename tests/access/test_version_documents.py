@@ -62,7 +62,16 @@ class VersionDocumentTest(unittest.TestCase):
             CreateProject(
                 actor_id=ACTOR,
                 project_name='Demo',
-                web_config={'base_url': 'https://example.test'},
+                web_config={
+                    'default_env_id': 'default',
+                    'environments': [
+                        {
+                            'id': 'default',
+                            'name': '默认环境',
+                            'base_url': 'https://example.test',
+                        }
+                    ],
+                },
             )
         )
         self.project_id = self.project.project_id

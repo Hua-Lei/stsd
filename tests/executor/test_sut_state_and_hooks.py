@@ -79,7 +79,19 @@ class FakeTestPointReader:
 class FakeBindingLookup:
     def __init__(self) -> None:
         self.configs: dict[str, dict[str, object]] = {
-            'project-1': {'base_url': 'http://example.test'}
+            'project-1': {
+                'default_env_id': 'default',
+                'environments': [
+                    {
+                        'id': 'default',
+                        'name': '默认环境',
+                        'base_url': 'http://example.test',
+                        'variables': {},
+                        'hooks': {},
+                        'allow_trial': True,
+                    }
+                ],
+            }
         }
 
     def get_web_config(
@@ -322,7 +334,9 @@ class ExecutorStateTest(unittest.TestCase):
             hooks['before_run'] = before
         if after is not None:
             hooks['after_run'] = after
-        config['hooks'] = hooks
+        environments = [dict(env) for env in config['environments']]  # type: ignore[union-attr]
+        environments[0]['hooks'] = hooks
+        config['environments'] = environments
         self.binding_lookup.configs['project-1'] = config
 
     def environments(self) -> list[dict[str, str]]:
@@ -364,8 +378,12 @@ class ExecutorStateTest(unittest.TestCase):
             'tp1', 1, inputs=('base_url', 'run_id', 'test_prefix')
         )
         config = dict(self.binding_lookup.configs['project-1'])
-        config['run_id'] = 'manual-run'
-        config['test_prefix'] = 'manual-prefix'
+        environments = [dict(env) for env in config['environments']]  # type: ignore[union-attr]
+        environments[0]['variables'] = {
+            'run_id': 'manual-run',
+            'test_prefix': 'manual-prefix',
+        }
+        config['environments'] = environments
         self.binding_lookup.configs['project-1'] = config
 
         entry = self.executor.exec_task('actor-1', 'task-1')

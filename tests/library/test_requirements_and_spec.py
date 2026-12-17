@@ -19,6 +19,7 @@ from stsd.config import get_engine
 from stsd.library.adapters import orm as library_orm
 from stsd.library.adapters.files import LocalFileStore
 from stsd.shared.implementation import package_from_files
+from tests.auth_helpers import register_and_login
 
 
 def _pytest_impl_payload() -> tuple[dict, dict[str, str]]:
@@ -56,7 +57,10 @@ class RequirementsAndSpecApiTest(unittest.TestCase):
         )
         self.client = TestClient(self.app)
         self.client.__enter__()
-        self.headers = {'X-Actor-Id': 'actor-1'}
+        self.headers, self.user = register_and_login(
+            self.client, 'Alice', 'alice@example.com'
+        )
+        self.client.headers.update(self.headers)
 
         project = self.client.post(
             '/api/projects',

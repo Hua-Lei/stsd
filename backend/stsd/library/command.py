@@ -93,6 +93,13 @@ class AuditAndFreeze:
 # 读请求
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
+class GetNodeProject:
+    '''读取节点所属项目；只用于入口层解析资源权限。'''
+
+    node_id: str
+
+
+@dataclass(frozen=True)
 class GetSectionTree:
     project_id: str
     section_id: str | None = None

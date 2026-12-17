@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query
 
-from stsd.api.deps import ActorDep, ContextDep
+from stsd.api.deps import ContextDep, ProjectMemberDep
 from stsd.api.schemas import (
     ERROR_RESPONSES,
     AddVerificationRequest,
@@ -49,7 +49,7 @@ def create_analysis(
     project_id: str,
     payload: CreateAnalysisRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> AnalysisView:
     return context.task.analysis.create_analysis(
         CreateAnalysis(
@@ -75,6 +75,7 @@ def create_analysis(
 def list_analyses(
     project_id: str,
     context: ContextDep,
+    actor: ProjectMemberDep,
     run_id: str | None = Query(default=None),
     task_id: str | None = Query(default=None),
     category: str | None = Query(default=None),
@@ -100,7 +101,7 @@ def assist_analysis(
     project_id: str,
     payload: AssistAnalysisRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> AnalysisAssistView:
     return context.task.analysis.assist_analysis(
         AssistAnalysis(
@@ -117,7 +118,10 @@ def assist_analysis(
     '/projects/{project_id}/analyses/{analysis_id}'
 )
 def get_analysis(
-    project_id: str, analysis_id: str, context: ContextDep
+    project_id: str,
+    analysis_id: str,
+    context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> AnalysisView:
     return context.task.analysis.get_analysis(
         GetAnalysis(project_id=project_id, analysis_id=analysis_id)
@@ -132,7 +136,7 @@ def update_analysis(
     analysis_id: str,
     payload: UpdateAnalysisRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> AnalysisView:
     return context.task.analysis.update_analysis(
         UpdateAnalysis(
@@ -159,7 +163,7 @@ def confirm_analysis(
     project_id: str,
     analysis_id: str,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> AnalysisView:
     return context.task.analysis.confirm_analysis(
         ConfirmAnalysis(
@@ -179,7 +183,7 @@ def add_regression_verification(
     analysis_id: str,
     payload: AddVerificationRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> AnalysisView:
     return context.task.analysis.add_regression_verification(
         AddRegressionVerification(
@@ -199,7 +203,7 @@ def reopen_analysis(
     project_id: str,
     analysis_id: str,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> AnalysisView:
     return context.task.analysis.reopen_analysis(
         ReopenAnalysis(
@@ -217,7 +221,7 @@ def export_analysis(
     project_id: str,
     analysis_id: str,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ExportResultView:
     return context.task.analysis.export_analysis(
         ExportAnalysis(
@@ -232,7 +236,10 @@ def export_analysis(
     '/projects/{project_id}/analyses/{analysis_id}/report'
 )
 def get_defect_report(
-    project_id: str, analysis_id: str, context: ContextDep
+    project_id: str,
+    analysis_id: str,
+    context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> DefectReportView:
     return context.task.analysis.get_defect_report(
         GetDefectReport(
@@ -245,7 +252,10 @@ def get_defect_report(
     '/projects/{project_id}/runs/{run_id}/analysis-report/status'
 )
 def get_run_report_status(
-    project_id: str, run_id: str, context: ContextDep
+    project_id: str,
+    run_id: str,
+    context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> RunReportStatusView:
     return context.task.analysis.get_run_report_status(
         GetRunReportStatus(project_id=project_id, run_id=run_id)
@@ -256,7 +266,10 @@ def get_run_report_status(
     '/projects/{project_id}/runs/{run_id}/analysis-report'
 )
 def get_run_report(
-    project_id: str, run_id: str, context: ContextDep
+    project_id: str,
+    run_id: str,
+    context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> RunReportView:
     return context.task.analysis.get_run_report(
         GetRunReport(project_id=project_id, run_id=run_id)
@@ -270,7 +283,7 @@ def generate_run_report(
     project_id: str,
     run_id: str,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> RunReportView:
     return context.task.analysis.generate_run_report(
         GenerateRunReport(

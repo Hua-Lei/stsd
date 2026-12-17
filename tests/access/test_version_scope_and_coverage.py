@@ -52,6 +52,7 @@ from stsd.task.analysis import (
     build_analysis_app,
 )
 from stsd.task.analysis.adapters import orm as analysis_orm
+from tests.auth_helpers import register_and_login
 
 ACTOR = 'actor-1'
 
@@ -240,7 +241,7 @@ class VersionScopeHttpAndCoverageTest(unittest.TestCase):
         )
         self.client = TestClient(self.app)
         self.client.__enter__()
-        self.headers = {'X-Actor-Id': ACTOR}
+        self.headers, _ = register_and_login(self.client)
 
         project = self.client.post(
             '/api/projects',
@@ -312,7 +313,8 @@ class VersionScopeHttpAndCoverageTest(unittest.TestCase):
 
         # 未冻结前覆盖率应为 0 / 2
         cov0 = self.client.get(
-            f'/api/projects/{self.project_id}/versions/v1.0/coverage'
+            f'/api/projects/{self.project_id}/versions/v1.0/coverage',
+            headers=self.headers,
         ).json()
         self.assertEqual(cov0['covered_count'], 0)
         self.assertEqual(cov0['total_count'], 2)
@@ -332,7 +334,8 @@ class VersionScopeHttpAndCoverageTest(unittest.TestCase):
             headers=self.headers,
         )
         cov1 = self.client.get(
-            f'/api/projects/{self.project_id}/versions/v1.0/coverage'
+            f'/api/projects/{self.project_id}/versions/v1.0/coverage',
+            headers=self.headers,
         ).json()
         self.assertEqual(cov1['covered_count'], 1)
         self.assertEqual(cov1['total_count'], 2)
@@ -356,7 +359,8 @@ class VersionScopeHttpAndCoverageTest(unittest.TestCase):
         )
         self.assertEqual(put_resp.status_code, 200, put_resp.text)
         cov2 = self.client.get(
-            f'/api/projects/{self.project_id}/versions/v1.0/coverage'
+            f'/api/projects/{self.project_id}/versions/v1.0/coverage',
+            headers=self.headers,
         ).json()
         self.assertEqual(cov2['total_count'], 0)
         self.assertIsNone(cov2['coverage_rate'])

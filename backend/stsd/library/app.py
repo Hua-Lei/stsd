@@ -22,6 +22,7 @@ from stsd.library.command import (
     CreateSection,
     DeleteNode,
     GetImplementationFiles,
+    GetNodeProject,
     GetSectionTree,
     GetTestPointDetail,
     GetTestPointLatestRevision,
@@ -37,6 +38,7 @@ from stsd.library.service_layer.service import (
     create_section,
     delete_node,
     get_implementation_files,
+    get_node_project,
     get_section_tree,
     get_testpoint_detail,
     get_testpoint_latest_revision,
@@ -83,6 +85,7 @@ class LibraryApp:
     get_implementation_files: Callable[
         [GetImplementationFiles], dict[str, str]
     ]
+    get_node_project: Callable[[GetNodeProject], str]
 
 
 def build_library_app(
@@ -139,4 +142,5 @@ def build_library_app(
         get_testpoint_latest_revision=bind(get_testpoint_latest_revision),
         list_testpoint_revisions=bind(list_testpoint_revisions),
         get_implementation_files=bind(get_implementation_files),
+        get_node_project=bind(get_node_project),
     )

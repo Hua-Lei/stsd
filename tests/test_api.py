@@ -22,6 +22,7 @@ from stsd.shared.implementation import (
     PytestImplementation,
     package_from_files,
 )
+from tests.auth_helpers import register_and_login
 
 
 class ApiTest(unittest.TestCase):
@@ -44,20 +45,26 @@ class ApiTest(unittest.TestCase):
         )
         self.client = TestClient(self.app)
         self.client.__enter__()
-        self.headers = {'X-Actor-Id': 'actor-1'}
-
-        user = self.client.post(
-            '/api/users',
-            headers=self.headers,
-            json={'name': 'Alice', 'password': 'pw-1', 'email': 'alice@example.com'},
-        ).json()
+        self.headers, user = register_and_login(
+            self.client, 'Alice', 'alice@example.com'
+        )
+        self.client.headers.update(self.headers)
         self.user_id = user['user_id']
         project = self.client.post(
             '/api/projects',
             headers=self.headers,
             json={
                 'name': 'Demo',
-                'web_config': {'base_url': 'http://example.test'},
+                'web_config': {
+                    'default_env_id': 'default',
+                    'environments': [
+                        {
+                            'id': 'default',
+                            'name': '默认环境',
+                            'base_url': 'http://example.test',
+                        }
+                    ],
+                },
             },
         ).json()
         self.project_id = project['project_id']
@@ -173,7 +180,15 @@ class ApiTest(unittest.TestCase):
     def test_actor_and_validation_errors(self) -> None:
         no_actor = self.client.post('/api/users', json={'name': 'NoActor'})
         self.assertEqual(no_actor.status_code, 422)
-        self.assertEqual(no_actor.json()['error']['code'], 'ACTOR_REQUIRED')
+        self.assertEqual(
+            no_actor.json()['error']['code'], 'INVALID_ARGUMENT'
+        )
+        no_auth = self.client.get(
+            f'/api/projects/{self.project_id}',
+            headers={'Authorization': ''},
+        )
+        self.assertEqual(no_auth.status_code, 401)
+        self.assertEqual(no_auth.json()['error']['code'], 'UNAUTHORIZED')
 
         bad_body = self.client.post(
             '/api/projects', headers=self.headers, json={'name': ''}
@@ -185,7 +200,6 @@ class ApiTest(unittest.TestCase):
 
         extra_field = self.client.post(
             '/api/users',
-            headers=self.headers,
             json={'name': 'Alice', 'typo': True},
         )
         self.assertEqual(extra_field.status_code, 422)
@@ -213,7 +227,10 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(version.json()['docs'][0]['kind'], 'requirements')
 
         projects = self.client.get(f'/api/users/{self.user_id}/projects')
-        self.assertEqual(projects.json(), [])
+        self.assertEqual(
+            [item['project_id'] for item in projects.json()],
+            [self.project_id],
+        )
 
         added = self.client.post(
             f'/api/projects/{self.project_id}/members',

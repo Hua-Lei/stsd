@@ -1,4 +1,5 @@
 import { request, type RequestOptions } from '../../api/http'
+import type { AuthResponse } from './session'
 
 export interface ProjectMemberView {
   project_id: string
@@ -145,18 +146,15 @@ export interface VersionCoverageView {
   exclusion_count: number
 }
 
-const AUTH_ACTOR_ID = 'web-console'
-
 export function registerUser(
   name: string,
   email: string,
   password: string,
   options: RequestOptions = {},
-): Promise<UserView> {
-  return request<UserView>('/users', {
+): Promise<AuthResponse> {
+  return request<AuthResponse>('/users', {
     ...options,
     method: 'POST',
-    actorId: AUTH_ACTOR_ID,
     body: { name, email, password },
   })
 }
@@ -165,11 +163,18 @@ export function loginUser(
   email: string,
   password: string,
   options: RequestOptions = {},
-): Promise<UserView> {
-  return request<UserView>('/users/login', {
+): Promise<AuthResponse> {
+  return request<AuthResponse>('/users/login', {
     ...options,
     method: 'POST',
     body: { email, password },
+  })
+}
+
+export function getCurrentUser(options: RequestOptions = {}): Promise<UserView> {
+  return request<UserView>('/auth/me', {
+    ...options,
+    method: 'GET',
   })
 }
 

@@ -1,5 +1,8 @@
+import { getAccessToken, handleUnauthorized } from '../features/access/session'
+
 export interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown
+  /** 身份由 Authorization 令牌决定；仅为兼容既有调用点保留。 */
   actorId?: string
 }
 export class ApiError extends Error {
@@ -25,7 +28,9 @@ export async function request<T = unknown>(
 ): Promise<T> {
   const requestHeaders = new Headers(headers)
   if (body !== undefined) requestHeaders.set('Content-Type', 'application/json')
-  if (actorId) requestHeaders.set('X-Actor-Id', actorId)
+  void actorId
+  const token = getAccessToken()
+  if (token) requestHeaders.set('Authorization', `Bearer ${token}`)
   let response: Response, content: string
   try {
     response = await fetch(`/api${path}`, {
@@ -59,6 +64,7 @@ export async function request<T = unknown>(
       data && typeof data === 'object' && 'error' in data
         ? (data as { error?: { message?: string; code?: string } }).error
         : undefined
+    if (response.status === 401 && detail?.code !== 'INVALID_CREDENTIALS') handleUnauthorized()
     throw new ApiError(detail?.message || `请求失败（HTTP ${response.status}）`, {
       status: response.status,
       code: detail?.code || `HTTP_${response.status}`,

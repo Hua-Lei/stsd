@@ -41,6 +41,13 @@ _SENSITIVE_PARTS = (
 )
 
 _ENV_ID_PATTERN = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+_AUTH_ROLE_PATTERN = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
+_AUTH_KINDS = frozenset({'bearer', 'api_key', 'http_login'})
+_AUTH_LOGIN_METHODS = frozenset({'POST', 'PUT', 'GET'})
+_AUTH_EXTRACT_MODES = frozenset({'json', 'cookie'})
+_DEFAULT_AUTH_TIMEOUT = 15.0
+_MAX_AUTH_TIMEOUT = 60.0
+_UNSET = object()
 
 
 class InvalidEnvironmentConfig(ValueError):
@@ -110,6 +117,227 @@ def _normalize_secret_mapping(
                 'a masked placeholder'
             )
     return MappingProxyType(normalized)
+
+
+def _merge_secret_mapping(
+    incoming: Mapping[str, str],
+    old: Mapping[str, str] | None,
+) -> dict[str, str]:
+    previous = old if isinstance(old, Mapping) else {}
+    merged: dict[str, str] = {}
+    for key, value in incoming.items():
+        if is_masked_value(value):
+            old_value = previous.get(key)
+            if isinstance(old_value, str):
+                merged[key] = old_value
+        else:
+            merged[key] = value
+    return merged
+
+
+def _freeze_body_scalar(value: object) -> object:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise InvalidEnvironmentConfig(
+        'auth profile body must contain JSON values'
+    )
+
+
+def _normalize_body_value(value: object) -> object:
+    if isinstance(value, Mapping):
+        normalized: dict[str, object] = {}
+        for key, item in value.items():
+            if not isinstance(key, str) or not key:
+                raise InvalidEnvironmentConfig(
+                    'auth profile body keys must be non-empty strings'
+                )
+            if is_sensitive_name(key):
+                if item is None or is_masked_value(item):
+                    normalized[key] = REDACTED
+                elif isinstance(item, Mapping):
+                    normalized[key] = _normalize_body_value(item)
+                elif isinstance(item, (list, tuple)):
+                    normalized[key] = tuple(
+                        _normalize_body_value(part) for part in item
+                    )
+                else:
+                    normalized[key] = _freeze_body_scalar(item)
+            else:
+                normalized[key] = _normalize_body_value(item)
+        return MappingProxyType(normalized)
+    if isinstance(value, (list, tuple)):
+        return tuple(_normalize_body_value(item) for item in value)
+    return _freeze_body_scalar(value)
+
+
+def _thaw_body_value(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {
+            key: _thaw_body_value(item) for key, item in value.items()
+        }
+    if isinstance(value, tuple):
+        return [_thaw_body_value(item) for item in value]
+    return value
+
+
+def _mask_body_scalar(value: object) -> object:
+    if isinstance(value, Mapping):
+        return _mask_body_value(value)
+    if isinstance(value, tuple):
+        return [_mask_body_scalar(item) for item in value]
+    return masked_value(value if isinstance(value, str) else str(value))
+
+
+def _mask_body_value(value: object) -> object:
+    if isinstance(value, Mapping):
+        masked: dict[str, object] = {}
+        for key, item in value.items():
+            if is_sensitive_name(key):
+                masked[key] = _mask_body_scalar(item)
+            else:
+                masked[key] = _mask_body_value(item)
+        return masked
+    if isinstance(value, tuple):
+        return [_mask_body_value(item) for item in value]
+    return value
+
+
+def _merge_body_value(
+    incoming: object, old: object
+) -> object:
+    if isinstance(incoming, Mapping):
+        previous = old if isinstance(old, Mapping) else {}
+        merged: dict[str, object] = {}
+        for key, value in incoming.items():
+            if is_sensitive_name(key):
+                if value is None or is_masked_value(value):
+                    if key in previous:
+                        merged[key] = previous[key]
+                else:
+                    merged[key] = _merge_body_value(
+                        value, previous.get(key)
+                    )
+            elif isinstance(value, Mapping):
+                merged[key] = _merge_body_value(
+                    value, previous.get(key)
+                )
+            elif isinstance(value, tuple):
+                merged[key] = _merge_body_sequence(
+                    value, previous.get(key)
+                )
+            else:
+                merged[key] = value
+        return MappingProxyType(merged)
+    if isinstance(incoming, tuple):
+        return _merge_body_sequence(incoming, old)
+    return incoming
+
+
+def _merge_body_sequence(
+    incoming: tuple[object, ...], old: object
+) -> tuple[object, ...]:
+    previous = old if isinstance(old, tuple) else ()
+    merged: list[object] = []
+    for index, item in enumerate(incoming):
+        old_item = previous[index] if index < len(previous) else None
+        merged.append(_merge_body_value(item, old_item))
+    return tuple(merged)
+
+
+def _normalize_auth_login_url(value: object, *, required: bool) -> str:
+    if value is None:
+        value = ''
+    if not isinstance(value, str):
+        raise InvalidEnvironmentConfig(
+            'auth profile login_url must be a string'
+        )
+    text = value.strip()
+    if not text:
+        if required:
+            raise InvalidEnvironmentConfig(
+                'auth profile login_url is required'
+            )
+        return ''
+    if any(char.isspace() for char in text):
+        raise InvalidEnvironmentConfig(
+            'auth profile login_url must not contain whitespace'
+        )
+    if text.startswith('/'):
+        return text
+    parsed = urlsplit(text)
+    if parsed.scheme.lower() not in ('http', 'https') or not parsed.netloc:
+        raise InvalidEnvironmentConfig(
+            'auth profile login_url must be a relative path starting with / '
+            'or an absolute http(s) URL'
+        )
+    return text
+
+
+def _normalize_auth_method(value: object) -> str:
+    if not isinstance(value, str):
+        raise InvalidEnvironmentConfig(
+            'auth profile method must be one of GET, POST, PUT'
+        )
+    method = value.strip().upper()
+    if method not in _AUTH_LOGIN_METHODS:
+        raise InvalidEnvironmentConfig(
+            'auth profile method must be one of GET, POST, PUT'
+        )
+    return method
+
+
+def _normalize_auth_extract_mode(value: object) -> str:
+    if not isinstance(value, str):
+        raise InvalidEnvironmentConfig(
+            "auth profile extract_mode must be 'json' or 'cookie'"
+        )
+    mode = value.strip().lower()
+    if mode not in _AUTH_EXTRACT_MODES:
+        raise InvalidEnvironmentConfig(
+            "auth profile extract_mode must be 'json' or 'cookie'"
+        )
+    return mode
+
+
+def _normalize_auth_token_path(value: object) -> str:
+    if value is None:
+        value = ''
+    if not isinstance(value, str):
+        raise InvalidEnvironmentConfig(
+            'auth profile token_path must be a string'
+        )
+    return value.strip()
+
+
+def _normalize_auth_cookie_name(value: object) -> str:
+    if value is None:
+        value = ''
+    if not isinstance(value, str):
+        raise InvalidEnvironmentConfig(
+            'auth profile cookie_name must be a string'
+        )
+    return value.strip()
+
+
+def _validate_token_path(path: str) -> None:
+    if not path:
+        return
+    parts = path.split('.')
+    if any(not part or part.strip() != part for part in parts):
+        raise InvalidEnvironmentConfig(
+            'auth profile token_path must be a dot-separated path'
+        )
+
+
+def _validate_cookie_name(name: str) -> None:
+    if not name:
+        return
+    if name == '*':
+        return
+    if any(char.isspace() or char in ';=' for char in name):
+        raise InvalidEnvironmentConfig(
+            'auth profile cookie_name is invalid'
+        )
 
 
 def _normalize_hook_url(value: object) -> str:
@@ -313,6 +541,263 @@ class EnvironmentHooks:
 
 
 @dataclass(frozen=True)
+class AuthProfileConfig:
+    '''被测应用的一种角色鉴权配置。'''
+
+    kind: str
+    header_name: str = _UNSET  # type: ignore[assignment]
+    header_prefix: str = _UNSET  # type: ignore[assignment]
+    token: str = ''
+    login_url: str = ''
+    method: str = 'POST'
+    headers: Mapping[str, str] = field(default_factory=dict)
+    body: Mapping[str, Any] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    extract_mode: str = 'json'
+    token_path: str = ''
+    cookie_name: str = ''
+    timeout_seconds: float = _DEFAULT_AUTH_TIMEOUT
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, str):
+            raise InvalidEnvironmentConfig(
+                "auth profile kind must be 'bearer', 'api_key' or 'http_login'"
+            )
+        kind = self.kind.strip().lower()
+        if kind not in _AUTH_KINDS:
+            raise InvalidEnvironmentConfig(
+                "auth profile kind must be 'bearer', 'api_key' or 'http_login'"
+            )
+        object.__setattr__(self, 'kind', kind)
+        extract_mode = _normalize_auth_extract_mode(self.extract_mode)
+        object.__setattr__(self, 'extract_mode', extract_mode)
+        object.__setattr__(
+            self, 'method', _normalize_auth_method(self.method)
+        )
+
+        header_name = self.header_name
+        if header_name is _UNSET or header_name is None:
+            header_name = (
+                'X-API-Key' if kind == 'api_key' else 'Authorization'
+            )
+        elif (
+            not isinstance(header_name, str)
+            or not header_name.strip()
+            or any(char.isspace() for char in header_name.strip())
+        ):
+            raise InvalidEnvironmentConfig(
+                'auth profile header_name must be a non-empty header name'
+            )
+        else:
+            header_name = header_name.strip()
+        if kind == 'http_login' and extract_mode == 'cookie':
+            header_name = 'Cookie'
+
+        header_prefix = self.header_prefix
+        if header_prefix is _UNSET or header_prefix is None:
+            header_prefix = (
+                ''
+                if kind == 'api_key'
+                or (kind == 'http_login' and extract_mode == 'cookie')
+                else 'Bearer '
+            )
+        elif not isinstance(header_prefix, str):
+            raise InvalidEnvironmentConfig(
+                'auth profile header_prefix must be a string'
+            )
+        if kind == 'http_login' and extract_mode == 'cookie':
+            header_prefix = ''
+        object.__setattr__(self, 'header_name', header_name)
+        object.__setattr__(self, 'header_prefix', header_prefix)
+
+        token = self.token
+        if token is None or is_masked_value(token):
+            token = REDACTED
+        if not isinstance(token, str):
+            raise InvalidEnvironmentConfig(
+                'auth profile token must be a string'
+            )
+        if kind in ('bearer', 'api_key') and not token.strip():
+            raise InvalidEnvironmentConfig(
+                'auth profile token is required'
+            )
+        object.__setattr__(self, 'token', token)
+
+        login_url = _normalize_auth_login_url(
+            self.login_url, required=kind == 'http_login'
+        )
+        object.__setattr__(self, 'login_url', login_url)
+
+        if self.headers is None:
+            headers: Mapping[str, str] = {}
+        elif not isinstance(self.headers, Mapping):
+            raise InvalidEnvironmentConfig(
+                'auth profile headers must be a mapping'
+            )
+        else:
+            headers = self.headers
+        object.__setattr__(
+            self,
+            'headers',
+            _normalize_secret_mapping(headers, 'auth profile headers'),
+        )
+
+        if self.body is None:
+            body: object = {}
+        else:
+            if not isinstance(self.body, Mapping):
+                raise InvalidEnvironmentConfig(
+                    'auth profile body must be a mapping'
+                )
+            body = self.body
+        object.__setattr__(self, 'body', _normalize_body_value(body))
+
+        token_path = _normalize_auth_token_path(self.token_path)
+        _validate_token_path(token_path)
+        if kind == 'http_login' and extract_mode == 'json' and not token_path:
+            raise InvalidEnvironmentConfig(
+                'auth profile token_path is required for json extract_mode'
+            )
+        object.__setattr__(self, 'token_path', token_path)
+
+        cookie_name = _normalize_auth_cookie_name(self.cookie_name)
+        _validate_cookie_name(cookie_name)
+        if (
+            kind == 'http_login'
+            and extract_mode == 'cookie'
+            and not cookie_name
+        ):
+            raise InvalidEnvironmentConfig(
+                'auth profile cookie_name is required for cookie extract_mode'
+            )
+        object.__setattr__(self, 'cookie_name', cookie_name)
+
+        timeout = self.timeout_seconds
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
+            or timeout <= 0
+        ):
+            raise InvalidEnvironmentConfig(
+                'auth profile timeout_seconds must be a positive number'
+            )
+        object.__setattr__(
+            self, 'timeout_seconds', min(float(timeout), _MAX_AUTH_TIMEOUT)
+        )
+
+    @classmethod
+    def from_dict(cls, raw: object) -> AuthProfileConfig:
+        if isinstance(raw, cls):
+            return raw
+        if not isinstance(raw, Mapping):
+            raise InvalidEnvironmentConfig(
+                'auth profile must be a mapping'
+            )
+        header_name = raw.get('header_name', _UNSET)
+        if header_name is None:
+            header_name = _UNSET
+        header_prefix = raw.get('header_prefix', _UNSET)
+        if header_prefix is None:
+            header_prefix = _UNSET
+        headers = raw.get('headers', {})
+        if headers is None:
+            headers = {}
+        body = raw.get('body', {})
+        if body is None:
+            body = {}
+        return cls(
+            kind=raw.get('kind'),  # type: ignore[arg-type]
+            header_name=header_name,  # type: ignore[arg-type]
+            header_prefix=header_prefix,  # type: ignore[arg-type]
+            token=raw.get('token', ''),  # type: ignore[arg-type]
+            login_url=raw.get('login_url', ''),  # type: ignore[arg-type]
+            method=raw.get('method', 'POST'),  # type: ignore[arg-type]
+            headers=headers,  # type: ignore[arg-type]
+            body=body,  # type: ignore[arg-type]
+            extract_mode=raw.get('extract_mode', 'json'),  # type: ignore[arg-type]
+            token_path=raw.get('token_path', ''),  # type: ignore[arg-type]
+            cookie_name=raw.get('cookie_name', ''),  # type: ignore[arg-type]
+            timeout_seconds=raw.get('timeout_seconds', _DEFAULT_AUTH_TIMEOUT),  # type: ignore[arg-type]
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'kind': self.kind,
+            'header_name': self.header_name,
+            'header_prefix': self.header_prefix,
+            'token': self.token,
+            'login_url': self.login_url,
+            'method': self.method,
+            'headers': dict(self.headers),
+            'body': _thaw_body_value(self.body),
+            'extract_mode': self.extract_mode,
+            'token_path': self.token_path,
+            'cookie_name': self.cookie_name,
+            'timeout_seconds': self.timeout_seconds,
+        }
+
+    def masked_dict(self) -> dict[str, Any]:
+        return {
+            'kind': self.kind,
+            'header_name': self.header_name,
+            'header_prefix': self.header_prefix,
+            'token': masked_value(self.token),
+            'login_url': self.login_url,
+            'method': self.method,
+            'headers': {
+                key: (
+                    masked_value(value)
+                    if is_sensitive_name(key)
+                    else value
+                )
+                for key, value in self.headers.items()
+            },
+            'body': _mask_body_value(self.body),
+            'extract_mode': self.extract_mode,
+            'token_path': self.token_path,
+            'cookie_name': self.cookie_name,
+            'timeout_seconds': self.timeout_seconds,
+        }
+
+    def merge_secrets(self, old: AuthProfileConfig | None) -> AuthProfileConfig:
+        previous = old if isinstance(old, AuthProfileConfig) else None
+        token = self.token
+        if is_masked_value(token):
+            if (
+                previous is not None
+                and previous.token
+                and not is_masked_value(previous.token)
+            ):
+                token = previous.token
+            else:
+                raise InvalidEnvironmentConfig(
+                    'auth profile token is required'
+                )
+        headers = _merge_secret_mapping(
+            self.headers, previous.headers if previous else None
+        )
+        body = _merge_body_value(
+            self.body, previous.body if previous else None
+        )
+        return AuthProfileConfig(
+            kind=self.kind,
+            header_name=self.header_name,
+            header_prefix=self.header_prefix,
+            token=token,
+            login_url=self.login_url,
+            method=self.method,
+            headers=headers,
+            body=body,  # type: ignore[arg-type]
+            extract_mode=self.extract_mode,
+            token_path=self.token_path,
+            cookie_name=self.cookie_name,
+            timeout_seconds=self.timeout_seconds,
+        )
+
+
+@dataclass(frozen=True)
 class EnvironmentConfig:
     '''单条项目环境配置。'''
 
@@ -323,6 +808,9 @@ class EnvironmentConfig:
     variables: Mapping[str, str] = field(default_factory=dict)
     hooks: EnvironmentHooks = field(default_factory=EnvironmentHooks)
     allow_trial: bool = True
+    auth_profiles: Mapping[str, AuthProfileConfig] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not valid_env_id(self.id):
@@ -354,6 +842,34 @@ class EnvironmentConfig:
             raise InvalidEnvironmentConfig(
                 'environment allow_trial must be a boolean'
             )
+        raw_profiles = self.auth_profiles
+        if raw_profiles is None:
+            raw_profiles = {}
+        if not isinstance(raw_profiles, Mapping):
+            raise InvalidEnvironmentConfig(
+                'environment auth_profiles must be a mapping'
+            )
+        profiles: dict[str, AuthProfileConfig] = {}
+        for role, profile in raw_profiles.items():
+            if not isinstance(role, str) or not _AUTH_ROLE_PATTERN.fullmatch(
+                role
+            ):
+                raise InvalidEnvironmentConfig(
+                    'auth profile role name must match '
+                    '^[a-z][a-z0-9_]{0,31}$'
+                )
+            if isinstance(profile, AuthProfileConfig):
+                normalized = profile
+            elif isinstance(profile, Mapping):
+                normalized = AuthProfileConfig.from_dict(profile)
+            else:
+                raise InvalidEnvironmentConfig(
+                    f'auth profile {role!r} must be an AuthProfileConfig'
+                )
+            profiles[role] = normalized
+        object.__setattr__(
+            self, 'auth_profiles', MappingProxyType(profiles)
+        )
 
     @classmethod
     def from_dict(
@@ -388,6 +904,13 @@ class EnvironmentConfig:
         hooks = raw.get('hooks', {})
         if hooks is None:
             hooks = {}
+        auth_profiles = raw.get('auth_profiles', {})
+        if auth_profiles is None:
+            auth_profiles = {}
+        if not isinstance(auth_profiles, Mapping):
+            raise InvalidEnvironmentConfig(
+                'environment auth_profiles must be a mapping'
+            )
         allow_trial = raw.get('allow_trial', True)
         return cls(
             id=raw_id,
@@ -397,6 +920,7 @@ class EnvironmentConfig:
             variables=variables,  # type: ignore[arg-type]
             hooks=EnvironmentHooks.from_dict(hooks),
             allow_trial=allow_trial,  # type: ignore[arg-type]
+            auth_profiles=auth_profiles,  # type: ignore[arg-type]
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -408,6 +932,10 @@ class EnvironmentConfig:
             'variables': dict(self.variables),
             'hooks': self.hooks.to_dict(),
             'allow_trial': self.allow_trial,
+            'auth_profiles': {
+                role: profile.to_dict()
+                for role, profile in self.auth_profiles.items()
+            },
         }
 
     def masked_dict(self) -> dict[str, Any]:
@@ -426,6 +954,10 @@ class EnvironmentConfig:
             },
             'hooks': self.hooks.masked_dict(),
             'allow_trial': self.allow_trial,
+            'auth_profiles': {
+                role: profile.masked_dict()
+                for role, profile in self.auth_profiles.items()
+            },
         }
 
     def merge_secrets(self, old: EnvironmentConfig | None) -> EnvironmentConfig:
@@ -439,6 +971,13 @@ class EnvironmentConfig:
             else:
                 variables[key] = value
         old_hooks = old.hooks if isinstance(old, EnvironmentConfig) else None
+        old_profiles = (
+            old.auth_profiles if isinstance(old, EnvironmentConfig) else {}
+        )
+        profiles = {
+            role: profile.merge_secrets(old_profiles.get(role))
+            for role, profile in self.auth_profiles.items()
+        }
         return EnvironmentConfig(
             id=self.id,
             name=self.name,
@@ -447,6 +986,7 @@ class EnvironmentConfig:
             variables=variables,
             hooks=self.hooks.merge_secrets(old_hooks),
             allow_trial=self.allow_trial,
+            auth_profiles=profiles,
         )
 
     def resolve_bindings(self, names: Sequence[str]) -> dict[str, str]:

@@ -7,6 +7,7 @@ import unittest
 
 from stsd.shared.env_config import (
     REDACTED,
+    AuthProfileConfig,
     EnvironmentConfig,
     HookConfig,
     InvalidEnvironmentConfig,
@@ -353,3 +354,311 @@ class ProjectEnvironmentsTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AuthProfileConfigTest(unittest.TestCase):
+    def test_defaults_follow_kind(self) -> None:
+        bearer = AuthProfileConfig.from_dict(
+            {'kind': 'bearer', 'token': 'bearer-token'}
+        )
+        self.assertEqual(bearer.header_name, 'Authorization')
+        self.assertEqual(bearer.header_prefix, 'Bearer ')
+        api_key = AuthProfileConfig.from_dict(
+            {'kind': 'api_key', 'token': 'api-key-token'}
+        )
+        self.assertEqual(api_key.header_name, 'X-API-Key')
+        self.assertEqual(api_key.header_prefix, '')
+        login = AuthProfileConfig.from_dict(
+            {
+                'kind': 'http_login',
+                'login_url': '/auth/login',
+                'token_path': 'data.access_token',
+            }
+        )
+        self.assertEqual(login.header_name, 'Authorization')
+        self.assertEqual(login.header_prefix, 'Bearer ')
+        self.assertEqual(login.method, 'POST')
+        self.assertEqual(login.extract_mode, 'json')
+        cookie_login = AuthProfileConfig.from_dict(
+            {
+                'kind': 'http_login',
+                'login_url': 'https://example.test/login',
+                'extract_mode': 'cookie',
+                'cookie_name': 'session',
+                'method': 'get',
+            }
+        )
+        self.assertEqual(cookie_login.header_name, 'Cookie')
+        self.assertEqual(cookie_login.header_prefix, '')
+        self.assertEqual(cookie_login.method, 'GET')
+        self.assertEqual(cookie_login.timeout_seconds, 15.0)
+
+    def test_caps_timeout_at_60_seconds(self) -> None:
+        profile = AuthProfileConfig(
+            kind='bearer', token='token-1', timeout_seconds=999
+        )
+        self.assertEqual(profile.timeout_seconds, 60.0)
+
+    def test_rejects_invalid_profiles(self) -> None:
+        invalid = [
+            {'kind': 'unknown'},
+            {'kind': 'bearer'},
+            {'kind': 'bearer', 'token': '   '},
+            {'kind': 'api_key'},
+            {'kind': 'http_login', 'token_path': 'data.token'},
+            {
+                'kind': 'http_login',
+                'login_url': 'login',
+                'token_path': 'data.token',
+            },
+            {
+                'kind': 'http_login',
+                'login_url': 'ftp://example.test/login',
+                'token_path': 'data.token',
+            },
+            {
+                'kind': 'http_login',
+                'login_url': '/login',
+                'method': 'PATCH',
+                'token_path': 'data.token',
+            },
+            {
+                'kind': 'http_login',
+                'login_url': '/login',
+                'extract_mode': 'json',
+            },
+            {
+                'kind': 'http_login',
+                'login_url': '/login',
+                'token_path': 'a..b',
+            },
+            {
+                'kind': 'http_login',
+                'login_url': '/login',
+                'extract_mode': 'cookie',
+            },
+            {
+                'kind': 'http_login',
+                'login_url': '/login',
+                'extract_mode': 'cookie',
+                'cookie_name': 'bad cookie',
+            },
+            {
+                'kind': 'bearer',
+                'token': 'token-1',
+                'timeout_seconds': 0,
+            },
+            {
+                'kind': 'bearer',
+                'token': 'token-1',
+                'timeout_seconds': -1,
+            },
+            {
+                'kind': 'bearer',
+                'token': 'token-1',
+                'timeout_seconds': True,
+            },
+            {
+                'kind': 'bearer',
+                'token': 'token-1',
+                'headers': {'X-Api-Key': 1},
+            },
+            {
+                'kind': 'bearer',
+                'token': 'token-1',
+                'body': ['not-a-mapping'],
+            },
+        ]
+        for raw in invalid:
+            with self.subTest(raw=raw), self.assertRaises(
+                InvalidEnvironmentConfig
+            ):
+                AuthProfileConfig.from_dict(raw)
+
+    def test_masked_dict_masks_token_headers_and_body(self) -> None:
+        profile = AuthProfileConfig.from_dict(
+            {
+                'kind': 'http_login',
+                'login_url': '/login',
+                'headers': {
+                    'X-Client-Secret': 'client-secret',
+                    'X-Trace': 'trace',
+                },
+                'body': {
+                    'username': 'alice',
+                    'password': 'login-password',
+                    'nested': {
+                        'api_key': 'nested-key',
+                        'token': 'nested-token',
+                        'plain': 'keep',
+                    },
+                },
+                'token_path': 'data.token',
+            }
+        )
+        self.assertEqual(
+            profile.masked_dict()['token'],
+            masked_value(''),
+        )
+        masked = profile.masked_dict()
+        self.assertEqual(
+            masked['headers']['X-Client-Secret'],
+            masked_value('client-secret'),
+        )
+        self.assertEqual(masked['headers']['X-Trace'], 'trace')
+        self.assertEqual(
+            masked['body']['password'], masked_value('login-password')
+        )
+        self.assertEqual(masked['body']['username'], 'alice')
+        self.assertEqual(
+            masked['body']['nested']['api_key'],
+            masked_value('nested-key'),
+        )
+        self.assertEqual(
+            masked['body']['nested']['token'],
+            masked_value('nested-token'),
+        )
+        self.assertEqual(masked['body']['nested']['plain'], 'keep')
+        self.assertEqual(
+            profile.to_dict()['body']['password'], 'login-password'
+        )
+        bearer = AuthProfileConfig.from_dict(
+            {'kind': 'bearer', 'token': 'bearer-token'}
+        )
+        self.assertEqual(
+            bearer.masked_dict()['token'], masked_value('bearer-token')
+        )
+
+    def test_merge_secrets_preserves_old_token_headers_and_body(self) -> None:
+        old = AuthProfileConfig.from_dict(
+            {
+                'kind': 'http_login',
+                'login_url': '/login',
+                'headers': {
+                    'X-Client-Secret': 'old-secret',
+                    'X-Trace': 'old-trace',
+                },
+                'body': {
+                    'username': 'alice',
+                    'password': 'old-password',
+                    'nested': {
+                        'api_key': 'old-api-key',
+                        'plain': 'old-plain',
+                    },
+                },
+                'token_path': 'data.token',
+            }
+        )
+        incoming = AuthProfileConfig.from_dict(
+            {
+                'kind': 'http_login',
+                'login_url': '/login',
+                'headers': {
+                    'X-Client-Secret': None,
+                    'X-Trace': 'new-trace',
+                },
+                'body': {
+                    'username': 'alice',
+                    'password': '***REDACTED***',
+                    'nested': {
+                        'api_key': {
+                            'value': None,
+                            'is_set': True,
+                            'hint': '****key',
+                        },
+                        'plain': 'new-plain',
+                    },
+                },
+                'token_path': 'data.token',
+            }
+        )
+        merged = incoming.merge_secrets(old)
+        self.assertEqual(merged.headers['X-Client-Secret'], 'old-secret')
+        self.assertEqual(merged.headers['X-Trace'], 'new-trace')
+        body = merged.to_dict()['body']
+        self.assertEqual(body['password'], 'old-password')
+        self.assertEqual(body['nested']['api_key'], 'old-api-key')
+        self.assertEqual(body['nested']['plain'], 'new-plain')
+        self.assertEqual(body['username'], 'alice')
+
+        old_bearer = AuthProfileConfig.from_dict(
+            {'kind': 'bearer', 'token': 'old-token'}
+        )
+        for marker in (None, '***REDACTED***', {'value': None, 'is_set': True}):
+            incoming_bearer = AuthProfileConfig.from_dict(
+                {'kind': 'bearer', 'token': marker}
+            )
+            merged_bearer = incoming_bearer.merge_secrets(old_bearer)
+            self.assertEqual(merged_bearer.token, 'old-token')
+        new_bearer = AuthProfileConfig.from_dict(
+            {'kind': 'bearer', 'token': 'new-token'}
+        )
+        self.assertEqual(
+            new_bearer.merge_secrets(old_bearer).token, 'new-token'
+        )
+        with self.assertRaises(InvalidEnvironmentConfig):
+            AuthProfileConfig.from_dict(
+                {'kind': 'bearer', 'token': None}
+            ).merge_secrets(None)
+
+    def test_environment_auth_profiles_validation_and_serialization(self) -> None:
+        profile = AuthProfileConfig.from_dict(
+            {'kind': 'bearer', 'token': 'admin-token'}
+        )
+        env = EnvironmentConfig(
+            id='dev',
+            auth_profiles={'admin': profile},
+        )
+        self.assertEqual(env.to_dict()['auth_profiles']['admin']['token'], 'admin-token')
+        masked = env.masked_dict()
+        self.assertEqual(
+            masked['auth_profiles']['admin']['token'],
+            masked_value('admin-token'),
+        )
+        for role in ('Admin', '1admin', 'admin-x', '', 'a' * 33):
+            with self.subTest(role=role), self.assertRaises(
+                InvalidEnvironmentConfig
+            ):
+                EnvironmentConfig(id='dev', auth_profiles={role: profile})
+
+    def test_environment_merge_secrets_cascades_auth_profiles(self) -> None:
+        old = EnvironmentConfig.from_dict(
+            {
+                'id': 'dev',
+                'auth_profiles': {
+                    'admin': {'kind': 'bearer', 'token': 'old-admin'},
+                    'member': {'kind': 'api_key', 'token': 'old-member'},
+                },
+            }
+        )
+        incoming = EnvironmentConfig.from_dict(
+            {
+                'id': 'dev',
+                'auth_profiles': {
+                    'admin': {'kind': 'bearer', 'token': None},
+                    'readonly': {'kind': 'bearer', 'token': 'readonly-token'},
+                },
+            }
+        )
+        merged = incoming.merge_secrets(old)
+        self.assertEqual(merged.auth_profiles['admin'].token, 'old-admin')
+        self.assertNotIn('member', merged.auth_profiles)
+        self.assertEqual(
+            merged.auth_profiles['readonly'].token, 'readonly-token'
+        )
+
+    def test_old_snapshot_without_auth_profiles_is_compatible(self) -> None:
+        env = EnvironmentConfig.from_dict(
+            {
+                'id': 'dev',
+                'base_url': 'http://example.test',
+                'variables': {'PLAIN': 'value'},
+            }
+        )
+        self.assertEqual(dict(env.auth_profiles), {})
+        self.assertEqual(env.to_dict()['auth_profiles'], {})
+        self.assertEqual(env.masked_dict()['auth_profiles'], {})
+        merged = env.merge_secrets(
+            EnvironmentConfig(id='dev', variables={'PLAIN': 'old'})
+        )
+        self.assertEqual(dict(merged.auth_profiles), {})

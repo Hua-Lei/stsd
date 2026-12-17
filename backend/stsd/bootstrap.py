@@ -49,6 +49,7 @@ from stsd.config import (
 )
 from stsd.executor import ExecutionStore, Executor, RevisionRunner
 from stsd.executor import store as executor_store
+from stsd.executor.adapters.auth import HttpAuthResolver
 from stsd.executor.adapters.hooks import HttpHookCaller
 from stsd.executor.adapters.platform import default_platforms
 from stsd.executor.adapters.sandbox import LocalSandboxFactory
@@ -229,6 +230,7 @@ def bootstrap(
         runner=runner,
         publisher=publisher,
         hook_caller=HttpHookCaller(),
+        auth_resolver=HttpAuthResolver(),
         lease_seconds=settings.lease_seconds,
         poll_interval=settings.poll_interval,
     )

@@ -24,6 +24,7 @@ from stsd.shared.execution import RevisionResult
 
 from .adapters.hooks import HttpHookCaller
 from .errors import (
+    AuthResolveFailed,
     BindingUnavailable,
     ExecError,
     ExecutionNotFound,
@@ -35,7 +36,14 @@ from .errors import (
     TaskNotExecutable,
     TaskNotFound,
 )
-from .ports import BindingLookup, HookCaller, TaskReader, TestPointReader
+from .ports import (
+    AuthResolver,
+    BindingLookup,
+    HookCaller,
+    ResolvedAuth,
+    TaskReader,
+    TestPointReader,
+)
 from .records import (
     ExecutionStatus,
     QueueEntry,
@@ -65,6 +73,7 @@ class Executor:
         runner: RevisionRunner,
         publisher: EventPublisher,
         hook_caller: HookCaller | None = None,
+        auth_resolver: AuthResolver | None = None,
         clock: Clock = utc_now,
         worker_id: str | None = None,
         poll_interval: float = 1.0,
@@ -76,6 +85,7 @@ class Executor:
         self._binding_lookup = binding_lookup
         self._runner = runner
         self._hook_caller = hook_caller or HttpHookCaller()
+        self._auth_resolver = auth_resolver
         self._clock = clock
         self._task_queue_worker = TaskQueueWorker(
             store=store,
@@ -144,6 +154,13 @@ class Executor:
                 run_id=run_id,
                 env_id=env_id,
             )
+        except AuthResolveFailed as exc:
+            return RevisionOutcome(
+                testpoint_id=testpoint_id,
+                revision_ver=revision_ver,
+                status='not_run',
+                output=f'auth resolve failed: {exc}',
+            )
         except BindingUnavailable as exc:
             return RevisionOutcome(
                 testpoint_id=testpoint_id,
@@ -182,6 +199,19 @@ class Executor:
             return _build_event(
                 task, entry.task_run_id, outcomes, '', '', ''
             )
+        if environment is None:
+            raw = self._binding_lookup.get_web_config(task.project_id)
+            if raw is not None:
+                try:
+                    ProjectEnvironments.from_dict(raw)
+                except InvalidEnvironmentConfig as exc:
+                    outcomes = [
+                        _hook_failed_outcome(item, exc)
+                        for item in task.items
+                    ]
+                    return _build_event(
+                        task, entry.task_run_id, outcomes, '', '', ''
+                    )
         outcomes = self._execute_task(task, environment, entry.task_run_id)
         return _build_event(
             task,
@@ -199,12 +229,30 @@ class Executor:
 
         snapshot = task.config_snapshot
         if isinstance(snapshot, Mapping) and snapshot:
-            env = EnvironmentConfig.from_dict(snapshot)
-            return env, env.name, env.target_version
+            try:
+                env = EnvironmentConfig.from_dict(snapshot)
+                return env, env.name, env.target_version
+            except InvalidEnvironmentConfig as exc:
+                logger.warning(
+                    'ignoring invalid task config snapshot for task %s: %s',
+                    task.task_id,
+                    exc,
+                )
         raw = self._binding_lookup.get_web_config(task.project_id)
         if raw is None:
             return None, '', ''
-        env = ProjectEnvironments.from_dict(raw).resolve(task.env_id)
+        try:
+            environments = ProjectEnvironments.from_dict(
+                raw, strict=False
+            )
+        except InvalidEnvironmentConfig as exc:
+            logger.warning(
+                'ignoring invalid project web_config for project %s: %s',
+                task.project_id,
+                exc,
+            )
+            return None, '', ''
+        env = environments.resolve(task.env_id)
         if env is None:
             return None, '', ''
         return env, env.name, env.target_version
@@ -222,16 +270,39 @@ class Executor:
         except HookFailed as exc:
             return [_hook_failed_outcome(item, exc) for item in task.items]
         try:
-            return self._run_revisions(task, environment, run_id)
+            try:
+                resolved_auth = self._resolve_auth(environment, run_id)
+            except AuthResolveFailed as exc:
+                return [
+                    _auth_failed_outcome(item, exc)
+                    for item in task.items
+                ]
+            return self._run_revisions(
+                task, environment, run_id, resolved_auth
+            )
         finally:
             after = environment.hooks.after_run if environment else None
             self._invoke_after_run(after, run_id, task.task_id)
+
+    def _resolve_auth(
+        self,
+        environment: EnvironmentConfig | None,
+        run_id: str,
+    ) -> ResolvedAuth | None:
+        if (
+            environment is None
+            or self._auth_resolver is None
+            or not environment.auth_profiles
+        ):
+            return None
+        return self._auth_resolver.resolve(environment, run_id=run_id)
 
     def _run_revisions(
         self,
         task: TaskDetail,
         environment: EnvironmentConfig | None,
         run_id: str,
+        resolved_auth: ResolvedAuth | None = None,
     ) -> list[RevisionOutcome]:
         outcomes: dict[RevisionKey, RevisionOutcome] = {}
         inputs: list[RevisionInput] = []
@@ -244,6 +315,7 @@ class Executor:
                     require_frozen=True,
                     environment=environment,
                     run_id=run_id,
+                    resolved_auth=resolved_auth,
                 )
             except BindingUnavailable as exc:
                 outcomes[item.key] = _not_run_outcome(item, exc)
@@ -305,6 +377,7 @@ class Executor:
             _USE_REVISION_PROJECT
         ),
         env_id: str | None = None,
+        resolved_auth: ResolvedAuth | None = None,
     ) -> RevisionInput:
         revision = self._testpoint_reader.get_revision(
             testpoint_id, revision_ver
@@ -323,11 +396,14 @@ class Executor:
             raise ImplementationMissing(testpoint_id, revision_ver)
 
         resolved: EnvironmentConfig | None
+        auth = resolved_auth
         if environment is _USE_REVISION_PROJECT:
             raw_config = self._binding_lookup.get_web_config(
                 revision.project_id
             )
             resolved = _resolve_trial_config(raw_config, env_id)
+            if resolved is not None:
+                auth = self._resolve_auth(resolved, run_id)
         else:
             resolved = environment  # type: ignore[assignment]
         if resolved is None:
@@ -340,6 +416,8 @@ class Executor:
             raise BindingUnavailable(str(exc)) from exc
         bindings['run_id'] = run_id
         bindings['test_prefix'] = _test_prefix(run_id)
+        if auth is not None:
+            bindings.update(auth.env_vars)
         return RevisionInput(
             testpoint_id=testpoint_id,
             revision_ver=revision_ver,
@@ -434,6 +512,17 @@ def _hook_failed_outcome(
         revision_ver=item.revision_ver,
         status='not_run',
         output=f'before_run hook failed: {error}',
+    )
+
+
+def _auth_failed_outcome(
+    item: TaskItem, error: AuthResolveFailed
+) -> RevisionOutcome:
+    return RevisionOutcome(
+        testpoint_id=item.testpoint_id,
+        revision_ver=item.revision_ver,
+        status='not_run',
+        output=f'auth resolve failed: {error}',
     )
 
 

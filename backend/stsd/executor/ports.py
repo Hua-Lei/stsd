@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from typing import Any, Protocol
 
-from stsd.shared.env_config import HookConfig
+from stsd.shared.env_config import EnvironmentConfig, HookConfig
 from stsd.shared.implementation import Implementation
 
 from .records import (
@@ -46,6 +47,25 @@ class TestPointReader(Protocol):
 class BindingLookup(Protocol):
     def get_web_config(self, project_id: str) -> Mapping[str, Any] | None:
         '''读项目上的绑定配置；项目不存在时返回 None。'''
+        ...
+
+
+@dataclass(frozen=True)
+class ResolvedAuth:
+    '''一次 Run 解析出的角色凭据与注入沙箱的环境变量。'''
+
+    env_vars: Mapping[str, str]
+    secret_values: tuple[str, ...]
+
+
+class AuthResolver(Protocol):
+    def resolve(
+        self,
+        environment: EnvironmentConfig,
+        *,
+        run_id: str,
+    ) -> ResolvedAuth:
+        '''解析该环境下所有 auth_profiles；失败时抛 AuthResolveFailed。'''
         ...
 
 

@@ -26,8 +26,10 @@ worker 领到任务后，把修订按环境签名（平台 kind、运行时版�
 在 finally 中尽力调用且失败不覆盖执行结果。
 '''
 
+from .adapters.auth import HttpAuthResolver
 from .adapters.hooks import HttpHookCaller
 from .errors import (
+    AuthResolveFailed,
     BindingUnavailable,
     EnvironmentBuildFailed,
     ExecError,
@@ -45,7 +47,7 @@ from .errors import (
 )
 from .executor import Executor
 from .platforms import PlatformRegistry
-from .ports import HookCaller, HookSpec
+from .ports import AuthResolver, HookCaller, HookSpec, ResolvedAuth
 from .records import (
     ExecutionStatus,
     PlatformResult,
@@ -58,6 +60,8 @@ from .runner import RevisionRunner
 from .store import ExecutionStore, exec_queue, metadata
 
 __all__ = [
+    'AuthResolveFailed',
+    'AuthResolver',
     'BindingUnavailable',
     'EnvironmentBuildFailed',
     'ExecError',
@@ -69,6 +73,7 @@ __all__ = [
     'HookCaller',
     'HookFailed',
     'HookSpec',
+    'HttpAuthResolver',
     'HttpHookCaller',
     'ImplementationMissing',
     'InvalidArgument',
@@ -76,6 +81,7 @@ __all__ = [
     'PlatformRegistry',
     'PlatformResult',
     'QueueEntry',
+    'ResolvedAuth',
     'RevisionNotFound',
     'RevisionNotFrozen',
     'RevisionOutcome',

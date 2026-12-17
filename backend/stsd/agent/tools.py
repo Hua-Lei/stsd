@@ -136,9 +136,15 @@ def _read_specs() -> tuple[ToolSpec, ...]:
             description=(
                 '列出当前项目的环境配置（只读）：返回 default_env_id 与 '
                 'environments 列表，每条包含 id、name、target_version、'
-                'base_url、allow_trial，以及脱敏后的 variables 与 hooks。'
+                'base_url、allow_trial、脱敏后的 variables / hooks，以及'
+                '按角色名组织的脱敏 auth_profiles（含 kind、header_name 等）。'
+                '执行时平台会为每个角色注入环境变量 '
+                'STSD_AUTH_<ROLE>_HEADERS（JSON 请求头）与 '
+                'STSD_AUTH_<ROLE>_TOKEN（原始 token/cookie 值），'
+                '<ROLE> 为角色名大写，例如 admin -> ADMIN。'
                 '敏感值只返回 {value: null, is_set, hint} 占位，不会返回'
-                '明文。需要试跑时用其中的 id 作为 run_trial 的 env_id。'
+                '明文。需要试跑时用其中的 id 作为 run_trial 的 env_id；'
+                '编写 API 测试用例前先查看环境配置，复用已有角色鉴权。'
             ),
             parameters_schema=_parameters({}),
             requires_approval=False,

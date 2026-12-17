@@ -48,7 +48,10 @@ def add_project_environment(
     payload, is_default = _environment_payload(
         command.environment, generate_id=True
     )
-    environment = _parse_environment(payload).merge_secrets(None)
+    try:
+        environment = _parse_environment(payload).merge_secrets(None)
+    except InvalidEnvironmentConfig as exc:
+        raise InvalidArgument(str(exc)) from exc
 
     with uow:
         project = _require_project(uow, command.project_id)
@@ -90,15 +93,18 @@ def update_project_environment(
         for field in ('name', 'base_url', 'target_version', 'allow_trial'):
             if field not in incoming_raw:
                 incoming_raw[field] = old_dict[field]
-        for field in ('variables', 'hooks'):
+        for field in ('variables', 'hooks', 'auth_profiles'):
             if field not in incoming_raw:
                 incoming_raw[field] = old_dict[field]
         incoming = _parse_environment(incoming_raw)
 
         previous_default = project.web_config.default_env_id
-        updated = project.web_config.update(
-            env_id, incoming, set_default=is_default is True
-        )
+        try:
+            updated = project.web_config.update(
+                env_id, incoming, set_default=is_default is True
+            )
+        except InvalidEnvironmentConfig as exc:
+            raise InvalidArgument(str(exc)) from exc
         if is_default is False and previous_default == env_id:
             others = [
                 env.id for env in updated.environments if env.id != env_id
@@ -185,6 +191,7 @@ def _environment_view(env: EnvironmentConfig) -> ProjectEnvironmentView:
         variables=dict(masked['variables']),
         hooks=dict(masked['hooks']),
         allow_trial=masked['allow_trial'],
+        auth_profiles=dict(masked.get('auth_profiles', {})),
     )
 
 

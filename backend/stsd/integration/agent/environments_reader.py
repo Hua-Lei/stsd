@@ -37,6 +37,7 @@ class AccessEnvironmentReader(EnvironmentReader):
                     'allow_trial': env.allow_trial,
                     'variables': dict(env.variables),
                     'hooks': dict(env.hooks),
+                    'auth_profiles': dict(env.auth_profiles),
                 }
                 for env in view.environments
             ],

@@ -314,8 +314,133 @@ class EnvironmentApiTest(unittest.TestCase):
             response.json()['error']['code'], 'INVALID_ARGUMENT'
         )
 
+    def test_auth_profiles_are_masked_and_preserved_on_update(self) -> None:
+        created = self._add_environment(
+            _environment_payload(
+                is_default=True,
+                auth_profiles={
+                    'admin': {
+                        'kind': 'bearer',
+                        'token': 'admin-secret',
+                    },
+                    'member': {
+                        'kind': 'http_login',
+                        'login_url': '/auth/login',
+                        'headers': {'X-Client-Secret': 'client-secret'},
+                        'body': {
+                            'username': 'member',
+                            'password': 'member-password',
+                        },
+                        'token_path': 'data.token',
+                    },
+                },
+            )
+        )
+        admin = created['auth_profiles']['admin']
+        self.assertEqual(
+            admin['token'],
+            {'value': None, 'is_set': True, 'hint': '****cret'},
+        )
+        self.assertNotIn('admin-secret', str(created))
+        member = created['auth_profiles']['member']
+        self.assertEqual(
+            member['body']['password'],
+            {'value': None, 'is_set': True, 'hint': '****word'},
+        )
+        self.assertEqual(
+            member['headers']['X-Client-Secret'],
+            {'value': None, 'is_set': True, 'hint': '****cret'},
+        )
+        self.assertNotIn('member-password', str(created))
+
+        project_view = self.client.get(
+            f'/api/projects/{self.project_id}', headers=self.headers
+        ).json()
+        self.assertEqual(
+            project_view['web_config']['environments'][0]['auth_profiles'][
+                'member'
+            ]['body']['password'],
+            {'value': None, 'is_set': True, 'hint': '****word'},
+        )
+
+        omitted = self.client.put(
+            f'{self.env_path}/dev',
+            headers=self.headers,
+            json={'base_url': 'http://changed.example.test'},
+        )
+        self.assertEqual(omitted.status_code, 200, omitted.text)
+        self.assertEqual(
+            omitted.json()['auth_profiles']['admin']['token'],
+            {'value': None, 'is_set': True, 'hint': '****cret'},
+        )
+        self.assertEqual(
+            omitted.json()['auth_profiles']['member']['body']['password'],
+            {'value': None, 'is_set': True, 'hint': '****word'},
+        )
+
+        masked_update = self.client.put(
+            f'{self.env_path}/dev',
+            headers=self.headers,
+            json={
+                'auth_profiles': {
+                    'admin': {
+                        'kind': 'bearer',
+                        'token': None,
+                    },
+                    'member': {
+                        'kind': 'http_login',
+                        'login_url': '/auth/login',
+                        'headers': {'X-Client-Secret': None},
+                        'body': {
+                            'username': 'member',
+                            'password': None,
+                        },
+                        'token_path': 'data.token',
+                    },
+                }
+            },
+        )
+        self.assertEqual(masked_update.status_code, 200, masked_update.text)
+        masks = masked_update.json()['auth_profiles']
+        self.assertEqual(
+            masks['admin']['token'],
+            {'value': None, 'is_set': True, 'hint': '****cret'},
+        )
+        self.assertEqual(
+            masks['member']['body']['password'],
+            {'value': None, 'is_set': True, 'hint': '****word'},
+        )
+        self.assertEqual(
+            masks['member']['headers']['X-Client-Secret'],
+            {'value': None, 'is_set': True, 'hint': '****cret'},
+        )
+
+        invalid_role = self.client.put(
+            f'{self.env_path}/dev',
+            headers=self.headers,
+            json={
+                'auth_profiles': {
+                    'Admin': {'kind': 'bearer', 'token': 'x'}
+                }
+            },
+        )
+        self.assertEqual(invalid_role.status_code, 422, invalid_role.text)
+        self.assertEqual(
+            invalid_role.json()['error']['code'], 'INVALID_ARGUMENT'
+        )
+
     def test_task_snapshot_is_masked(self) -> None:
-        self._add_environment(_environment_payload(is_default=True))
+        self._add_environment(
+            _environment_payload(
+                is_default=True,
+                auth_profiles={
+                    'admin': {
+                        'kind': 'bearer',
+                        'token': 'task-secret',
+                    }
+                },
+            )
+        )
         version = self.client.post(
             f'/api/projects/{self.project_id}/versions',
             headers=self.headers,
@@ -401,6 +526,11 @@ class EnvironmentApiTest(unittest.TestCase):
         self.assertEqual(
             snapshot['hooks']['before_run']['headers']['X-Trace'], 'trace'
         )
+        self.assertEqual(
+            snapshot['auth_profiles']['admin']['token'],
+            {'value': None, 'is_set': True, 'hint': '****cret'},
+        )
+        self.assertNotIn('task-secret', str(snapshot))
 
 
 if __name__ == '__main__':

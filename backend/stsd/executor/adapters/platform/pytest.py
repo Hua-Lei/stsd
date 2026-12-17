@@ -245,6 +245,12 @@ def _output(result: CommandResult) -> str:
 def _binding_env(bindings: Mapping[str, str]) -> dict[str, str]:
     environment: dict[str, str] = {}
     for name, value in bindings.items():
+        if name.startswith('STSD_'):
+            key = re.sub(r'[^A-Za-z0-9_]', '_', name).upper()
+            if key == 'STSD_':
+                raise ValueError(f'invalid binding name {name!r}')
+            environment[key] = str(value)
+            continue
         key = re.sub(r'[^A-Za-z0-9]', '_', name).strip('_').upper()
         if not key:
             raise ValueError(f'invalid binding name {name!r}')

@@ -101,6 +101,16 @@ def parse_project_environments(
         raise InvalidArgument(str(exc)) from exc
 
 
+def merge_project_environments(
+    incoming: ProjectEnvironments, old: ProjectEnvironments
+) -> ProjectEnvironments:
+    '''合并被脱敏占位符标记的旧密钥；校验失败映射为 InvalidArgument。'''
+    try:
+        return incoming.merge_secrets(old)
+    except InvalidEnvironmentConfig as exc:
+        raise InvalidArgument(str(exc)) from exc
+
+
 def _validate_document_for_write(document: Document) -> None:
     '''写命令入口的文档校验：长度上限与 OpenAPI 骨架。'''
     if document.kind == 'requirements' and len(document.text) > (

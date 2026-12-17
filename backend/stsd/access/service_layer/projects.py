@@ -30,6 +30,7 @@ from stsd.access.service_layer.common import (
     _require_actor,
     _require_project,
     _require_text,
+    merge_project_environments,
     parse_project_environments,
 )
 from stsd.access.service_layer.unit_of_work import AbstractUnitOfWork
@@ -50,9 +51,12 @@ def create_project(
     name = _require_text(command.project_name, 'project_name')
     raw_config = _normalize_web_config(command.web_config)
     if raw_config:
-        environments = parse_project_environments(
-            raw_config, require_environments=True
-        ).merge_secrets(ProjectEnvironments())
+        environments = merge_project_environments(
+            parse_project_environments(
+                raw_config, require_environments=True
+            ),
+            ProjectEnvironments(),
+        )
     else:
         environments = ProjectEnvironments()
 
@@ -105,7 +109,7 @@ def update_project(
             project.name = name
         if incoming is not None:
             project.replace_environments(
-                incoming.merge_secrets(project.web_config)
+                merge_project_environments(incoming, project.web_config)
             )
         uow.access.save(project)
         uow.commit()

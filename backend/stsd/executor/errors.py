@@ -86,6 +86,15 @@ class HookFailed(ExecError):
     '''任务级钩子配置非法，或调用失败、超时、返回非 2xx。'''
 
 
+class AuthResolveFailed(ExecError):
+    '''某个角色的鉴权配置无法解析为可用凭据。'''
+
+    def __init__(self, role: str, reason: str) -> None:
+        self.role = role
+        self.reason = reason
+        super().__init__(f'auth profile {role!r} failed: {reason}')
+
+
 class PlatformNotSupported(ExecError):
     '''实现声明的平台没有注册适配器。'''
 

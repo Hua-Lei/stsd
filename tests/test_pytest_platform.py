@@ -218,6 +218,33 @@ class PytestPlatformTest(unittest.TestCase):
         self.assertEqual(checks['test_err'].status, 'error')
         self.assertIn('RuntimeError: broken', checks['test_err'].message)
 
+    def test_run_passes_prefixed_auth_env_vars_through(self) -> None:
+        workspace = FakeWorkspace()
+        result = self.platform.run(
+            workspace,
+            make_implementation(),
+            {'tests/test_demo.py': 'x'},
+            {
+                'base_url': 'http://example.test',
+                'STSD_AUTH_ADMIN_HEADERS': (
+                    '{"Authorization": "Bearer token-123"}'
+                ),
+                'STSD_AUTH_ADMIN_TOKEN': 'token-123',
+            },
+            30.0,
+        )
+        self.assertEqual(result.status, 'passed')
+        environment = workspace.runs[0]['env']
+        self.assertEqual(
+            environment['STSD_BASE_URL'], 'http://example.test'
+        )
+        self.assertEqual(
+            environment['STSD_AUTH_ADMIN_HEADERS'],
+            '{"Authorization": "Bearer token-123"}',
+        )
+        self.assertEqual(environment['STSD_AUTH_ADMIN_TOKEN'], 'token-123')
+        self.assertNotIn('STSD_STSD_AUTH_ADMIN_TOKEN', environment)
+
     def test_run_reads_http_traces(self) -> None:
         workspace = FakeWorkspace()
         trace = HttpTrace(

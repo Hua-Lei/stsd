@@ -65,6 +65,7 @@ class EnvironmentRequest(RequestBody):
     base_url: str = ''
     variables: dict[str, Any] = Field(default_factory=dict)
     hooks: dict[str, Any] = Field(default_factory=dict)
+    auth_profiles: dict[str, Any] = Field(default_factory=dict)
     allow_trial: bool = True
     is_default: bool | None = None
 

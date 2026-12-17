@@ -45,6 +45,7 @@ class ProjectEnvironmentView:
     variables: dict[str, Any]
     hooks: dict[str, Any]
     allow_trial: bool
+    auth_profiles: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

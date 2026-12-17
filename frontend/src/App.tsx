@@ -71,6 +71,11 @@ const workPages: PageId[] = ['project', 'library', 'tasks', 'ai', 'settings']
 function projectVisibleTo(account: Account | null, project: ProjectWorkspace): boolean {
   return account ? isBackendProject(project) : project.source === 'demo'
 }
+function resolvePage(route: PageId, signedIn: boolean, hasProject: boolean): PageId {
+  if (signedIn && route === 'start') return 'project'
+  if (!signedIn && !hasProject && workPages.includes(route)) return 'start'
+  return route
+}
 function serializePlatform(value: PlatformState) {
   const projects = value.projects.filter((project) => project.source === 'demo')
   return {
@@ -123,8 +128,8 @@ export default function App() {
     project = state.projects.find(
       (p) => p.id === state.activeProjectId && projectVisibleTo(state.account, p),
     ),
-    backendLibrary = route === 'library' && !!project && isBackendProject(project),
-    page = workPages.includes(route) && !project ? 'start' : route,
+    page = resolvePage(route, !!state.account, !!project),
+    backendLibrary = page === 'library' && !!project && isBackendProject(project),
     workspace = workPages.includes(page),
     assistantDockable = workspace && page !== 'ai' && !backendLibrary,
     navigationWidth = state.preferences.navWidth < 120 ? 72 : state.preferences.navWidth,
@@ -313,15 +318,13 @@ export default function App() {
     if (isBackendProject(target)) {
       await deleteBackendProject(target.id, state.account?.id || 'web-console')
     }
-    const remaining = state.projects.filter((item) => item.id !== target.id)
     setState((s) => {
       const projects = s.projects.filter((item) => item.id !== target.id)
       return {
         ...s,
         projects,
         notifications: s.notifications.filter((notice) => notice.projectId !== target.id),
-        activeProjectId:
-          s.activeProjectId === target.id ? (projects[0]?.id ?? '') : s.activeProjectId,
+        activeProjectId: s.activeProjectId === target.id ? '' : s.activeProjectId,
       }
     })
     setVersionSelections((current) => {
@@ -333,8 +336,8 @@ export default function App() {
     setQuery('')
     setTargetId('')
     setMode('minimized')
-    go(remaining.length ? 'project' : 'start')
-    success('项目已删除', target.name, remaining.length ? 'project' : 'start')
+    go('project')
+    success('项目已删除', target.name, 'project')
   }
   async function renameProjectTask(taskId: string, title: string) {
     if (!project) return
@@ -547,8 +550,8 @@ export default function App() {
       return
     }
     if (kind !== 'project' && !project) {
-      void message.info('先使用示例项目，或创建自己的项目')
-      go('start')
+      void message.info(state.account ? '请先选择或新建项目' : '先使用示例项目，或创建自己的项目')
+      go(state.account ? 'project' : 'start')
       return
     }
     if (kind === 'case' && project && isBackendProject(project)) {
@@ -681,7 +684,7 @@ export default function App() {
       okText: '确定',
       title: '登录成功',
       content: '点击确定进入工作空间。',
-      onOk: () => go(live.current.projects.some((p) => isBackendProject(p)) ? 'project' : 'start'),
+      onOk: () => go('project'),
     })
   }
   function showUpdate(id: string) {
@@ -1046,8 +1049,24 @@ export default function App() {
     content = (
       <HelpPage
         onWelcome={() => go('welcome')}
-        onWorkspace={() => go(project ? 'project' : 'start')}
+        onWorkspace={() => go(state.account || project ? 'project' : 'start')}
       />
+    )
+  else if (!project && page !== 'settings')
+    content = (
+      <section
+        className="glass-card asset-panel project-empty-state"
+        style={{ gridColumn: '1 / -1' }}
+      >
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="从已有项目中选择一个项目/新建项目"
+        >
+          <Button type="primary" onClick={() => openCreate('project')}>
+            新建项目
+          </Button>
+        </Empty>
+      </section>
     )
   else if (project && page === 'project')
     content = (

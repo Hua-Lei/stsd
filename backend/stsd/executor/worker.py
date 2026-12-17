@@ -38,7 +38,7 @@ class TaskQueueWorker:
         clock: Clock = utc_now,
         worker_id: str | None = None,
         poll_interval: float = 1.0,
-        lease_seconds: float = 60.0,
+        lease_seconds: float = 600.0,
     ) -> None:
         self._store = store
         self._publisher = publisher

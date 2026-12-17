@@ -8,9 +8,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 
 from sqlalchemy import (
     Column,
+    Connection,
     Engine,
     Enum,
     Float,
@@ -23,7 +25,9 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    delete,
     inspect,
+    select,
     text,
 )
 from sqlalchemy.orm import registry, relationship
@@ -277,3 +281,31 @@ def upgrade_schema(engine: Engine) -> None:
     with engine.begin() as connection:
         for statement in statements:
             connection.execute(text(statement))
+
+
+def purge_tasks(
+    connection: Connection, task_ids: Sequence[str]
+) -> None:
+    '''按任务集合清理执行记录、结果与证据；不自行提交事务。'''
+
+    if not task_ids:
+        return
+    run_ids = list(
+        connection.scalars(
+            select(runs.c.run_id).where(runs.c.task_id.in_(task_ids))
+        )
+    )
+    if run_ids:
+        connection.execute(
+            delete(run_result_evidence).where(
+                run_result_evidence.c.run_id.in_(run_ids)
+            )
+        )
+        connection.execute(
+            delete(run_results).where(
+                run_results.c.run_id.in_(run_ids)
+            )
+        )
+    connection.execute(
+        delete(runs).where(runs.c.task_id.in_(task_ids))
+    )

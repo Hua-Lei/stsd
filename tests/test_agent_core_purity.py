@@ -8,14 +8,21 @@ from pathlib import Path
 
 AGENT_DIR = Path(__file__).resolve().parent.parent / 'backend/stsd/agent'
 
-# 这三块是纯逻辑：状态机、工具注册表（只持有端口可调用）、上下文装配。
-PURE_MODULES = ('state.py', 'tools.py', 'context.py')
+# 纯逻辑：状态机、工具注册表包（只持有端口可调用）、上下文装配。
+PURE_MODULES = (
+    'state.py',
+    'context.py',
+    *(
+        f'tools/{path.name}'
+        for path in sorted((AGENT_DIR / 'tools').glob('*.py'))
+    ),
+)
 
 ALLOWED_STSD = {
     'stsd.agent.errors',
     'stsd.agent.formatting',
     'stsd.agent.state',
-    'stsd.agent.tools',
+    'stsd.agent.tools',  # 放行 tools 包及其子模块相互导入
     'stsd.agent.context',
     'stsd.agent.ports',
     'stsd.agent.records',

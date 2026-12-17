@@ -10,6 +10,7 @@ import json
 
 from sqlalchemy import (
     Column,
+    Connection,
     Enum,
     Index,
     Integer,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    delete,
 )
 from sqlalchemy.orm import registry
 
@@ -225,7 +227,8 @@ def start_mappers() -> None:
 def upgrade_schema(engine) -> None:
     """给旧版 failure_analyses 表补上回归验证列；重复执行安全。"""
 
-    from sqlalchemy import inspect, text as sql_text
+    from sqlalchemy import inspect
+    from sqlalchemy import text as sql_text
 
     inspector = inspect(engine)
     if "failure_analyses" not in set(inspector.get_table_names()):
@@ -243,3 +246,18 @@ def upgrade_schema(engine) -> None:
                 "TEXT NOT NULL DEFAULT '[]'"
             )
         )
+
+
+def purge_project(connection: Connection, project_id: str) -> None:
+    '''清理项目在本模块下的失败分析与运行报告；不自行提交事务。'''
+
+    connection.execute(
+        delete(failure_analyses).where(
+            failure_analyses.c.project_id == project_id
+        )
+    )
+    connection.execute(
+        delete(run_analysis_reports).where(
+            run_analysis_reports.c.project_id == project_id
+        )
+    )

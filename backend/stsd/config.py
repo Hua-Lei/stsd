@@ -79,7 +79,7 @@ class ExecutionSettings(BaseSettings):
 
     work_root: str = '.stsd/exec'
     revision_timeout: float = 300.0
-    lease_seconds: float = 60.0
+    lease_seconds: float = 600.0
     poll_interval: float = 1.0
     runtime: str = 'local'
     docker_image: str = 'python'

@@ -505,7 +505,8 @@ class ExecutorStateTest(unittest.TestCase):
 
         result = self.completion().results[0]
         self.assertEqual(result.status, 'not_run')
-        self.assertIn('before_run hook failed', result.output)
+        self.assertNotIn('before_run hook failed', result.output)
+        self.assertIn('hook method', result.output)
         self.assertIn('method', result.output)
         self.assertEqual(self.hook_caller.calls, [])
         self.assertEqual(self.sandbox_factory.created, [])

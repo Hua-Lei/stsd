@@ -10,6 +10,7 @@ import json
 
 from sqlalchemy import (
     Column,
+    Connection,
     Engine,
     Enum,
     ForeignKey,
@@ -20,7 +21,9 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    delete,
     inspect,
+    select,
     text,
 )
 from sqlalchemy.orm import registry, relationship
@@ -138,3 +141,30 @@ def upgrade_schema(engine: Engine) -> None:
     with engine.begin() as connection:
         for statement in statements:
             connection.execute(text(statement))
+
+
+def list_project_task_ids(
+    connection: Connection, project_id: str
+) -> list[str]:
+    '''列出项目在任务规划模块中的任务 id；不自行提交事务。'''
+
+    return list(
+        connection.scalars(
+            select(tasks.c.task_id).where(
+                tasks.c.project_id == project_id
+            )
+        )
+    )
+
+
+def purge_project(connection: Connection, project_id: str) -> None:
+    '''清理项目在本模块下的任务项与任务；不自行提交事务。'''
+
+    task_ids = list_project_task_ids(connection, project_id)
+    if task_ids:
+        connection.execute(
+            delete(task_items).where(task_items.c.task_id.in_(task_ids))
+        )
+        connection.execute(
+            delete(tasks).where(tasks.c.task_id.in_(task_ids))
+        )

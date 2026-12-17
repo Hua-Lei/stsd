@@ -23,6 +23,7 @@ from typing import Any
 from sqlalchemy import (
     CheckConstraint,
     Column,
+    Connection,
     DateTime,
     Engine,
     ForeignKey,
@@ -32,6 +33,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    delete,
     func,
     inspect,
     select,
@@ -722,6 +724,35 @@ def _operation_changed(previous: Operation, current: Operation) -> bool:
         or previous.error_code != current.error_code
         or previous.error_message != current.error_message
         or previous.decided_at != current.decided_at
+    )
+
+
+def purge_project(connection: Connection, project_id: str) -> None:
+    '''清理项目下的 Agent 会话、消息与审批操作；不自行提交事务。'''
+
+    session_ids = list(
+        connection.scalars(
+            select(agent_sessions.c.session_id).where(
+                agent_sessions.c.project_id == project_id
+            )
+        )
+    )
+    if not session_ids:
+        return
+    connection.execute(
+        delete(agent_operations).where(
+            agent_operations.c.session_id.in_(session_ids)
+        )
+    )
+    connection.execute(
+        delete(agent_messages).where(
+            agent_messages.c.session_id.in_(session_ids)
+        )
+    )
+    connection.execute(
+        delete(agent_sessions).where(
+            agent_sessions.c.session_id.in_(session_ids)
+        )
     )
 
 

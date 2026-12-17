@@ -77,7 +77,7 @@ class Executor:
         clock: Clock = utc_now,
         worker_id: str | None = None,
         poll_interval: float = 1.0,
-        lease_seconds: float = 60.0,
+        lease_seconds: float = 600.0,
     ) -> None:
         self._store = store
         self._task_reader = task_reader
@@ -194,7 +194,7 @@ class Executor:
             )
         except InvalidEnvironmentConfig as exc:
             outcomes = [
-                _hook_failed_outcome(item, exc) for item in task.items
+                _not_run_outcome(item, exc) for item in task.items
             ]
             return _build_event(
                 task, entry.task_run_id, outcomes, '', '', ''
@@ -206,7 +206,7 @@ class Executor:
                     ProjectEnvironments.from_dict(raw)
                 except InvalidEnvironmentConfig as exc:
                     outcomes = [
-                        _hook_failed_outcome(item, exc)
+                        _not_run_outcome(item, exc)
                         for item in task.items
                     ]
                     return _build_event(

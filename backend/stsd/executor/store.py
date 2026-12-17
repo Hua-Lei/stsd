@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import (
     CheckConstraint,
     Column,
+    Connection,
     DateTime,
     Engine,
     MetaData,
@@ -24,6 +25,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     and_,
+    delete,
     or_,
     select,
     update,
@@ -71,6 +73,14 @@ exec_queue = Table(
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def purge_project(connection: Connection, project_id: str) -> None:
+    '''清理项目在 Executor 队列中的记录；不自行提交事务。'''
+
+    connection.execute(
+        delete(exec_queue).where(exec_queue.c.project_id == project_id)
+    )
 
 
 class ExecutionStore:

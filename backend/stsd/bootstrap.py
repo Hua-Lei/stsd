@@ -17,10 +17,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import Engine, delete, insert, select
+from sqlalchemy import Engine, insert, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.access import AccessApp, build_access_app
@@ -59,11 +59,6 @@ from stsd.integration.access import (
     AccessProjectConfigLookup,
     AccessProjectVersionLookup,
 )
-from stsd.integration.analysis_assistant import LLMAnalysisAssistant
-from stsd.integration.analysis_reader import (
-    AccessAnalysisProjectNameReader,
-    ResultsAnalysisReader,
-)
 from stsd.integration.agent import (
     AccessEnvironmentReader,
     AccessEnvironmentWriter,
@@ -73,6 +68,11 @@ from stsd.integration.agent import (
     ResultsAgentRunReader,
     TaskWriterAdapter,
     TrialRunnerAdapter,
+)
+from stsd.integration.analysis_assistant import LLMAnalysisAssistant
+from stsd.integration.analysis_reader import (
+    AccessAnalysisProjectNameReader,
+    ResultsAnalysisReader,
 )
 from stsd.integration.library import LibraryTestPointAdapter
 from stsd.integration.library_reader import LibraryRevisionReader
@@ -297,86 +297,16 @@ def _purge_project_data(engine: Engine, project_id: str) -> None:
     删除后留下无法访问的孤儿数据。实现在一个事务内完成。
     '''
     with engine.begin() as connection:
-        connection.execute(
-            delete(analysis_orm.failure_analyses).where(
-                analysis_orm.failure_analyses.c.project_id == project_id
-            )
-        )
-        connection.execute(
-            delete(analysis_orm.run_analysis_reports).where(
-                analysis_orm.run_analysis_reports.c.project_id == project_id
-            )
-        )
-        task_ids = list(
-            connection.scalars(
-                select(planning_orm.tasks.c.task_id).where(
-                    planning_orm.tasks.c.project_id == project_id
-                )
-            )
+        analysis_orm.purge_project(connection, project_id)
+        task_ids = planning_orm.list_project_task_ids(
+            connection, project_id
         )
         if task_ids:
-            run_ids = select(results_orm.runs.c.run_id).where(
-                results_orm.runs.c.task_id.in_(task_ids)
-            )
-            connection.execute(
-                delete(results_orm.run_results).where(
-                    results_orm.run_results.c.run_id.in_(run_ids)
-                )
-            )
-            connection.execute(
-                delete(results_orm.runs).where(
-                    results_orm.runs.c.task_id.in_(task_ids)
-                )
-            )
-            connection.execute(
-                delete(planning_orm.task_items).where(
-                    planning_orm.task_items.c.task_id.in_(task_ids)
-                )
-            )
-            connection.execute(
-                delete(planning_orm.tasks).where(
-                    planning_orm.tasks.c.task_id.in_(task_ids)
-                )
-            )
-
-        session_ids = select(agent_store.agent_sessions.c.session_id).where(
-            agent_store.agent_sessions.c.project_id == project_id
-        )
-        connection.execute(
-            delete(agent_store.agent_operations).where(
-                agent_store.agent_operations.c.session_id.in_(session_ids)
-            )
-        )
-        connection.execute(
-            delete(agent_store.agent_messages).where(
-                agent_store.agent_messages.c.session_id.in_(session_ids)
-            )
-        )
-        connection.execute(
-            delete(agent_store.agent_sessions).where(
-                agent_store.agent_sessions.c.project_id == project_id
-            )
-        )
-
-        node_ids = select(library_orm.lib_nodes.c.node_id).where(
-            library_orm.lib_nodes.c.project_id == project_id
-        )
-        connection.execute(
-            delete(library_orm.testpoint_revisions).where(
-                library_orm.testpoint_revisions.c.testpoint_id.in_(node_ids)
-            )
-        )
-        connection.execute(
-            delete(library_orm.lib_nodes).where(
-                library_orm.lib_nodes.c.project_id == project_id
-            )
-        )
-
-        connection.execute(
-            delete(executor_store.exec_queue).where(
-                executor_store.exec_queue.c.project_id == project_id
-            )
-        )
+            results_orm.purge_tasks(connection, task_ids)
+        planning_orm.purge_project(connection, project_id)
+        agent_store.purge_project(connection, project_id)
+        library_orm.purge_project(connection, project_id)
+        executor_store.purge_project(connection, project_id)
 
 
 def _create_schema(engine: Engine) -> None:
@@ -428,7 +358,7 @@ def _repair_project_memberships(engine: Engine) -> None:
                     project_id=project_id,
                     user_id=user_id,
                     added_by=user_id,
-                    added_at=datetime.now(timezone.utc),
+                    added_at=datetime.now(UTC),
                 )
             )
 

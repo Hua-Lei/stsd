@@ -17,6 +17,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Connection,
     DateTime,
     Engine,
     ForeignKey,
@@ -26,7 +27,9 @@ from sqlalchemy import (
     Table,
     Text,
     TypeDecorator,
+    delete,
     inspect,
+    select,
     text,
 )
 from sqlalchemy.orm import clear_mappers, registry, relationship
@@ -334,3 +337,24 @@ def upgrade_schema(engine: Engine) -> None:
 
 def stop_mappers() -> None:
     clear_mappers()
+
+
+def purge_project(connection: Connection, project_id: str) -> None:
+    '''清理项目下的用例树节点与修订；不自行提交事务。'''
+
+    node_ids = list(
+        connection.scalars(
+            select(lib_nodes.c.node_id).where(
+                lib_nodes.c.project_id == project_id
+            )
+        )
+    )
+    if node_ids:
+        connection.execute(
+            delete(testpoint_revisions).where(
+                testpoint_revisions.c.testpoint_id.in_(node_ids)
+            )
+        )
+        connection.execute(
+            delete(lib_nodes).where(lib_nodes.c.node_id.in_(node_ids))
+        )

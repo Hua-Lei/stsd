@@ -7,7 +7,7 @@
 内部模块：
 
 * ``state.py``：纯内存会话状态机，校验状态转移并产出不可变变更指令；
-* ``tools.py``：自描述工具注册表，读工具自动执行、写工具拦截待审批；
+* ``tools/``：按领域拆分的自描述工具注册表包，读工具自动执行、写工具拦截待审批；
 * ``context.py``：三层上下文装配与发往模型的消息拼装；
 * ``engine.py``：最多 ``max_steps`` 步的流式推理与工具拦截循环；
 * ``store.py``：SQLAlchemy Core 短事务存储（acquire/complete/abort turn）；

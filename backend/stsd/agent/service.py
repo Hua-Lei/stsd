@@ -27,6 +27,7 @@ from stsd.agent import tools, views
 from stsd.agent.command import (
     Chat,
     GetSession,
+    GetSessionProject,
     ListSessions,
     OperationDecision,
     ResolveOperations,
@@ -213,6 +214,11 @@ class AgentService:
         state = self._require_state(session_id)
         state.ensure_owned(actor_id)
         return views.session_view(state)
+
+    def session_project_id(self, command: GetSessionProject) -> str | None:
+        session_id = require_text(command.session_id, 'session_id')
+        state = self._store.get_session(session_id)
+        return None if state is None else state.project_id
 
     def list_sessions(
         self, command: ListSessions

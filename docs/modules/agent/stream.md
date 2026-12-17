@@ -9,7 +9,7 @@
 *   `POST /api/agent/sessions/{session_id}/decisions`（对应 `ResolveOperations`，请求体为 `{"decisions": [{"operation_id": "op_...", "action": "approve" | "discard"}]}`）
 
 请求头与错误前置校验遵循 [../../api.md](../../api.md)：
-*   若请求在进入模型循环前即失败（如缺少 `X-Actor-Id`、项目不存在、会话正处于 `running` 报 `409 SESSION_BUSY`），**直接返回标准 HTTP 错误状态码与 `{"error": {"code": "...", "message": "..."}}` JSON 响应**，不开启 SSE 流。
+*   若请求在进入模型循环前即失败（如缺少有效令牌、项目不存在、会话正处于 `running` 报 `409 SESSION_BUSY`），**直接返回标准 HTTP 错误状态码与 `{"error": {"code": "...", "message": "..."}}` JSON 响应**，不开启 SSE 流。
 *   前置校验通过、会话置为 `running` 后，响应头返回 `200 OK` 与 `Content-Type: text/event-stream; charset=utf-8`，随后按序推送 SSE 事件帧。
 *   批量决议接口先同步完成整批前置校验与操作决议（写库或拒绝回执）并落库，再开启 SSE 流推送后续模型输出；前置校验或决议阶段的失败（`invalid` 决议、操作不存在/跨会话/非 pending、会话忙）整批拒绝并返回标准 JSON 错误，不开启流。
 
@@ -111,6 +111,5 @@ Agent 输出给用户的自然语言回复文本片段：
 }
 
 ```
-
 
 

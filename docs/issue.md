@@ -20,9 +20,8 @@
 - [ ] UI优化
 # Feature
 
-## 鉴权
-
-- [x] 平台自身鉴权机制，http部分重构 @Hua-Lei
+- [x] 项目本身鉴权 @Hua-Lei  
+由当前的检验x-actor-id改为Bearer JWT
 
 ## 使用优化
 

@@ -146,6 +146,11 @@ class AuthenticateUser:
 # 读请求
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
+class GetUser:
+    user_id: str
+
+
+@dataclass(frozen=True)
 class GetUserProjects:
     user_id: str
 

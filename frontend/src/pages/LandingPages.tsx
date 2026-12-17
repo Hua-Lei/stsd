@@ -8,10 +8,8 @@ import {
   PlusOutlined,
 } from '@ant-design/icons'
 import type { Account, PageId } from '../types/platform'
-import {
-  loginUser,
-  registerUser,
-} from '../features/access/api'
+import { loginUser, registerUser } from '../features/access/api'
+import { accountFromAuthUser, saveAuthSession } from '../features/access/session'
 import { ApiError } from '../api/http'
 
 /** 居中的项目字标；小玻璃块只占很小面积，背景里的猫仍能大面积露出。 */
@@ -129,9 +127,7 @@ export function StartPage({
           </Button>
         </div>
         <span className="landing-note">
-          {guest
-            ? '游客模式 · 仅示例项目保存在当前浏览器'
-            : '项目数据保存在服务端'}
+          {guest ? '游客模式 · 仅示例项目保存在当前浏览器' : '项目数据保存在服务端'}
         </span>
       </section>
     </div>
@@ -150,12 +146,9 @@ export function AuthPage({
     { modal } = App.useApp()
   function errorText(error: unknown) {
     if (error instanceof ApiError) {
-      if (error.code === 'DUPLICATE_USER_EMAIL')
-        return '该邮箱已被注册，请直接登录。'
-      if (error.code === 'INVALID_CREDENTIALS')
-        return '邮箱或密码不正确。'
-      if (error.code === 'NETWORK_ERROR')
-        return '无法连接后端服务，请确认服务已启动。'
+      if (error.code === 'DUPLICATE_USER_EMAIL') return '该邮箱已被注册，请直接登录。'
+      if (error.code === 'INVALID_CREDENTIALS') return '邮箱或密码不正确。'
+      if (error.code === 'NETWORK_ERROR') return '无法连接后端服务，请确认服务已启动。'
       return error.message
     }
     return error instanceof Error ? error.message : '请求失败'
@@ -193,11 +186,7 @@ export function AuthPage({
           name="local-account"
           form={form}
           layout="vertical"
-          onFinish={async (values: {
-            name?: string
-            email: string
-            password: string
-          }) => {
+          onFinish={async (values: { name?: string; email: string; password: string }) => {
             setBusy(true)
             try {
               if (tab === '注册新账号') {
@@ -206,26 +195,12 @@ export function AuthPage({
                   values.email.trim(),
                   values.password,
                 )
-                modal.success({
-                  okText: '确定',
-                  title: '注册成功',
-                  content: '请使用刚创建的账号登录。',
-                  onOk: () => {
-                    setTab('登录')
-                    form.resetFields()
-                    form.setFieldsValue({ email: user.email ?? values.email })
-                  },
-                })
+                saveAuthSession(user)
+                onLogin(accountFromAuthUser(user))
               } else {
-                const user = await loginUser(
-                  values.email.trim(),
-                  values.password,
-                )
-                onLogin({
-                  id: user.user_id,
-                  name: user.name,
-                  email: user.email ?? values.email.trim(),
-                })
+                const user = await loginUser(values.email.trim(), values.password)
+                saveAuthSession(user)
+                onLogin(accountFromAuthUser(user))
               }
             } catch (error) {
               modal.error({
@@ -284,13 +259,7 @@ export function AuthPage({
               <Input.Password autoComplete="new-password" />
             </Form.Item>
           )}
-          <Button
-            block
-            type="primary"
-            htmlType="submit"
-            size="large"
-            loading={busy}
-          >
+          <Button block type="primary" htmlType="submit" size="large" loading={busy}>
             {tab === '登录' ? '登录' : '完成注册'}
           </Button>
         </Form>

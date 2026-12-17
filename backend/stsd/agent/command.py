@@ -96,6 +96,13 @@ class GetSession:
 
 
 @dataclass(frozen=True)
+class GetSessionProject:
+    '''读取会话所属项目；只用于入口层解析资源权限。'''
+
+    session_id: str
+
+
+@dataclass(frozen=True)
 class ListSessions:
     actor_id: str
     project_id: str

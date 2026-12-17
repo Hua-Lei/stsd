@@ -306,6 +306,7 @@ class OpenAICompatibleClientTest(unittest.TestCase):
                             arguments='{"limit": 5}',
                         ),
                     ),
+                    model='model-x',
                 ),
             ],
         )

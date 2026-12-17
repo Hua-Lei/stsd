@@ -1,9 +1,16 @@
 import { ApiError, request } from '../../api/http'
+import { getAccessToken, handleUnauthorized } from '../access/session'
 import type { AgentEvent, ContextReference, SessionSummary, SessionView } from './types'
 
 function requireActor(actorId: string) {
   if (!actorId.trim()) throw new ApiError('请先登录后使用 AI 会话。', { code: 'ACTOR_REQUIRED' })
   return actorId
+}
+function requireToken(actorId: string) {
+  requireActor(actorId)
+  const token = getAccessToken()
+  if (!token) throw new ApiError('请先登录后使用 AI 会话。', { code: 'UNAUTHORIZED' })
+  return token
 }
 export function listSessions(projectId: string, actorId: string, signal?: AbortSignal) {
   return request<SessionSummary[]>(`/projects/${encodeURIComponent(projectId)}/agent/sessions`, {
@@ -66,11 +73,9 @@ export interface OperationDecisionItem {
 export function resolveOperations(
   args: StreamRequest & { sessionId: string; decisions: OperationDecisionItem[] },
 ) {
-  return streamTurn(
-    `/agent/sessions/${encodeURIComponent(args.sessionId)}/decisions`,
-    args,
-    { decisions: args.decisions },
-  )
+  return streamTurn(`/agent/sessions/${encodeURIComponent(args.sessionId)}/decisions`, args, {
+    decisions: args.decisions,
+  })
 }
 
 /** 对话及审批共用 SSE 协议；只有 done 才代表本轮流完整结束。 */
@@ -79,7 +84,7 @@ async function streamTurn(
   { projectId, sessionId, actorId, signal, onEvent }: StreamRequest,
   body?: unknown,
 ) {
-  const actor = requireActor(actorId)
+  const token = requireToken(actorId)
   let response: Response
   try {
     response = await fetch(`/api${path}`, {
@@ -88,7 +93,7 @@ async function streamTurn(
       headers: {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         Accept: 'text/event-stream',
-        'X-Actor-Id': actor,
+        Authorization: `Bearer ${token}`,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
@@ -101,6 +106,7 @@ async function streamTurn(
   }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
+    if (response.status === 401) handleUnauthorized()
     throw new ApiError(data?.error?.message || `请求失败（HTTP ${response.status}）`, {
       status: response.status,
       code: data?.error?.code || `HTTP_${response.status}`,

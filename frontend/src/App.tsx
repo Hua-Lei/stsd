@@ -22,6 +22,15 @@ import {
   deleteBackendProject,
   loadBackendProjects,
 } from './features/access/projects'
+import { getCurrentUser } from './features/access/api'
+import {
+  accountFromAuthUser,
+  clearAuthSession,
+  getAccessToken,
+  readAuthSession,
+  saveAuthSession,
+  setUnauthorizedHandler,
+} from './features/access/session'
 import {
   DEMO_PROJECT_ID,
   frozenSnapshot,
@@ -91,7 +100,14 @@ export default function App() {
   const { message, modal } = AntApp.useApp(),
     [state, setState, storageError] = useLocalStorage(
       PLATFORM_KEY,
-      initialPlatform,
+      () => {
+        const platform = initialPlatform()
+        const session = readAuthSession()
+        return {
+          ...platform,
+          account: session ? accountFromAuthUser(session.user) : null,
+        }
+      },
       isPlatform,
       serializePlatform,
     ),
@@ -115,6 +131,7 @@ export default function App() {
     [projectsLoad, setProjectsLoad] = useState<TaskLoadState>(() =>
       state.account ? { status: 'loading' } : { status: 'ready' },
     ),
+    [authChecked, setAuthChecked] = useState(false),
     [projectsReload, setProjectsReload] = useState(0),
     [taskLoad, setTaskLoad] = useState<TaskLoadState>({ status: 'ready' }),
     [runsError, setRunsError] = useState(''),
@@ -123,6 +140,50 @@ export default function App() {
     live.current = state
   }, [state])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setState((s) => ({ ...s, account: null }))
+      void message.warning('登录状态已失效，请重新登录')
+      navigate('auth')
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [message, navigate, setState])
+  useEffect(() => {
+    let cancelled = false
+    const token = getAccessToken()
+    if (!token) {
+      clearAuthSession()
+      setAuthChecked(true)
+      return () => {
+        cancelled = true
+      }
+    }
+    const session = readAuthSession()
+    void getCurrentUser()
+      .then((user) => {
+        if (cancelled) return
+        saveAuthSession({
+          access_token: token,
+          token_type: session?.token_type,
+          expires_in: session?.expires_in,
+          user_id: user.user_id,
+          name: user.name,
+          email: user.email,
+        })
+        setState((s) => ({
+          ...s,
+          account: accountFromAuthUser(user),
+        }))
+        setAuthChecked(true)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setAuthChecked(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [setState])
 
   const visibleProjects = state.projects.filter((p) => projectVisibleTo(state.account, p)),
     project = state.projects.find(
@@ -242,6 +303,7 @@ export default function App() {
   }, [taskProjectId, taskBackend, taskReload, setLibrary, setState])
   const accountProjectsOwner = useRef<string | null>(null)
   useEffect(() => {
+    if (!authChecked) return
     const account = state.account
     if (!account?.id) {
       accountProjectsOwner.current = null
@@ -310,7 +372,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [state.account, projectsReload, setState])
+  }, [state.account, projectsReload, setState, authChecked])
   function changeProject(next: ProjectWorkspace) {
     setState((s) => ({ ...s, projects: s.projects.map((p) => (p.id === next.id ? next : p)) }))
   }
@@ -398,9 +460,7 @@ export default function App() {
       setLibrary((current) => ({
         ...current,
         tasks: current.tasks.map((task) =>
-          task.id === taskId
-            ? { ...task, envId: result.env_id, revision: result.rev }
-            : task,
+          task.id === taskId ? { ...task, envId: result.env_id, revision: result.rev } : task,
         ),
       }))
       void message.success('任务环境已更新')
@@ -686,6 +746,11 @@ export default function App() {
       content: '点击确定进入工作空间。',
       onOk: () => go('project'),
     })
+  }
+  function logout() {
+    clearAuthSession()
+    setState((s) => ({ ...s, account: null }))
+    go('start')
   }
   function showUpdate(id: string) {
     if (!library?.testPoints[id]?.update) {
@@ -1014,14 +1079,7 @@ export default function App() {
                 <Button type="primary" onClick={() => setProjectsReload((value) => value + 1)}>
                   重试
                 </Button>
-                <Button
-                  onClick={() => {
-                    setState((s) => ({ ...s, account: null }))
-                    go('start')
-                  }}
-                >
-                  退出登录
-                </Button>
+                <Button onClick={logout}>退出登录</Button>
               </div>
             </>
           ) : (
@@ -1167,10 +1225,7 @@ export default function App() {
         preferences={state.preferences}
         onPreferences={(preferences) => setState((s) => ({ ...s, preferences }))}
         onLogin={() => go('auth')}
-        onLogout={() => {
-          setState((s) => ({ ...s, account: null }))
-          go('start')
-        }}
+        onLogout={logout}
       />
     )
   return (

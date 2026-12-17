@@ -122,7 +122,16 @@ class ModuleIntegrationTest(unittest.TestCase):
             CreateProject(
                 actor_id=self.actor,
                 project_name='Demo',
-                web_config={'base_url': 'https://example.test', 'timeout': 10},
+                web_config={
+                    'default_env_id': 'default',
+                    'environments': [
+                        {
+                            'id': 'default',
+                            'name': '默认环境',
+                            'base_url': 'https://example.test',
+                        }
+                    ],
+                },
             ),
         )
         self.version = self.access(
@@ -211,15 +220,19 @@ class ModuleIntegrationTest(unittest.TestCase):
         )
         self.assertEqual([p.project_id for p in projects],
                          [self.project.project_id])
-        self.assertEqual(projects[0].web_config['base_url'],
-                         'https://example.test')
+        self.assertEqual(
+            projects[0].web_config['environments'][0]['base_url'],
+            'https://example.test',
+        )
 
         project = self.access(
             get_project, GetProject(project_id=self.project.project_id)
         )
         self.assertEqual(project.project_id, self.project.project_id)
-        self.assertEqual(project.web_config['base_url'],
-                         'https://example.test')
+        self.assertEqual(
+            project.web_config['environments'][0]['base_url'],
+            'https://example.test',
+        )
         self.assertEqual(
             self.ctx.access.get_project(
                 GetProject(project_id=self.project.project_id)
@@ -308,7 +321,18 @@ class ModuleIntegrationTest(unittest.TestCase):
         project = self.access(
             create_project,
             CreateProject(
-                actor_id=other.user_id, project_name='Other', web_config={}
+                actor_id=other.user_id,
+                project_name='Other',
+                web_config={
+                    'default_env_id': 'default',
+                    'environments': [
+                        {
+                            'id': 'default',
+                            'name': '默认环境',
+                            'base_url': 'https://example.test',
+                        }
+                    ],
+                },
             ),
         )
         self.assertEqual(

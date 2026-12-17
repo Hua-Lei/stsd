@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from fastapi import APIRouter
 
-from stsd.api.deps import ActorDep, ContextDep
+from stsd.api.deps import ContextDep, ProjectMemberDep
 from stsd.api.schemas import (
     ERROR_RESPONSES,
     AddTaskItemsRequest,
@@ -55,7 +55,10 @@ def _masked_task(view: TaskView) -> TaskView:
     '/projects/{project_id}/tasks', status_code=201
 )
 def create_task(
-    project_id: str, payload: CreateTaskRequest, context: ContextDep
+    project_id: str,
+    payload: CreateTaskRequest,
+    context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> CreateTaskResult:
     return context.task.planning.create_task(
         CreateTask(
@@ -71,7 +74,7 @@ def create_task(
 
 @router.get('/projects/{project_id}/tasks')
 def list_tasks(
-    project_id: str, context: ContextDep
+    project_id: str, context: ContextDep, actor: ProjectMemberDep
 ) -> list[TaskSummary]:
     return context.task.planning.list_tasks(
         ListTasks(project_id=project_id)
@@ -80,7 +83,10 @@ def list_tasks(
 
 @router.get('/projects/{project_id}/tasks/{task_id}')
 def get_task(
-    project_id: str, task_id: str, context: ContextDep
+    project_id: str,
+    task_id: str,
+    context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> TaskView:
     return _masked_task(
         context.task.planning.get_task(
@@ -97,6 +103,7 @@ def set_task_environment(
     task_id: str,
     payload: SetTaskEnvironmentRequest,
     context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> SetTaskEnvironmentResult:
     return context.task.planning.set_task_environment(
         SetTaskEnvironment(
@@ -113,6 +120,7 @@ def rename_task(
     task_id: str,
     payload: RenameTaskRequest,
     context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> RenameTaskResult:
     return context.task.planning.rename_task(
         RenameTask(
@@ -129,6 +137,7 @@ def add_items(
     task_id: str,
     payload: AddTaskItemsRequest,
     context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> AddItemsResult:
     return context.task.planning.add_items(
         AddItems(
@@ -148,6 +157,7 @@ def remove_items(
     task_id: str,
     payload: TaskItemsRequest,
     context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> RemoveItemsResult:
     return context.task.planning.remove_items(
         RemoveItems(
@@ -162,7 +172,10 @@ def remove_items(
     '/projects/{project_id}/tasks/{task_id}/lock',
 )
 def lock_task(
-    project_id: str, task_id: str, context: ContextDep
+    project_id: str,
+    task_id: str,
+    context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> LockTaskResult:
     return context.task.planning.lock_task(
         LockTask(project_id=project_id, task_id=task_id)
@@ -177,7 +190,7 @@ def start_task(
     project_id: str,
     task_id: str,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> StartTaskResult:
     return context.task.planning.start_task(
         StartTask(

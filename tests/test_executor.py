@@ -84,13 +84,25 @@ class FakeTestPointReader:
 
 class FakeBindingLookup:
     def __init__(self) -> None:
-        self.configs: dict[str, dict[str, str]] = {
-            'project-1': {'base_url': 'http://example.test'}
+        self.configs: dict[str, dict[str, object]] = {
+            'project-1': {
+                'default_env_id': 'default',
+                'environments': [
+                    {
+                        'id': 'default',
+                        'name': '默认环境',
+                        'base_url': 'http://example.test',
+                        'variables': {},
+                        'hooks': {},
+                        'allow_trial': True,
+                    }
+                ],
+            }
         }
 
     def get_web_config(
         self, project_id: str
-    ) -> Mapping[str, str] | None:
+    ) -> Mapping[str, object] | None:
         return self.configs.get(project_id)
 
 

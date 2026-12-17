@@ -17,6 +17,7 @@ from stsd.agent.command import (
     Chat,
     GetLLMConfig,
     GetSession,
+    GetSessionProject,
     ListSessions,
     ResolveOperations,
     StartSession,
@@ -46,6 +47,7 @@ class AgentApp:
         [ResolveOperations], SessionTurn
     ]
     get_session: Callable[[GetSession], SessionView]
+    session_project_id: Callable[[GetSessionProject], str | None]
     list_sessions: Callable[[ListSessions], list[SessionSummary]]
     get_llm_config: Callable[[GetLLMConfig], LLMConfigView]
     update_llm_config: Callable[[UpdateLLMConfig], LLMConfigView]
@@ -104,6 +106,7 @@ def build_agent_app(
         resolve_operations=service.resolve_operations,
         resolve_operations_stream=service.resolve_operations_stream,
         get_session=service.get_session,
+        session_project_id=service.session_project_id,
         list_sessions=service.list_sessions,
         get_llm_config=get_llm_config,
         update_llm_config=update_llm_config,

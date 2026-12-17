@@ -41,6 +41,7 @@ from stsd.agent.adapters import (
 from stsd.agent.store import recover_interrupted as recover_agent_turns
 from stsd.config import (
     AgentRuntimeSettings,
+    AuthSettings,
     ExecutionSettings,
     ExportSettings,
     LLMSettings,
@@ -104,6 +105,7 @@ from stsd.task.results.adapters import orm as results_orm
 @dataclass(frozen=True)
 class AppContext:
     publisher: EventPublisher
+    auth: AuthSettings
     access: AccessApp
     library: LibraryApp
     task: TaskApp
@@ -155,6 +157,7 @@ def bootstrap(
 
     # ---- 配置与基础设施 ----
     settings, runtime = _load_execution_settings()
+    auth = AuthSettings()
     llm_client, llm_config_store = _build_llm(llm)
     if publisher is None:
         publisher = MessageBus()
@@ -245,6 +248,7 @@ def bootstrap(
 
     return AppContext(
         publisher=publisher,
+        auth=auth,
         access=access,
         library=library,
         task=task,

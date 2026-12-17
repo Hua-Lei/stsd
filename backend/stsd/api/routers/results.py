@@ -6,7 +6,14 @@ from typing import Any
 
 from fastapi import APIRouter, Query
 
-from stsd.api.deps import ContextDep
+from stsd.api.deps import (
+    ActorDep,
+    ContextDep,
+    RunMemberDep,
+    accessible_project_ids,
+    ensure_run_member,
+    ensure_task_member,
+)
 from stsd.api.schemas import ERROR_RESPONSES
 from stsd.task.results import (
     CompareRuns,
@@ -26,9 +33,24 @@ router = APIRouter(
 @router.get('/results/runs')
 def list_runs(
     context: ContextDep,
+    actor: ActorDep,
     task_id: str | None = Query(default=None),
     limit: int = Query(default=50),
 ) -> list[RunSummary]:
+    if task_id is None:
+        allowed = accessible_project_ids(context, actor)
+        return [
+            run
+            for run in context.task.results.list_runs(
+                ListRuns(task_id=None, limit=limit)
+            )
+            if (
+                (task := context.task.planning.get_task_detail(run.task_id))
+                is not None
+                and task.project_id in allowed
+            )
+        ]
+    ensure_task_member(context, task_id, actor)
     return context.task.results.list_runs(
         ListRuns(task_id=task_id, limit=limit)
     )
@@ -37,11 +59,14 @@ def list_runs(
 @router.get('/results/compare')
 def compare_runs(
     context: ContextDep,
+    actor: ActorDep,
     base_run_id: str = Query(...),
     target_run_id: str = Query(...),
 ) -> RunComparisonView:
     '''按 testpoint_id 对齐两次执行并返回差异。'''
 
+    ensure_run_member(context, base_run_id, actor)
+    ensure_run_member(context, target_run_id, actor)
     return context.task.results.compare_runs(
         CompareRuns(
             base_run_id=base_run_id, target_run_id=target_run_id
@@ -50,7 +75,9 @@ def compare_runs(
 
 
 @router.get('/results/runs/{run_id}')
-def get_run(run_id: str, context: ContextDep) -> RunView:
+def get_run(
+    run_id: str, context: ContextDep, actor: RunMemberDep
+) -> RunView:
     return context.task.results.get_run(GetRun(run_id=run_id))
 
 
@@ -63,6 +90,7 @@ def get_revision_traces(
     testpoint_id: str,
     revision_ver: int,
     context: ContextDep,
+    actor: RunMemberDep,
 ) -> list[dict[str, Any]]:
     '''按需读取一条修订的 HTTP 现场证据；列表与详情接口不带正文。'''
 

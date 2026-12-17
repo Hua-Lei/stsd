@@ -38,7 +38,11 @@ from stsd.agent.events import (
 )
 from stsd.agent.state import ContextReference
 from stsd.agent.views import SessionSummary, SessionView
-from stsd.api.deps import ActorDep, ContextDep
+from stsd.api.deps import (
+    ContextDep,
+    ProjectMemberDep,
+    SessionMemberDep,
+)
 from stsd.api.schemas import (
     ERROR_RESPONSES,
     ChatRequest,
@@ -68,7 +72,7 @@ def start_session(
     project_id: str,
     payload: StartSessionRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> StreamingResponse:
     turn = context.agent.start_session_stream(
         StartSession(
@@ -86,7 +90,7 @@ def chat(
     session_id: str,
     payload: ChatRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: SessionMemberDep,
 ) -> StreamingResponse:
     turn = context.agent.chat_stream(
         Chat(
@@ -101,7 +105,7 @@ def chat(
 
 @router.get('/agent/sessions/{session_id}')
 def get_session(
-    session_id: str, context: ContextDep, actor: ActorDep
+    session_id: str, context: ContextDep, actor: SessionMemberDep
 ) -> SessionView:
     return context.agent.get_session(
         GetSession(actor_id=actor, session_id=session_id)
@@ -110,7 +114,7 @@ def get_session(
 
 @router.get('/projects/{project_id}/agent/sessions')
 def list_sessions(
-    project_id: str, context: ContextDep, actor: ActorDep
+    project_id: str, context: ContextDep, actor: ProjectMemberDep
 ) -> list[SessionSummary]:
     return context.agent.list_sessions(
         ListSessions(actor_id=actor, project_id=project_id)
@@ -122,7 +126,7 @@ def resolve_operations(
     session_id: str,
     payload: ResolveOperationsRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: SessionMemberDep,
 ) -> StreamingResponse:
     '''会话级批量决议；处理完后端只会续跑一次模型循环。'''
 

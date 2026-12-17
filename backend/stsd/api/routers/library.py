@@ -7,7 +7,12 @@ from typing import Any
 
 from fastapi import APIRouter, Query
 
-from stsd.api.deps import ActorDep, ContextDep
+from stsd.api.deps import (
+    ContextDep,
+    LibraryNodeMemberDep,
+    ProjectMemberDep,
+    TestpointMemberDep,
+)
 from stsd.api.errors import ApiError
 from stsd.api.schemas import (
     ERROR_RESPONSES,
@@ -101,7 +106,7 @@ def create_section(
     project_id: str,
     payload: CreateSectionRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> SectionTreeNode:
     return context.library.create_section(
         CreateSection(
@@ -117,6 +122,7 @@ def create_section(
 def get_section_tree(
     project_id: str,
     context: ContextDep,
+    actor: ProjectMemberDep,
     section_id: str | None = Query(default=None),
 ) -> list[TreeNode]:
     return context.library.get_section_tree(
@@ -132,7 +138,7 @@ def add_testpoint(
     project_id: str,
     payload: AddTestPointRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> TestPointTreeNode:
     return context.library.add_testpoint(
         AddTestPoint(
@@ -150,7 +156,7 @@ def add_testpoint(
 
 @router.delete('/library/nodes/{node_id}')
 def delete_node(
-    node_id: str, context: ContextDep, actor: ActorDep
+    node_id: str, context: ContextDep, actor: LibraryNodeMemberDep
 ) -> list[str]:
     return context.library.delete_node(
         DeleteNode(actor_id=actor, node_id=node_id)
@@ -165,7 +171,7 @@ def revise_testpoint(
     testpoint_id: str,
     payload: ReviseTestPointRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: TestpointMemberDep,
 ) -> dict[str, Any]:
     return _detail_payload(
         context.library.revise_testpoint(
@@ -192,7 +198,7 @@ def update_draft_revision(
     revision_ver: int,
     payload: UpdateDraftRevisionRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: TestpointMemberDep,
 ) -> dict[str, Any]:
     '''原地更新草稿修订；已冻结修订返回 409 REVISION_FROZEN。'''
     return _detail_payload(
@@ -217,7 +223,7 @@ def update_draft_revision(
     '/library/testpoints/{testpoint_id}/revisions',
 )
 def list_testpoint_revisions(
-    testpoint_id: str, context: ContextDep
+    testpoint_id: str, context: ContextDep, actor: TestpointMemberDep
 ) -> list[dict[str, Any]]:
     return [
         _detail_payload(detail)
@@ -231,7 +237,7 @@ def list_testpoint_revisions(
     '/library/testpoints/{testpoint_id}/revisions/latest',
 )
 def get_latest_testpoint_revision(
-    testpoint_id: str, context: ContextDep
+    testpoint_id: str, context: ContextDep, actor: TestpointMemberDep
 ) -> dict[str, Any]:
     return _detail_payload(
         context.library.get_testpoint_latest_revision(
@@ -244,7 +250,10 @@ def get_latest_testpoint_revision(
     '/library/testpoints/{testpoint_id}/revisions/{revision_ver}',
 )
 def get_testpoint_revision(
-    testpoint_id: str, revision_ver: int, context: ContextDep
+    testpoint_id: str,
+    revision_ver: int,
+    context: ContextDep,
+    actor: TestpointMemberDep,
 ) -> dict[str, Any]:
     return _detail_payload(
         context.library.get_testpoint_detail(
@@ -264,7 +273,7 @@ def set_implementation(
     revision_ver: int,
     payload: SetImplementationRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: TestpointMemberDep,
 ) -> dict[str, Any]:
     try:
         implementation = parse_implementation(payload.implementation)
@@ -289,7 +298,10 @@ def set_implementation(
     '/library/testpoints/{testpoint_id}/revisions/{revision_ver}/files',
 )
 def get_implementation_files(
-    testpoint_id: str, revision_ver: int, context: ContextDep
+    testpoint_id: str,
+    revision_ver: int,
+    context: ContextDep,
+    actor: TestpointMemberDep,
 ) -> dict[str, str]:
     return context.library.get_implementation_files(
         GetImplementationFiles(
@@ -305,7 +317,7 @@ def audit_and_freeze(
     testpoint_id: str,
     revision_ver: int,
     context: ContextDep,
-    actor: ActorDep,
+    actor: TestpointMemberDep,
 ) -> dict[str, Any]:
     return _detail_payload(
         context.library.audit_and_freeze(

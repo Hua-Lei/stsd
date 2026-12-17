@@ -28,6 +28,7 @@ from stsd.library.command import (
     CreateSection,
     DeleteNode,
     GetImplementationFiles,
+    GetNodeProject,
     GetSectionTree,
     GetTestPointDetail,
     GetTestPointLatestRevision,
@@ -285,6 +286,15 @@ def audit_and_freeze(uow: AbstractUnitOfWork,
 # ---------------------------------------------------------------------------
 # 读接口
 # ---------------------------------------------------------------------------
+def get_node_project(
+    uow: AbstractUnitOfWork, command: GetNodeProject
+) -> str:
+    '''get_node_project：返回节点所属项目标识。'''
+
+    with uow:
+        return _require_node(uow, command.node_id).project_id
+
+
 def get_section_tree(uow: AbstractUnitOfWork,
                      command: GetSectionTree) -> list[TreeNode]:
     '''get_section_tree：返回该节点下未删除的直接子节点。'''

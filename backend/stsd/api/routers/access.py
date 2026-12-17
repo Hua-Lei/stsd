@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter
 
 from stsd.access import (
@@ -19,6 +21,7 @@ from stsd.access import (
     DocumentView,
     GetProject,
     GetProjectMembers,
+    GetUser,
     GetProjectVersion,
     GetProjectVersionDocument,
     GetUserProjects,
@@ -39,9 +42,12 @@ from stsd.access import (
     UpdateProjectEnvironment,
     UpdateProjectVersionDocument,
     UserInfo,
+    UserNotFound,
     UserView,
 )
-from stsd.api.deps import ActorDep, ContextDep
+from stsd.api.auth import issue_access_token
+from stsd.api.deps import ActorDep, ContextDep, ProjectMemberDep
+from stsd.api.errors import ApiError
 from stsd.api.schemas import (
     ERROR_RESPONSES,
     AddProjectMemberRequest,
@@ -86,13 +92,31 @@ def _document(payload: DocumentRequest) -> Document:
     return Document(kind=kind, text=text, name=name)
 
 
+def _session_response(
+    user: UserView, context: ContextDep
+) -> dict[str, Any]:
+    settings = context.auth
+    return {
+        'user_id': user.user_id,
+        'name': user.name,
+        'email': user.email,
+        'access_token': issue_access_token(
+            user.user_id,
+            settings.auth_secret,
+            settings.auth_ttl_seconds,
+        ),
+        'token_type': 'bearer',
+        'expires_in': settings.auth_ttl_seconds,
+    }
+
+
 @router.post('/users', status_code=201)
 def create_user(
-    payload: CreateUserRequest, context: ContextDep, actor: ActorDep
-) -> UserView:
-    return context.access.create_user(
+    payload: CreateUserRequest, context: ContextDep
+) -> dict[str, Any]:
+    user = context.access.create_user(
         CreateUser(
-            actor_id=actor,
+            actor_id='self',
             user_info=UserInfo(
                 name=payload.name,
                 password=payload.password,
@@ -100,19 +124,37 @@ def create_user(
             ),
         )
     )
+    return _session_response(user, context)
 
 
 @router.post('/users/login')
-def login(payload: LoginRequest, context: ContextDep) -> UserView:
-    return context.access.authenticate_user(
+def login(
+    payload: LoginRequest, context: ContextDep
+) -> dict[str, Any]:
+    user = context.access.authenticate_user(
         AuthenticateUser(email=payload.email, password=payload.password)
     )
+    return _session_response(user, context)
+
+
+@router.get('/auth/me')
+def get_current_user(actor: ActorDep, context: ContextDep) -> UserView:
+    try:
+        return context.access.get_user(GetUser(user_id=actor))
+    except UserNotFound as exc:
+        raise ApiError(
+            401, 'UNAUTHORIZED', 'access token subject no longer exists'
+        ) from exc
 
 
 @router.get('/users/{user_id}/projects')
 def get_user_projects(
-    user_id: str, context: ContextDep
+    user_id: str, context: ContextDep, actor: ActorDep
 ) -> list[ProjectView]:
+    if user_id != actor:
+        raise ApiError(
+            403, 'FORBIDDEN', 'users may only list their own projects'
+        )
     return [
         _masked_project(project)
         for project in context.access.get_user_projects(
@@ -141,7 +183,7 @@ def update_project(
     project_id: str,
     payload: UpdateProjectRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectView:
     return _masked_project(
         context.access.update_project(
@@ -156,7 +198,9 @@ def update_project(
 
 
 @router.get('/projects/{project_id}')
-def get_project(project_id: str, context: ContextDep) -> ProjectView:
+def get_project(
+    project_id: str, context: ContextDep, actor: ProjectMemberDep
+) -> ProjectView:
     return _masked_project(
         context.access.get_project(GetProject(project_id=project_id))
     )
@@ -164,7 +208,7 @@ def get_project(project_id: str, context: ContextDep) -> ProjectView:
 
 @router.get('/projects/{project_id}/environments')
 def list_project_environments(
-    project_id: str, context: ContextDep
+    project_id: str, context: ContextDep, actor: ProjectMemberDep
 ) -> ProjectEnvironmentsView:
     return context.access.list_project_environments(
         ListProjectEnvironments(project_id=project_id)
@@ -178,7 +222,7 @@ def add_project_environment(
     project_id: str,
     payload: EnvironmentRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectEnvironmentView:
     return context.access.add_project_environment(
         AddProjectEnvironment(
@@ -195,7 +239,7 @@ def update_project_environment(
     env_id: str,
     payload: EnvironmentRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectEnvironmentView:
     return context.access.update_project_environment(
         UpdateProjectEnvironment(
@@ -214,7 +258,7 @@ def remove_project_environment(
     project_id: str,
     env_id: str,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectEnvironmentsView:
     return context.access.remove_project_environment(
         RemoveProjectEnvironment(
@@ -225,7 +269,7 @@ def remove_project_environment(
 
 @router.delete('/projects/{project_id}')
 def delete_project(
-    project_id: str, context: ContextDep, actor: ActorDep
+    project_id: str, context: ContextDep, actor: ProjectMemberDep
 ) -> DeleteProjectResult:
     result = context.access.delete_project(
         DeleteProject(actor_id=actor, project_id=project_id)
@@ -236,7 +280,7 @@ def delete_project(
 
 @router.get('/projects/{project_id}/members')
 def get_project_members(
-    project_id: str, context: ContextDep
+    project_id: str, context: ContextDep, actor: ProjectMemberDep
 ) -> list[ProjectMemberView]:
     return context.access.get_project_members(
         GetProjectMembers(project_id=project_id)
@@ -251,7 +295,7 @@ def add_project_member(
     project_id: str,
     payload: AddProjectMemberRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectMemberView:
     return context.access.add_user_to_project(
         AddUserToProject(
@@ -267,7 +311,7 @@ def remove_project_member(
     project_id: str,
     user_id: str,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> RemoveProjectMemberResult:
     return context.access.remove_user_from_project(
         RemoveUserFromProject(
@@ -280,7 +324,7 @@ def remove_project_member(
 
 @router.get('/projects/{project_id}/versions')
 def list_project_versions(
-    project_id: str, context: ContextDep
+    project_id: str, context: ContextDep, actor: ProjectMemberDep
 ) -> list[str]:
     return context.access.list_project_versions(
         ListProjectVersions(project_id=project_id)
@@ -295,7 +339,7 @@ def add_project_version(
     project_id: str,
     payload: AddProjectVersionRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectVersionView:
     return context.access.add_project_version(
         AddProjectVersion(
@@ -311,7 +355,10 @@ def add_project_version(
     '/projects/{project_id}/versions/{proj_ver}',
 )
 def get_project_version(
-    project_id: str, proj_ver: str, context: ContextDep
+    project_id: str,
+    proj_ver: str,
+    context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> ProjectVersionView:
     return context.access.get_project_version(
         GetProjectVersion(project_id=project_id, proj_ver=proj_ver)
@@ -325,6 +372,7 @@ def list_project_version_documents(
     project_id: str,
     proj_ver: str,
     context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> list[DocumentSummaryView]:
     return context.access.list_project_version_documents(
         ListProjectVersionDocuments(project_id=project_id, proj_ver=proj_ver)
@@ -340,7 +388,7 @@ def add_project_version_document(
     proj_ver: str,
     payload: AddProjectVersionDocumentRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectVersionView:
     return context.access.add_project_version_document(
         AddProjectVersionDocument(
@@ -362,7 +410,7 @@ def replace_project_version_docs(
     proj_ver: str,
     payload: ReplaceProjectVersionDocsRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectVersionView:
     return context.access.replace_project_version_docs(
         ReplaceProjectVersionDocs(
@@ -382,6 +430,7 @@ def get_project_version_document(
     proj_ver: str,
     doc_id: str,
     context: ContextDep,
+    actor: ProjectMemberDep,
 ) -> DocumentView:
     return context.access.get_project_version_document(
         GetProjectVersionDocument(
@@ -399,7 +448,7 @@ def update_project_version_document(
     doc_id: str,
     payload: UpdateProjectVersionDocumentRequest,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectVersionView:
     return context.access.update_project_version_document(
         UpdateProjectVersionDocument(
@@ -421,7 +470,7 @@ def remove_project_version_document(
     proj_ver: str,
     doc_id: str,
     context: ContextDep,
-    actor: ActorDep,
+    actor: ProjectMemberDep,
 ) -> ProjectVersionView:
     return context.access.remove_project_version_document(
         RemoveProjectVersionDocument(

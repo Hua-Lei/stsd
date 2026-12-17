@@ -53,6 +53,7 @@ from stsd.agent.views import (
 from stsd.api import create_app
 from stsd.config import get_engine
 from stsd.library.adapters.files import LocalFileStore
+from tests.auth_helpers import issue_headers
 
 CREATED_AT = '2026-12-02T10:00:00.000Z'
 SSE_PATH = '/api/projects/proj_1/agent/sessions'
@@ -151,6 +152,28 @@ class FakeAgent:
             events=iter(self.resolve_events),
         )
 
+    def session_project_id(self, command: object) -> str | None:
+        session_id = getattr(command, 'session_id', '')
+        return 'proj_1' if session_id == 'ses_1' else None
+
+
+class FakeAccess:
+    '''只提供入口层成员校验需要的项目成员查询。'''
+
+    def __init__(self) -> None:
+        self.members = {'proj_1': {'actor-1'}}
+
+    def get_project_members(self, command: object) -> list[object]:
+        from stsd.access import ProjectNotFound
+
+        project_id = getattr(command, 'project_id', '')
+        if project_id not in self.members:
+            raise ProjectNotFound(project_id)
+        return [
+            SimpleNamespace(user_id=user_id)
+            for user_id in self.members[project_id]
+        ]
+
 
 class AgentApiTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -173,10 +196,14 @@ class AgentApiTest(unittest.TestCase):
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.fake = FakeAgent()
+        original = self.app.state.context
         self.app.state.context = SimpleNamespace(
-            agent=self.fake, shutdown=lambda: None
+            agent=self.fake,
+            auth=original.auth,
+            access=FakeAccess(),
+            shutdown=lambda: None,
         )
-        self.headers = {'X-Actor-Id': 'actor-1'}
+        self.headers = issue_headers(self.app, 'actor-1')
 
     def tearDown(self) -> None:
         self.client.__exit__(None, None, None)
@@ -519,22 +546,22 @@ class AgentApiTest(unittest.TestCase):
                 ]
             },
         )
-        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.status_code, 401)
         self.assertEqual(
             response.json(),
             {
                 'error': {
-                    'code': 'ACTOR_REQUIRED',
-                    'message': 'X-Actor-Id header is required',
+                    'code': 'UNAUTHORIZED',
+                    'message': 'missing or invalid Authorization header',
                 }
             },
         )
         self.assertEqual(self.fake.calls, {})
 
         response = self.client.get(SSE_PATH)
-        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.status_code, 401)
         self.assertEqual(
-            response.json()['error']['code'], 'ACTOR_REQUIRED'
+            response.json()['error']['code'], 'UNAUTHORIZED'
         )
 
     def test_agent_error_mapping(self) -> None:

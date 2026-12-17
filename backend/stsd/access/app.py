@@ -30,6 +30,7 @@ from stsd.access.command import (
     GetProject,
     GetProjectConfigRaw,
     GetProjectMembers,
+    GetUser,
     GetProjectVersion,
     GetProjectVersionDocument,
     GetUserProjects,
@@ -56,6 +57,7 @@ from stsd.access.service_layer.service import (
     get_project,
     get_project_config_raw,
     get_project_members,
+    get_user,
     get_project_version,
     get_project_version_document,
     get_user_projects,
@@ -126,6 +128,7 @@ class AccessApp:
         [RemoveUserFromProject], RemoveProjectMemberResult
     ]
     get_user_projects: Callable[[GetUserProjects], list[ProjectView]]
+    get_user: Callable[[GetUser], UserView]
     get_project: Callable[[GetProject], ProjectView]
     get_project_config_raw: Callable[[GetProjectConfigRaw], ProjectConfigView]
     add_project_environment: Callable[
@@ -185,6 +188,7 @@ def build_access_app(
         add_user_to_project=bind(add_user_to_project),
         remove_user_from_project=bind(remove_user_from_project),
         get_user_projects=bind(get_user_projects),
+        get_user=bind(get_user),
         get_project=bind(get_project),
         get_project_config_raw=bind(get_project_config_raw),
         add_project_environment=bind(add_project_environment),

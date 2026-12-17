@@ -31,6 +31,7 @@ from stsd.access.command import (
     GetProject,
     GetProjectConfigRaw,
     GetProjectMembers,
+    GetUser,
     GetProjectVersion,
     GetProjectVersionDocument,
     GetUserProjects,
@@ -569,6 +570,16 @@ def remove_user_from_project(
 # ---------------------------------------------------------------------------
 # 读接口
 # ---------------------------------------------------------------------------
+def get_user(uow: AbstractUnitOfWork, command: GetUser) -> UserView:
+    '''get_user：按 user_id 读取用户资料。'''
+
+    with uow:
+        user = uow.access.get_user(command.user_id)
+        if user is None:
+            raise UserNotFound(command.user_id)
+        return _user_view(user)
+
+
 def get_user_projects(uow: AbstractUnitOfWork,
                       command: GetUserProjects) -> list[ProjectView]:
     '''get_user_projects：列出用户所属的全部项目。'''

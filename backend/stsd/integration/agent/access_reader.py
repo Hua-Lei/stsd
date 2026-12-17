@@ -25,9 +25,12 @@ from stsd.access import (
 from stsd.agent.ports import ProjectContextReader
 from stsd.agent.records import (
     DocumentLookupResult,
+    ExclusionItemRecord,
     ProjectDocument,
     ProjectDocumentSummary,
     ProjectInfo,
+    ScopeItemRecord,
+    VersionScopeRecord,
 )
 
 
@@ -94,6 +97,38 @@ class AccessProjectContextReader(ProjectContextReader):
             return DocumentLookupResult(version_exists=True)
         return DocumentLookupResult(
             version_exists=True, document=_project_document(document)
+        )
+
+    def get_version_scope(
+        self, project_id: str, proj_ver: str
+    ) -> VersionScopeRecord | None:
+        try:
+            version = self._access.get_project_version(
+                GetProjectVersion(project_id=project_id, proj_ver=proj_ver)
+            )
+        except AccessError:
+            return None
+        scope = getattr(version, 'scope', None)
+        if scope is None:
+            return VersionScopeRecord()
+        return VersionScopeRecord(
+            summary=scope.summary,
+            in_scope=tuple(
+                ScopeItemRecord(
+                    kind=item.kind,
+                    ref=item.ref,
+                    title=item.title,
+                    note=item.note,
+                )
+                for item in scope.in_scope
+            ),
+            exclusions=tuple(
+                ExclusionItemRecord(
+                    target=item.target,
+                    reason=item.reason,
+                )
+                for item in scope.exclusions
+            ),
         )
 
 

@@ -34,6 +34,7 @@ from stsd.access.command import (
     UpdateProject,
     UpdateProjectEnvironment,
     UpdateProjectVersionDocument,
+    UpdateProjectVersionScope,
 )
 from stsd.access.domain.errors import (
     AccessError,
@@ -51,7 +52,15 @@ from stsd.access.domain.errors import (
 
 # 只导出命令的输入类型。Project、ProjectVersion、User、ProjectMember 是被
 # ORM 映射的聚合，留在模块内部；外部读到的是 views 里的读模型。
-from stsd.access.domain.model import Document, DocumentKind, UserInfo
+from stsd.access.domain.model import (
+    Document,
+    DocumentKind,
+    ExclusionItem,
+    ScopeItem,
+    ScopeItemKind,
+    UserInfo,
+    VersionScope,
+)
 from stsd.access.service_layer.service import (
     add_project_environment,
     add_project_version,
@@ -77,6 +86,7 @@ from stsd.access.service_layer.service import (
     update_project,
     update_project_environment,
     update_project_version_document,
+    update_project_version_scope,
 )
 from stsd.access.service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -86,6 +96,7 @@ from stsd.access.service_layer.views import (
     DeleteProjectResult,
     DocumentSummaryView,
     DocumentView,
+    ExclusionItemView,
     ProjectConfigView,
     ProjectEnvironmentView,
     ProjectEnvironmentsView,
@@ -93,7 +104,9 @@ from stsd.access.service_layer.views import (
     ProjectVersionView,
     ProjectView,
     RemoveProjectMemberResult,
+    ScopeItemView,
     UserView,
+    VersionScopeView,
 )
 
 __all__ = [
@@ -118,6 +131,8 @@ __all__ = [
     'DuplicateProjectVersion',
     'DuplicateUserEmail',
     'EnvironmentNotFound',
+    'ExclusionItem',
+    'ExclusionItemView',
     'GetProject',
     'GetProjectConfigRaw',
     'GetProjectMembers',
@@ -142,13 +157,19 @@ __all__ = [
     'RemoveProjectVersionDocument',
     'RemoveUserFromProject',
     'ReplaceProjectVersionDocs',
+    'ScopeItem',
+    'ScopeItemKind',
+    'ScopeItemView',
     'SqlAlchemyUnitOfWork',
     'UpdateProject',
     'UpdateProjectEnvironment',
     'UpdateProjectVersionDocument',
+    'UpdateProjectVersionScope',
     'UserInfo',
     'UserNotFound',
     'UserView',
+    'VersionScope',
+    'VersionScopeView',
     'add_project_environment',
     'add_project_version',
     'add_project_version_document',
@@ -174,4 +195,5 @@ __all__ = [
     'update_project',
     'update_project_environment',
     'update_project_version_document',
+    'update_project_version_scope',
 ]

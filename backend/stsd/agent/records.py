@@ -46,6 +46,33 @@ class ProjectDocumentSummary:
 
 
 @dataclass(frozen=True)
+class ScopeItemRecord:
+    '''本轮纳入测试范围的条目。'''
+
+    kind: str
+    ref: str
+    title: str = ''
+    note: str = ''
+
+
+@dataclass(frozen=True)
+class ExclusionItemRecord:
+    '''本轮排除项及原因。'''
+
+    target: str
+    reason: str = ''
+
+
+@dataclass(frozen=True)
+class VersionScopeRecord:
+    '''项目版本的本轮测试范围与排除项快照。'''
+
+    summary: str = ''
+    in_scope: tuple[ScopeItemRecord, ...] = ()
+    exclusions: tuple[ExclusionItemRecord, ...] = ()
+
+
+@dataclass(frozen=True)
 class DocumentLookupResult:
     '''按 doc_id 读取文档的结果。
 

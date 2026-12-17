@@ -157,6 +157,19 @@ def _read_specs() -> tuple[ToolSpec, ...]:
             execute=_list_version_docs,
         ),
         ToolSpec(
+            name='get_version_scope',
+            description=(
+                '读取指定项目版本的本轮测试范围（summary、in_scope）与排除项'
+                '（exclusions 及排除原因）。规划测试用例前应先核对范围，避免为'
+                '排除项生成用例。'
+            ),
+            parameters_schema=_parameters(
+                {'proj_ver': {'type': 'string'}}, ('proj_ver',)
+            ),
+            requires_approval=False,
+            execute=_get_version_scope,
+        ),
+        ToolSpec(
             name='get_version_doc',
             description=(
                 '按 doc_id 读取单份文档：需求等说明性文档返回完整原文；'
@@ -706,6 +719,46 @@ def _list_version_docs(
                 'char_count': document.char_count,
             }
             for document in documents
+        ],
+    }
+
+
+def _get_version_scope(
+    context: ToolContext, arguments: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    proj_ver = _required_text(arguments, 'proj_ver')
+    getter = getattr(context.projects, 'get_version_scope', None)
+    if getter is None:
+        return {
+            'proj_ver': proj_ver,
+            'summary': '',
+            'in_scope': [],
+            'exclusions': [],
+        }
+    scope = getter(context.project_id, proj_ver)
+    if scope is None:
+        raise ToolFailure(
+            'PROJECT_VERSION_NOT_FOUND',
+            f'project has no version {proj_ver!r}',
+        )
+    return {
+        'proj_ver': proj_ver,
+        'summary': scope.summary,
+        'in_scope': [
+            {
+                'kind': item.kind,
+                'ref': item.ref,
+                'title': item.title,
+                'note': item.note,
+            }
+            for item in scope.in_scope
+        ],
+        'exclusions': [
+            {
+                'target': item.target,
+                'reason': item.reason,
+            }
+            for item in scope.exclusions
         ],
     }
 

@@ -29,6 +29,7 @@ from .ports import (
     ProjectNameReader,
     RunEvidenceReader,
     RunReportAssistant,
+    VersionScopeReader,
 )
 from .service_layer import service
 from .service_layer.unit_of_work import (
@@ -77,6 +78,7 @@ def build_analysis_app(
     exporter: AnalysisExporter | None = None,
     project_names: ProjectNameReader | None = None,
     run_assistant: RunReportAssistant | None = None,
+    version_scopes: VersionScopeReader | None = None,
 ) -> AnalysisApp:
     def new_uow() -> SqlAlchemyUnitOfWork:
         return SqlAlchemyUnitOfWork(session_factory)
@@ -111,7 +113,12 @@ def build_analysis_app(
 
     def generate_run_report(command: GenerateRunReport) -> RunReportView:
         return service.generate_run_report(
-            new_uow(), evidence, run_assistant, project_names, command
+            new_uow(),
+            evidence,
+            run_assistant,
+            project_names,
+            command,
+            version_scopes=version_scopes,
         )
 
     return AnalysisApp(

@@ -34,6 +34,7 @@ import {
 import DocumentReader from '../components/DocumentReader'
 import EnvironmentManager from '../components/EnvironmentManager'
 import RatioRing from '../components/RatioRing'
+import VersionScopePanel from '../components/VersionScopePanel'
 import type {
   DemoRun,
   ProjectVersion,
@@ -159,6 +160,7 @@ export default function ProjectPage({
       requirements?: string
       requirementsName?: string
       openapi?: string
+      scopeSummary?: string
     }>(),
     [memberForm] = Form.useForm<{ id: string }>(),
     [membersLoad, setMembersLoad] = useState<'loading' | 'ready' | 'error'>(
@@ -270,6 +272,12 @@ export default function ProjectPage({
     versions = project.versions.map((v) => ({ value: v.id, label: v.id })),
     req = project.versions.find((v) => v.id === reqVersion) ?? project.versions[0] ?? placeholder,
     api = project.versions.find((v) => v.id === apiVersion) ?? project.versions[0] ?? placeholder,
+    activeVersion =
+      project.versions.find((v) => v.id === currentVersion) ?? project.versions[0] ?? placeholder,
+    activeEndpointOptions = apiEntries(activeVersion.openapi).map((e) => ({
+      value: `${e.method} ${e.path}`,
+      label: `${e.method} ${e.path}${e.operation.summary ? ` · ${String(e.operation.summary)}` : ''}`,
+    })),
     document = req.requirements.find((doc) => doc.id === documentId) ?? req.requirements[0],
     modalVersion = project.versions.find((v) => v.id === currentVersion),
     modalDocuments = modalVersion ? versionDocuments(modalVersion) : []
@@ -679,7 +687,17 @@ export default function ProjectPage({
         </div>
       </section>
       {project.versions.length ? (
-        <div className="project-assets">
+        <>
+          <VersionScopePanel
+            project={project}
+            version={activeVersion}
+            endpointOptions={activeEndpointOptions}
+            backend={backend}
+            actorId={actorId}
+            onChange={onChange}
+            onOpenEnvironments={backend ? () => setEnvManagerOpen(true) : undefined}
+          />
+          <div className="project-assets">
           <section className="glass-card asset-panel">
             <header className="asset-heading">
               <h2>
@@ -806,6 +824,7 @@ export default function ProjectPage({
             )}
           </section>
         </div>
+        </>
       ) : (
         <section className="glass-card asset-panel project-empty-state">
           <Empty
@@ -1057,11 +1076,13 @@ export default function ProjectPage({
             requirements,
             requirementsName,
             openapi,
+            scopeSummary,
           }: {
             name: string
             requirements?: string
             requirementsName?: string
             openapi?: string
+            scopeSummary?: string
           }) => {
             const nextName = name.trim()
             if (project.versions.some((v) => v.id === nextName)) {
@@ -1109,13 +1130,17 @@ export default function ProjectPage({
               void message.error('版本至少需要一份需求文档或包含接口的 OpenAPI 文档')
               return
             }
-            const next = {
+            const trimmedScopeSummary = scopeSummary?.trim()
+            const next: ProjectVersion = {
               ...structuredClone(source),
               id: nextName,
               createdAt: now(),
               requirements: nextRequirements,
               openapi: nextOpenapi,
               documents: undefined,
+              scope: trimmedScopeSummary
+                ? { summary: trimmedScopeSummary, in_scope: [], exclusions: [] }
+                : undefined,
             }
             let created: ProjectVersion = next
             if (backend) {
@@ -1194,6 +1219,13 @@ export default function ProjectPage({
           </Upload>
           <Form.Item name="openapi" label="接口文档 OpenAPI JSON（可选）">
             <Input.TextArea rows={4} placeholder='留空则继承当前版本；填写时需包含 "paths" 对象' />
+          </Form.Item>
+          <Form.Item name="scopeSummary" label="本轮测试范围简述（可选）">
+            <Input.TextArea
+              rows={2}
+              maxLength={4000}
+              placeholder="简述本轮测试范围与目标；详细纳入条目与排除项可在创建后编辑"
+            />
           </Form.Item>
         </Form>
       </Modal>

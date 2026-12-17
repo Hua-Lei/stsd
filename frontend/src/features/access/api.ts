@@ -90,11 +90,59 @@ export interface DocumentInput {
   text: string
 }
 
+export type ScopeItemKind = 'requirement' | 'endpoint' | 'other'
+
+export interface ScopeItemView {
+  kind: ScopeItemKind
+  ref: string
+  title: string
+  note: string
+}
+
+export interface ExclusionItemView {
+  target: string
+  reason: string
+}
+
+export interface VersionScopeView {
+  summary: string
+  in_scope: ScopeItemView[]
+  exclusions: ExclusionItemView[]
+}
+
 export interface ProjectVersionView {
   project_id: string
   proj_ver: string
   docs: DocumentView[]
   created_at: string
+  scope?: VersionScopeView
+}
+
+export interface CoveredCaseRef {
+  testpoint_id: string
+  name: string
+  revision_ver: number
+  proj_ver: string
+}
+
+export interface RequirementCoverageItem {
+  req_id: string
+  title: string
+  note: string
+  covered: boolean
+  frozen_cases: CoveredCaseRef[]
+}
+
+export interface VersionCoverageView {
+  project_id: string
+  proj_ver: string
+  covered_count: number
+  total_count: number
+  coverage_rate: number | null
+  items: RequirementCoverageItem[]
+  uncovered_req_ids: string[]
+  frozen_testpoint_count: number
+  exclusion_count: number
 }
 
 const AUTH_ACTOR_ID = 'web-console'
@@ -263,13 +311,46 @@ export function addProjectVersion(
   docs: DocumentInput[],
   actorId: string,
   options: RequestOptions = {},
+  scope?: VersionScopeView,
 ): Promise<ProjectVersionView> {
   return request<ProjectVersionView>(versionsPath(projectId), {
     ...options,
     method: 'POST',
     actorId,
-    body: { proj_ver: version, docs },
+    body: scope ? { proj_ver: version, docs, scope } : { proj_ver: version, docs },
   })
+}
+
+export function updateProjectVersionScope(
+  projectId: string,
+  version: string,
+  scope: VersionScopeView,
+  actorId: string,
+  options: RequestOptions = {},
+): Promise<ProjectVersionView> {
+  return request<ProjectVersionView>(
+    `${versionsPath(projectId)}/${encodeURIComponent(version)}/scope`,
+    {
+      ...options,
+      method: 'PUT',
+      actorId,
+      body: scope,
+    },
+  )
+}
+
+export function getProjectVersionCoverage(
+  projectId: string,
+  version: string,
+  options: RequestOptions = {},
+): Promise<VersionCoverageView> {
+  return request<VersionCoverageView>(
+    `${versionsPath(projectId)}/${encodeURIComponent(version)}/coverage`,
+    {
+      ...options,
+      method: 'GET',
+    },
+  )
 }
 
 function versionDocumentsPath(projectId: string, version: string): string {

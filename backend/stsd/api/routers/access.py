@@ -17,6 +17,7 @@ from stsd.access import (
     Document,
     DocumentSummaryView,
     DocumentView,
+    ExclusionItem,
     GetProject,
     GetProjectMembers,
     GetProjectVersion,
@@ -35,11 +36,14 @@ from stsd.access import (
     RemoveProjectVersionDocument,
     RemoveUserFromProject,
     ReplaceProjectVersionDocs,
+    ScopeItem,
     UpdateProject,
     UpdateProjectEnvironment,
     UpdateProjectVersionDocument,
+    UpdateProjectVersionScope,
     UserInfo,
     UserView,
+    VersionScope,
 )
 from stsd.api.deps import ActorDep, ContextDep
 from stsd.api.schemas import (
@@ -55,6 +59,12 @@ from stsd.api.schemas import (
     ReplaceProjectVersionDocsRequest,
     UpdateProjectRequest,
     UpdateProjectVersionDocumentRequest,
+    UpdateProjectVersionScopeRequest,
+    VersionScopeRequest,
+)
+from stsd.integration.version_coverage import (
+    VersionCoverageSummary,
+    compute_version_coverage,
 )
 from stsd.shared.env_config import mask_web_config
 
@@ -84,6 +94,30 @@ def _document(payload: DocumentRequest) -> Document:
     if doc_id:
         return Document(kind=kind, text=text, doc_id=doc_id, name=name)
     return Document(kind=kind, text=text, name=name)
+
+
+def _version_scope(payload: VersionScopeRequest | None) -> VersionScope:
+    if payload is None:
+        return VersionScope()
+    return VersionScope(
+        summary=payload.summary,
+        in_scope=tuple(
+            ScopeItem(
+                kind=item.kind,
+                ref=item.ref,
+                title=item.title,
+                note=item.note,
+            )
+            for item in payload.in_scope
+        ),
+        exclusions=tuple(
+            ExclusionItem(
+                target=item.target,
+                reason=item.reason,
+            )
+            for item in payload.exclusions
+        ),
+    )
 
 
 @router.post('/users', status_code=201)
@@ -303,6 +337,7 @@ def add_project_version(
             project_id=project_id,
             proj_ver=payload.proj_ver,
             docs=[_document(document) for document in payload.docs],
+            scope=_version_scope(payload.scope),
         )
     )
 
@@ -315,6 +350,37 @@ def get_project_version(
 ) -> ProjectVersionView:
     return context.access.get_project_version(
         GetProjectVersion(project_id=project_id, proj_ver=proj_ver)
+    )
+
+
+@router.put(
+    '/projects/{project_id}/versions/{proj_ver}/scope',
+)
+def update_project_version_scope(
+    project_id: str,
+    proj_ver: str,
+    payload: UpdateProjectVersionScopeRequest,
+    context: ContextDep,
+    actor: ActorDep,
+) -> ProjectVersionView:
+    return context.access.update_project_version_scope(
+        UpdateProjectVersionScope(
+            actor_id=actor,
+            project_id=project_id,
+            proj_ver=proj_ver,
+            scope=_version_scope(payload),
+        )
+    )
+
+
+@router.get(
+    '/projects/{project_id}/versions/{proj_ver}/coverage',
+)
+def get_project_version_coverage(
+    project_id: str, proj_ver: str, context: ContextDep
+) -> VersionCoverageSummary:
+    return compute_version_coverage(
+        context.access, context.library, project_id, proj_ver
     )
 
 

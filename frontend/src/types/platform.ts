@@ -23,6 +23,22 @@ export interface VersionDocument {
   kind: VersionDocumentKind
   text: string
 }
+export type ScopeItemKind = 'requirement' | 'endpoint' | 'other'
+export interface ScopeItem {
+  kind: ScopeItemKind
+  ref: string
+  title: string
+  note: string
+}
+export interface ExclusionItem {
+  target: string
+  reason: string
+}
+export interface VersionScope {
+  summary: string
+  in_scope: ScopeItem[]
+  exclusions: ExclusionItem[]
+}
 export interface ProjectVersion {
   id: string
   createdAt: string
@@ -30,6 +46,7 @@ export interface ProjectVersion {
   openapi: JsonObject
   /** 后端版本的完整文档列表；本地示例项目为空。 */
   documents?: VersionDocument[]
+  scope?: VersionScope
 }
 /** 项目概览当前查看的版本；两个文档面板可单独回看历史版本。 */
 export interface ProjectVersionSelection {

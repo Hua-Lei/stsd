@@ -60,6 +60,7 @@ from ..ports import (
     RunReportAssistant,
     RunReportRequest,
     ResultSnapshot,
+    VersionScopeReader,
 )
 from . import markdown, views
 from .unit_of_work import AbstractUnitOfWork
@@ -455,6 +456,7 @@ def generate_run_report(
     assistant: RunReportAssistant | None,
     project_names: ProjectNameReader | None,
     command: GenerateRunReport,
+    version_scopes: VersionScopeReader | None = None,
 ) -> views.RunReportView:
     _require_text(command.project_id, "project_id")
     _require_text(command.actor_id, "actor_id")
@@ -496,6 +498,12 @@ def generate_run_report(
     project_name = ""
     if project_names is not None:
         project_name = project_names.get_name(command.project_id) or ""
+    project_version = head.project_version if head is not None else ""
+    version_scope = (
+        version_scopes.get_scope(command.project_id, project_version)
+        if version_scopes is not None and project_version
+        else None
+    )
     content = assistant.generate(
         RunReportRequest(
             project_id=command.project_id,
@@ -503,9 +511,7 @@ def generate_run_report(
             run_id=command.run_id,
             task_id=task_id,
             task_name=head.task_name if head is not None else "",
-            project_version=(
-                head.project_version if head is not None else ""
-            ),
+            project_version=project_version,
             target_base_url=(
                 head.target_base_url if head is not None else ""
             ),
@@ -513,17 +519,24 @@ def generate_run_report(
             project_name=project_name,
             results=tuple(results),
             analyses=analysis_views,
+            env_name=head.env_name if head is not None else "",
+            target_version=(
+                head.target_version if head is not None else ""
+            ),
+            version_scope=version_scope,
         )
     )
     body = content.strip() if isinstance(content, str) else ""
     if not body:
         raise ModelAssistFailed("model returned an empty run report")
+    appendix = markdown.render_scope_appendix(version_scope)
+    full_content = f"{body}\n\n{appendix}\n" if appendix else f"{body}\n"
     now = utc_now()
     report = RunAnalysisReport.create(
         run_id=command.run_id,
         project_id=command.project_id,
         task_id=task_id,
-        content=body + "\n",
+        content=full_content,
         generated_by=command.actor_id,
         generated_at=now,
         based_on=basis,

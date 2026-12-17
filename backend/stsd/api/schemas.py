@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from stsd.access import DocumentKind
+from stsd.access import DocumentKind, ScopeItemKind
 from stsd.agent.state import ContextKind
 
 
@@ -84,11 +84,40 @@ class DocumentRequest(RequestBody):
     name: str = ''
 
 
+class ScopeItemRequest(RequestBody):
+    '''纳入本轮测试范围的一条条目。'''
+
+    kind: ScopeItemKind = 'requirement'
+    ref: str
+    title: str = ''
+    note: str = ''
+
+
+class ExclusionItemRequest(RequestBody):
+    '''本轮测试的排除项及原因。'''
+
+    target: str
+    reason: str = ''
+
+
+class VersionScopeRequest(RequestBody):
+    '''项目版本的本轮测试范围与排除项。'''
+
+    summary: str = ''
+    in_scope: list[ScopeItemRequest] = Field(default_factory=list)
+    exclusions: list[ExclusionItemRequest] = Field(default_factory=list)
+
+
+class UpdateProjectVersionScopeRequest(VersionScopeRequest):
+    '''更新项目版本的本轮测试范围与排除项。'''
+
+
 class AddProjectVersionRequest(RequestBody):
     '''添加项目版本及其文档。'''
 
     proj_ver: str
     docs: list[DocumentRequest] = Field(default_factory=list)
+    scope: VersionScopeRequest | None = None
 
 
 class ReplaceProjectVersionDocsRequest(RequestBody):

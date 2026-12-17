@@ -43,6 +43,7 @@ from stsd.access.command import (
     UpdateProject,
     UpdateProjectEnvironment,
     UpdateProjectVersionDocument,
+    UpdateProjectVersionScope,
 )
 from stsd.access.service_layer.service import (
     add_project_environment,
@@ -69,6 +70,7 @@ from stsd.access.service_layer.service import (
     update_project,
     update_project_environment,
     update_project_version_document,
+    update_project_version_scope,
 )
 from stsd.access.service_layer.unit_of_work import (
     AbstractUnitOfWork,
@@ -114,6 +116,9 @@ class AccessApp:
     ]
     remove_project_version_document: Callable[
         [RemoveProjectVersionDocument], ProjectVersionView
+    ]
+    update_project_version_scope: Callable[
+        [UpdateProjectVersionScope], ProjectVersionView
     ]
     list_project_version_documents: Callable[
         [ListProjectVersionDocuments], list[DocumentSummaryView]
@@ -181,6 +186,9 @@ def build_access_app(
         ),
         remove_project_version_document=bind(
             remove_project_version_document
+        ),
+        update_project_version_scope=bind(
+            update_project_version_scope
         ),
         add_user_to_project=bind(add_user_to_project),
         remove_user_from_project=bind(remove_user_from_project),

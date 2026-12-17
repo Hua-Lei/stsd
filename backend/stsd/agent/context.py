@@ -35,6 +35,7 @@ from stsd.agent.records import (
     RevisionDetail,
     RunDetail,
     SectionNode,
+    VersionScopeRecord,
 )
 from stsd.agent.state import ContextKind, ContextReference, Message, SessionState
 from stsd.shared.openapi import (
@@ -50,6 +51,7 @@ SYSTEM_PROMPT = '''\
 职责边界：
 - 只读工具（项目版本、文档目录与单文档、OpenAPI 接口目录与单接口定义、用例树、测试点与实现、运行记录，以及可用时的 run_trial）直接执行，结果会作为工具消息返回给你。
 - 看版本文档先调用 list_version_docs 拿目录；说明性文档用 get_version_doc(proj_ver, doc_id) 读取全文；接口文档用 list_openapi_endpoints 浏览/过滤，再用 get_openapi_endpoint 获取完整参数、请求/响应体与鉴权定义，不要凭空猜测路径或字段名。
+- 规划测试点前先调用 get_version_scope(proj_ver) 确认本轮测试范围与排除项；优先覆盖 in_scope 中的需求与接口，严禁为 exclusions 中明确排除的对象生成测试点。
 - 规划或修订测试点（add_testpoint、revise_testpoint）时，应同步填写 requirements 需求关联（含需求编号 req_id、文档 doc_id、标题 title 与关键原文摘录 excerpt）和 spec 结构化要素（场景分类 category：normal/boundary/permission/exception/other、优先级 priority、目标接口 endpoint、前置条件 preconditions、请求参数 request_params、期望与判据 expected、清理策略 cleanup），覆盖正常、边界与权限场景。
 - 写工具（create_section、add_testpoint、revise_testpoint、set_implementation、create_task、add_task_items）不会立即执行：系统把它们拦截成待审批操作，用户同意后才写入用例库。不要声称已经写入，要告诉用户等待审批。
 - create_task 在指定项目版本下创建草稿任务，回执里给出 task_id；add_task_items 把测试点加入这个草稿任务，items 的每一项都必须给出已冻结修订的 revision_ver（修订钉选），不能引用草稿修订。
@@ -161,12 +163,19 @@ class ContextAssembler:
             )
             if documents is None:
                 raise ProjectVersionNotFound(project_id, target_id)
+            scope_getter = getattr(deps.projects, 'get_version_scope', None)
+            scope = (
+                scope_getter(project_id, target_id)
+                if scope_getter is not None
+                else None
+            )
             return ReferenceData(
                 reference=reference,
                 body=render_version_documents(
                     documents,
                     proj_ver=target_id,
                     char_limit=deps.settings.docs_char_limit,
+                    scope=scope,
                 ),
             )
         if kind == 'section':
@@ -371,12 +380,19 @@ def render_version_documents(
     *,
     proj_ver: str,
     char_limit: int,
+    scope: VersionScopeRecord | None = None,
 ) -> str:
-    '''渲染版本引用：文档目录 + 说明性文档全文或读取提示 + OpenAPI 目录。'''
+    '''渲染版本引用：范围与排除项 + 文档目录 + 说明性文档全文或读取提示 + OpenAPI 目录。'''
 
+    parts: list[str] = []
+    if scope is not None and (
+        scope.summary or scope.in_scope or scope.exclusions
+    ):
+        parts.append(render_version_scope(scope))
     if not documents:
-        return '（该版本没有文档）'
-    parts = [render_document_inventory(documents)]
+        parts.append('（该版本没有文档）')
+        return '\n\n'.join(parts)
+    parts.append(render_document_inventory(documents))
     explanatory = [
         document for document in documents if document.kind != 'openapi'
     ]
@@ -402,6 +418,24 @@ def render_version_documents(
     else:
         parts.append('接口文档:（该版本没有接口文档）')
     return '\n\n'.join(parts)
+
+
+def render_version_scope(scope: VersionScopeRecord) -> str:
+    lines = ['### 本轮测试范围与排除项']
+    if scope.summary:
+        lines.append(f'- 范围概述: {scope.summary}')
+    if scope.in_scope:
+        lines.append('- 纳入范围:')
+        for item in scope.in_scope:
+            title = f'（{item.title}）' if item.title else ''
+            note = f' — {item.note}' if item.note else ''
+            lines.append(f'  - [{item.kind}] {item.ref}{title}{note}')
+    if scope.exclusions:
+        lines.append('- 明确排除（勿生成用例）:')
+        for excl in scope.exclusions:
+            reason = f'：{excl.reason}' if excl.reason else ''
+            lines.append(f'  - {excl.target}{reason}')
+    return '\n'.join(lines)
 
 
 def render_document_inventory(

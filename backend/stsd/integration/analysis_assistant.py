@@ -59,7 +59,7 @@ _CATEGORY_ALIASES = {
 }
 
 _SYSTEM_REPORT_PROMPT = """你是 Web API 测试报告撰写助手。根据给定的运行信息、全部执行结果和已确认的人工研判，生成一份 Markdown 格式的运行分析报告。
-报告使用中文，依次包含：标题与概览（任务、项目版本、执行目标、执行时间、结果统计）、通过情况概述、未通过用例分析（逐条列出结果状态和人工确认的研判分类、判定依据、缺陷报告要点）、问题归类汇总（产品缺陷、用例错误、环境问题各自的数量与清单）、结论与建议。
+报告使用中文，依次包含：标题与概览（任务、项目版本、被测目标版本、执行目标、执行时间、结果统计）、通过情况概述、未通过用例分析（逐条列出结果状态和人工确认的研判分类、判定依据、缺陷报告要点）、问题归类汇总（产品缺陷、用例错误、环境问题各自的数量与清单）、结论与建议。若材料中提供了本轮测试范围、排除项与需求覆盖统计，请在概览或结论中准确体现，不要更改确定性计数。
 只输出 Markdown 正文，不要用代码围栏包裹整份报告。只依据给定材料，不要编造未出现的信息。"""
 
 _OUTPUT_LIMIT = 6000
@@ -209,18 +209,54 @@ class LLMAnalysisAssistant(AnalysisAssistant):
             if analysis is not None:
                 row["analysis"] = self._analysis_payload(analysis)
             results.append(row)
-        return {
+        payload: dict[str, Any] = {
             "project_id": request.project_id,
             "project_name": request.project_name,
             "task_id": request.task_id,
             "task_name": request.task_name,
             "project_version": request.project_version,
+            "env_name": request.env_name,
+            "target_version": request.target_version,
             "target_base_url": request.target_base_url,
             "received_at": request.received_at,
             "run_id": request.run_id,
             "counts": counts,
             "results": results,
         }
+        scope = request.version_scope
+        if scope is not None:
+            total_req = scope.total_requirements
+            payload["version_scope"] = {
+                "summary": scope.summary,
+                "in_scope": [
+                    {
+                        "kind": item.kind,
+                        "ref": item.ref,
+                        "title": item.title,
+                        "note": item.note,
+                    }
+                    for item in scope.in_scope
+                ],
+                "exclusions": [
+                    {
+                        "target": excl.target,
+                        "reason": excl.reason,
+                    }
+                    for excl in scope.exclusions
+                ],
+                "requirement_coverage": {
+                    "covered_count": scope.covered_count,
+                    "total_requirements": total_req,
+                    "coverage_rate": (
+                        round(scope.covered_count / total_req, 4)
+                        if total_req > 0
+                        else None
+                    ),
+                    "uncovered_req_ids": list(scope.uncovered_req_ids),
+                    "frozen_testpoint_count": scope.frozen_testpoint_count,
+                },
+            }
+        return payload
 
     def _analysis_payload(self, view: Any) -> dict[str, Any]:
         payload: dict[str, Any] = {

@@ -25,6 +25,7 @@ from stsd.agent.records import (
     RunSummary,
     SectionNode,
     TrialOutcome,
+    VersionScopeRecord,
 )
 
 LLMRole = Literal['system', 'user', 'assistant', 'tool']
@@ -135,6 +136,12 @@ class ProjectContextReader(Protocol):
         self, project_id: str, proj_ver: str, doc_id: str
     ) -> DocumentLookupResult:
         '''按 doc_id 读取某版本的一份文档。'''
+        ...
+
+    def get_version_scope(
+        self, project_id: str, proj_ver: str
+    ) -> VersionScopeRecord | None:
+        '''读取某版本的本轮范围与排除项；版本不存在返回 ``None``。'''
         ...
 
 

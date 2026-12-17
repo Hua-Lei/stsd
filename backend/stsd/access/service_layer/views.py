@@ -4,11 +4,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from stsd.access.domain.model import DocumentKind
+from stsd.access.domain.model import DocumentKind, ScopeItemKind
 
 
 @dataclass(frozen=True)
@@ -95,8 +95,30 @@ class DocumentSummaryView:
 
 
 @dataclass(frozen=True)
+class ScopeItemView:
+    kind: ScopeItemKind
+    ref: str
+    title: str = ''
+    note: str = ''
+
+
+@dataclass(frozen=True)
+class ExclusionItemView:
+    target: str
+    reason: str = ''
+
+
+@dataclass(frozen=True)
+class VersionScopeView:
+    summary: str = ''
+    in_scope: tuple[ScopeItemView, ...] = ()
+    exclusions: tuple[ExclusionItemView, ...] = ()
+
+
+@dataclass(frozen=True)
 class ProjectVersionView:
     project_id: str
     proj_ver: str
     docs: tuple[DocumentView, ...]
     created_at: datetime
+    scope: VersionScopeView = field(default_factory=VersionScopeView)

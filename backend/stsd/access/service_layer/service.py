@@ -44,6 +44,7 @@ from stsd.access.command import (
     UpdateProject,
     UpdateProjectEnvironment,
     UpdateProjectVersionDocument,
+    UpdateProjectVersionScope,
 )
 from stsd.access.domain.errors import (
     DocumentNotFound,
@@ -67,6 +68,7 @@ from stsd.access.domain.model import (
     ProjectVersion,
     User,
     UserInfo,
+    VersionScope,
     new_id,
     now_utc,
 )
@@ -75,6 +77,7 @@ from stsd.access.service_layer.views import (
     DeleteProjectResult,
     DocumentSummaryView,
     DocumentView,
+    ExclusionItemView,
     ProjectConfigView,
     ProjectEnvironmentView,
     ProjectEnvironmentsView,
@@ -82,7 +85,9 @@ from stsd.access.service_layer.views import (
     ProjectVersionView,
     ProjectView,
     RemoveProjectMemberResult,
+    ScopeItemView,
     UserView,
+    VersionScopeView,
 )
 from stsd.shared.env_config import (
     get_environment,
@@ -236,6 +241,7 @@ def add_project_version(uow: AbstractUnitOfWork,
     _require_actor(command.actor_id)
     proj_ver = _require_text(command.proj_ver, 'proj_ver')
     normalized_docs = _normalize_docs(command.docs)
+    scope = VersionScope.from_dict(command.scope)
 
     with uow:
         _require_project(uow, command.project_id)
@@ -250,6 +256,7 @@ def add_project_version(uow: AbstractUnitOfWork,
             docs=normalized_docs,
             created_by=command.actor_id,
             created_at=now_utc(),
+            scope=scope,
         )
         try:
             uow.access.save(version)
@@ -358,6 +365,23 @@ def remove_project_version_document(
         if len(remaining) == len(version.docs):
             return _version_view(version)
         version.docs = remaining
+        uow.access.save(version)
+        uow.commit()
+        return _version_view(version)
+
+
+def update_project_version_scope(
+    uow: AbstractUnitOfWork,
+    command: UpdateProjectVersionScope,
+) -> ProjectVersionView:
+    '''UpdateProjectVersionScope：更新项目版本的本轮测试范围与排除项。'''
+    _require_actor(command.actor_id)
+    proj_ver = _require_text(command.proj_ver, 'proj_ver')
+    scope = VersionScope.from_dict(command.scope)
+
+    with uow:
+        version = _require_version(uow, command.project_id, proj_ver)
+        version.scope = scope
         uow.access.save(version)
         uow.commit()
         return _version_view(version)
@@ -946,6 +970,30 @@ def _version_view(version: ProjectVersion) -> ProjectVersionView:
         proj_ver=version.proj_ver,
         docs=tuple(_document_view(doc) for doc in version.docs),
         created_at=version.created_at,
+        scope=_scope_view(getattr(version, 'scope', None)),
+    )
+
+
+def _scope_view(scope: VersionScope | None) -> VersionScopeView:
+    resolved = scope if isinstance(scope, VersionScope) else VersionScope()
+    return VersionScopeView(
+        summary=resolved.summary,
+        in_scope=tuple(
+            ScopeItemView(
+                kind=item.kind,
+                ref=item.ref,
+                title=item.title,
+                note=item.note,
+            )
+            for item in resolved.in_scope
+        ),
+        exclusions=tuple(
+            ExclusionItemView(
+                target=item.target,
+                reason=item.reason,
+            )
+            for item in resolved.exclusions
+        ),
     )
 
 

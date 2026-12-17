@@ -104,6 +104,43 @@ class AnalysisAssistant(Protocol):
 
 
 @dataclass(frozen=True)
+class ScopeEntrySnapshot:
+    """一条纳入范围的条目快照。"""
+
+    kind: str
+    ref: str
+    title: str = ""
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class ExclusionEntrySnapshot:
+    """一条排除项快照。"""
+
+    target: str
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class VersionScopeSnapshot:
+    """某个项目版本的测试范围、排除项与需求覆盖统计快照。"""
+
+    summary: str = ""
+    in_scope: tuple[ScopeEntrySnapshot, ...] = ()
+    exclusions: tuple[ExclusionEntrySnapshot, ...] = ()
+    covered_count: int = 0
+    total_requirements: int = 0
+    uncovered_req_ids: tuple[str, ...] = ()
+    frozen_testpoint_count: int = 0
+
+
+class VersionScopeReader(Protocol):
+    def get_scope(
+        self, project_id: str, proj_ver: str
+    ) -> VersionScopeSnapshot | None: ...
+
+
+@dataclass(frozen=True)
 class RunReportRequest:
     """生成一次运行级 AI 分析报告所需的全部已确认材料。"""
 
@@ -118,6 +155,9 @@ class RunReportRequest:
     project_name: str
     results: tuple[ResultSnapshot, ...]
     analyses: tuple[AnalysisView, ...]
+    env_name: str = ""
+    target_version: str = ""
+    version_scope: VersionScopeSnapshot | None = None
 
 
 class RunReportAssistant(Protocol):

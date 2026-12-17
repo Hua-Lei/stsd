@@ -11,7 +11,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from stsd.access.domain.model import Document, DocumentKind, UserInfo
+from stsd.access.domain.model import (
+    Document,
+    DocumentKind,
+    UserInfo,
+    VersionScope,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -36,6 +41,17 @@ class AddProjectVersion:
     project_id: str
     proj_ver: str
     docs: Sequence[Document]
+    scope: VersionScope | None = None
+
+
+@dataclass(frozen=True)
+class UpdateProjectVersionScope:
+    '''更新项目版本的本轮测试范围与排除项。'''
+
+    actor_id: str
+    project_id: str
+    proj_ver: str
+    scope: VersionScope
 
 
 @dataclass(frozen=True)

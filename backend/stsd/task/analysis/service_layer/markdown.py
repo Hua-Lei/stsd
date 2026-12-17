@@ -13,7 +13,7 @@ from datetime import datetime
 from stsd.shared.execution import HttpTrace
 
 from ...common import to_iso
-from ..ports import ResultSnapshot
+from ..ports import ResultSnapshot, VersionScopeSnapshot
 from .views import AnalysisView, EvidenceRefView
 
 _CATEGORY_LABELS = {
@@ -168,6 +168,12 @@ def _overview(
         ),
         ("测试点", testpoint),
         ("项目版本", view.project_version or "—"),
+        (
+            "目标版本",
+            snapshot.target_version
+            if snapshot and snapshot.target_version
+            else "—",
+        ),
         ("执行目标", view.target_base_url or "—"),
         ("执行结果", view.result_status or "—"),
         ("执行耗时", duration),
@@ -463,6 +469,52 @@ def _looks_like_json(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def render_scope_appendix(scope: VersionScopeSnapshot | None) -> str:
+    if scope is None or (
+        not scope.summary and not scope.in_scope and not scope.exclusions
+    ):
+        return ""
+    lines = ["## 附：本轮范围、排除项与需求覆盖统计（确定性统计）"]
+    if scope.summary.strip():
+        lines.extend(["", "### 本轮范围概述", "", scope.summary.strip()])
+    if scope.in_scope:
+        lines.extend(["", "### 纳入范围", ""])
+        for item in scope.in_scope:
+            title = f"（{item.title}）" if item.title else ""
+            note = f" — {item.note}" if item.note else ""
+            lines.append(f"- [{item.kind}] `{item.ref}`{title}{note}")
+    lines.extend(["", "### 排除项与排除原因", ""])
+    if scope.exclusions:
+        for excl in scope.exclusions:
+            reason = excl.reason.strip() or "未说明原因"
+            lines.append(f"- `{excl.target}`：{reason}")
+    else:
+        lines.append("- （无排除项）")
+    if scope.total_requirements > 0:
+        pct = scope.covered_count / scope.total_requirements * 100
+        ratio_text = (
+            f"{scope.covered_count} / {scope.total_requirements}（{pct:.1f}%）"
+        )
+    else:
+        ratio_text = "0 / 0（N/A）"
+    uncovered = (
+        "、".join(f"`{req}`" for req in scope.uncovered_req_ids)
+        if scope.uncovered_req_ids
+        else "无"
+    )
+    lines.extend(
+        [
+            "",
+            "### 需求覆盖统计（按已冻结修订计算）",
+            "",
+            f"- 需求覆盖（分子/分母）：{ratio_text}",
+            f"- 已冻结有效用例数：{scope.frozen_testpoint_count}",
+            f"- 未覆盖需求：{uncovered}",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def _safe_part(value: str) -> str:

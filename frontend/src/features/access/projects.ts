@@ -4,6 +4,7 @@ import type {
   ProjectVersion,
   ProjectWorkspace,
   VersionDocument,
+  VersionScope,
 } from '../../types/platform'
 import type { ProjectHooks } from './hooks'
 import {
@@ -17,6 +18,7 @@ import {
   removeProjectVersionDocument,
   updateProject,
   updateProjectVersionDocument,
+  updateProjectVersionScope,
   type DocumentInput,
   type DocumentView,
   type ProjectVersionView,
@@ -86,6 +88,13 @@ export function versionFromBackend(
       ? openapiDocument(apiDoc.text, projectName, view.proj_ver)
       : openapiDocument('', projectName, view.proj_ver),
     documents,
+    scope: view.scope
+      ? {
+          summary: view.scope.summary ?? '',
+          in_scope: (view.scope.in_scope ?? []).map((item) => ({ ...item })),
+          exclusions: (view.scope.exclusions ?? []).map((item) => ({ ...item })),
+        }
+      : undefined,
   }
 }
 
@@ -296,7 +305,24 @@ export async function addBackendProjectVersion(
   source: ProjectVersion,
   actorId: string,
 ): Promise<ProjectVersionView> {
-  return addProjectVersion(project.id, version, backendDocuments(source), actorId)
+  return addProjectVersion(
+    project.id,
+    version,
+    backendDocuments(source),
+    actorId,
+    {},
+    source.scope,
+  )
+}
+
+export async function updateBackendVersionScope(
+  project: ProjectWorkspace,
+  version: string,
+  scope: VersionScope,
+  actorId: string,
+): Promise<ProjectWorkspace> {
+  const view = await updateProjectVersionScope(project.id, version, scope, actorId)
+  return replaceBackendVersion(project, view)
 }
 
 function replaceBackendVersion(

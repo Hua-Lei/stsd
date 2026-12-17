@@ -74,6 +74,7 @@ from stsd.integration.agent import (
 from stsd.integration.library import LibraryTestPointAdapter
 from stsd.integration.library_reader import LibraryRevisionReader
 from stsd.integration.task_reader import PlanningTaskReader
+from stsd.integration.version_coverage import AnalysisVersionScopeReader
 from stsd.library import GetTestPointDetail, LibraryApp, build_library_app
 from stsd.library.adapters import orm as library_orm
 from stsd.library.adapters.files import LocalFileStore
@@ -199,6 +200,7 @@ def bootstrap(
         exporter=LocalAnalysisExporter(ExportSettings().export_root),
         project_names=AccessAnalysisProjectNameReader(access),
         run_assistant=analysis_assistant,
+        version_scopes=AnalysisVersionScopeReader(access, library),
     )
     task = TaskApp(planning=planning, results=results, analysis=analysis)
 
@@ -381,6 +383,7 @@ def _create_schema(engine: Engine) -> None:
     ):
         orm_module.metadata.create_all(engine)
     # 新增列不会由 create_all 补到已有表上，旧库需要显式升级。
+    access_orm.upgrade_schema(engine)
     library_orm.upgrade_schema(engine)
     planning_orm.upgrade_schema(engine)
     results_orm.upgrade_schema(engine)

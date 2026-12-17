@@ -13,21 +13,26 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     Column,
     DateTime,
+    Engine,
     ForeignKey,
     MetaData,
     String,
     Table,
     Text,
     TypeDecorator,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import clear_mappers, registry
 
+from stsd.access.domain.errors import InvalidArgument
 from stsd.access.domain.model import (
     Document,
     Project,
     ProjectMember,
     ProjectVersion,
     User,
+    VersionScope,
 )
 
 metadata = MetaData()
@@ -99,6 +104,32 @@ class WebConfigJSON(TypeDecorator):
         return json.loads(value or '{}')
 
 
+class VersionScopeJSON(TypeDecorator):
+    '''项目版本的本轮测试范围与排除项，序列化为 JSON 文本。'''
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value: VersionScope | None, dialect):
+        if value is None:
+            return '{}'
+        resolved = (
+            value
+            if isinstance(value, VersionScope)
+            else VersionScope.from_dict(value)
+        )
+        return json.dumps(resolved.to_dict(), ensure_ascii=False)
+
+    def process_result_value(self, value: str | None, dialect):
+        if not value:
+            return VersionScope()
+        try:
+            raw = json.loads(value)
+            return VersionScope.from_dict(raw)
+        except (ValueError, InvalidArgument):
+            return VersionScope()
+
+
 users = Table(
     'users', metadata,
     Column('user_id', String, primary_key=True),
@@ -137,6 +168,13 @@ project_versions = Table(
     Column('docs', DocumentsJSON, nullable=False),
     Column('created_by', String, nullable=False),
     Column('created_at', UTCDateTime, nullable=False),
+    Column(
+        'scope',
+        VersionScopeJSON,
+        nullable=False,
+        default=VersionScope,
+        server_default='{}',
+    ),
 )
 
 
@@ -148,6 +186,26 @@ def start_mappers() -> None:
     mapper_registry.map_imperatively(Project, projects)
     mapper_registry.map_imperatively(ProjectMember, project_members)
     mapper_registry.map_imperatively(ProjectVersion, project_versions)
+
+
+def upgrade_schema(engine: Engine) -> None:
+    '''给旧版 project_versions 表补上 scope 列；重复执行安全。'''
+    inspector = inspect(engine)
+    if 'project_versions' not in set(inspector.get_table_names()):
+        return
+    columns = {
+        column['name']
+        for column in inspector.get_columns('project_versions')
+    }
+    if 'scope' in columns:
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "ALTER TABLE project_versions ADD COLUMN scope "
+                "TEXT NOT NULL DEFAULT '{}'"
+            )
+        )
 
 
 def stop_mappers() -> None:

@@ -122,7 +122,8 @@ agent_operations = Table(
     Column('prompt_version', String),
     CheckConstraint(
         "kind IN ('create_section', 'add_testpoint', 'revise_testpoint', "
-        "'set_implementation', 'create_task', 'add_task_items')",
+        "'set_implementation', 'create_task', 'add_task_items', "
+        "'upsert_project_environment')",
         name='ck_agent_operations_kind',
     ),
     CheckConstraint(
@@ -741,7 +742,7 @@ def upgrade_operation_kinds(engine: Engine) -> None:
                 "WHERE type='table' AND name='agent_operations'"
             )
         ).scalar()
-    if not schema_sql or "'create_task'" in schema_sql:
+    if not schema_sql or "'upsert_project_environment'" in schema_sql:
         return
     with engine.begin() as connection:
         rows = [
@@ -753,9 +754,21 @@ def upgrade_operation_kinds(engine: Engine) -> None:
         connection.execute(text('DROP TABLE agent_operations'))
         agent_operations.create(bind=connection)
         if rows:
+            columns = [column.name for column in agent_operations.columns]
             for row in rows:
-                row.setdefault('model', None)
-                row.setdefault('prompt_version', None)
+                for column in columns:
+                    row.setdefault(column, None)
+                for column in (
+                    'created_at',
+                    'decided_at',
+                    'claimed_at',
+                ):
+                    value = row.get(column)
+                    if isinstance(value, str):
+                        try:
+                            row[column] = datetime.fromisoformat(value)
+                        except ValueError:
+                            pass
             connection.execute(agent_operations.insert(), rows)
         logger.warning(
             'upgraded agent_operations for new operation kinds (%s rows)',

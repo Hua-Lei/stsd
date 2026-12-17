@@ -58,6 +58,8 @@ from stsd.agent.events import (
     TurnFailed,
 )
 from stsd.agent.ports import (
+    EnvironmentReader,
+    EnvironmentWriter,
     LLMClient,
     LLMCompleted,
     LLMRequest,
@@ -86,6 +88,8 @@ __all__ = [
     'Chat',
     'ContextReference',
     'DecisionAction',
+    'EnvironmentReader',
+    'EnvironmentWriter',
     'GetLLMConfig',
     'GetSession',
     'GetSessionProject',

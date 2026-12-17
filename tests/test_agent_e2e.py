@@ -549,6 +549,115 @@ class AgentEndToEndTest(unittest.TestCase):
         self.assertIn('批量引用摘要', hydrated)
         self.assertIn(testpoint_ids[0], hydrated)
 
+    def test_environment_write_tool_is_approved_without_storing_secrets(
+        self,
+    ) -> None:
+        secrets = (
+            'real-admin-token',
+            'real-password',
+            'real-client-secret',
+            'real-var-secret',
+        )
+        arguments = {
+            'env_id': 'default',
+            'name': '默认环境（已配置鉴权）',
+            'base_url': 'http://example.test',
+            'variables': {
+                'API_TOKEN': 'real-var-secret',
+                'PLAIN': 'plain',
+            },
+            'auth_profiles': {
+                'admin': {
+                    'kind': 'bearer',
+                    'token': 'real-admin-token',
+                },
+                'member': {
+                    'kind': 'http_login',
+                    'login_url': '/auth/login',
+                    'headers': {
+                        'X-Client-Secret': 'real-client-secret'
+                    },
+                    'body': {
+                        'username': 'alice',
+                        'password': 'real-password',
+                    },
+                    'token_path': 'data.token',
+                },
+            },
+        }
+        self.llm.push(
+            tool_calls=[
+                LLMToolCall(
+                    'call_env',
+                    'upsert_project_environment',
+                    json.dumps(arguments),
+                )
+            ]
+        )
+        response = self.start_session('配置项目鉴权环境')
+        self.assertEqual(response.status_code, 200, response.text)
+        for secret in secrets:
+            self.assertNotIn(secret, response.text)
+        frames = parse_sse(response.text)
+        operation = next(
+            data for name, data in frames if name == 'operation_created'
+        )
+        self.assertEqual(operation['kind'], 'upsert_project_environment')
+        self.assertEqual(operation['status'], 'pending')
+        session_id = frames[0][1]['session_id']
+
+        self.llm.push(text='环境配置已提交。', deltas=['环境配置已提交。'])
+        response = self.decide(session_id, operation['operation_id'])
+        self.assertEqual(response.status_code, 200, response.text)
+        frames = parse_sse(response.text)
+        self.assertEqual(frames[-1][0], 'done')
+        self.assertEqual(frames[-1][1]['status'], 'idle')
+
+        view = self.get_session(session_id)
+        approved = view['operations'][0]
+        self.assertEqual(approved['status'], 'approved')
+        self.assertEqual(
+            approved['result']['unconfigured_secrets'],
+            [
+                'variables.API_TOKEN',
+                'auth_profiles.admin.token',
+                'auth_profiles.member.headers.X-Client-Secret',
+                'auth_profiles.member.body.password',
+            ],
+        )
+
+        environments = self.client.get(
+            f'/api/projects/{self.project_id}/environments',
+            headers=self.headers,
+        ).json()
+        environment = next(
+            env
+            for env in environments['environments']
+            if env['id'] == 'default'
+        )
+        self.assertEqual(environment['name'], '默认环境（已配置鉴权）')
+        self.assertEqual(
+            environment['variables']['API_TOKEN'],
+            {'value': None, 'is_set': False, 'hint': ''},
+        )
+        self.assertEqual(environment['variables']['PLAIN'], 'plain')
+        self.assertEqual(
+            environment['auth_profiles']['admin']['token'],
+            {'value': None, 'is_set': False, 'hint': ''},
+        )
+        member = environment['auth_profiles']['member']
+        self.assertEqual(
+            member['headers']['X-Client-Secret'],
+            {'value': None, 'is_set': False, 'hint': ''},
+        )
+        self.assertEqual(
+            member['body']['password'],
+            {'value': None, 'is_set': False, 'hint': ''},
+        )
+        environment_text = json.dumps(environment, ensure_ascii=False)
+        for secret in secrets:
+            self.assertNotIn(secret, environment_text)
+
 
 if __name__ == '__main__':
     unittest.main()

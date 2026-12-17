@@ -618,9 +618,9 @@ class AuthProfileConfig:
             raise InvalidEnvironmentConfig(
                 'auth profile token must be a string'
             )
-        if kind in ('bearer', 'api_key') and not token.strip():
+        if kind in ('bearer', 'api_key') and token and not token.strip():
             raise InvalidEnvironmentConfig(
-                'auth profile token is required'
+                'auth profile token must not be whitespace-only'
             )
         object.__setattr__(self, 'token', token)
 
@@ -772,9 +772,8 @@ class AuthProfileConfig:
             ):
                 token = previous.token
             else:
-                raise InvalidEnvironmentConfig(
-                    'auth profile token is required'
-                )
+                # 骨架态：结构已就绪但凭据尚未补填，允许落为空字符串。
+                token = ''
         headers = _merge_secret_mapping(
             self.headers, previous.headers if previous else None
         )

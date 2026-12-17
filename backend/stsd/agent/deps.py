@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from stsd.agent.errors import InvalidArgument
 from stsd.agent.ports import (
     EnvironmentReader,
+    EnvironmentWriter,
     LibraryReader,
     LibraryWriter,
     LLMClient,
@@ -61,7 +62,8 @@ class AgentSettings:
 class AgentDeps:
     '''Agent 用例的外部依赖。
 
-    ``trials`` 可选：没有接入执行器时，会话里不挂试跑工具。
+    ``trials`` 可选：没有接入执行器时，会话里不挂试跑工具；``environments``
+    与 ``environment_writer`` 分别提供环境读取与审批写入能力。
     '''
 
     projects: ProjectContextReader
@@ -73,3 +75,4 @@ class AgentDeps:
     settings: AgentSettings = field(default_factory=AgentSettings)
     trials: TrialRunner | None = None
     environments: EnvironmentReader | None = None
+    environment_writer: EnvironmentWriter | None = None

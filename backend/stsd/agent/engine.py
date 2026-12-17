@@ -94,6 +94,7 @@ class AgentLoopEngine:
             settings=deps.settings,
             trials=deps.trials,
             environments=deps.environments,
+            environment_writer=deps.environment_writer,
         )
 
         turn_messages: list[Message] = []
@@ -339,6 +340,8 @@ def _intercept_write(
     try:
         arguments = tools.parse_arguments(call.arguments)
         payload = tools.prepare_write_arguments(call.name, arguments)
+        if call.name == 'upsert_project_environment':
+            payload = tools.sanitize_environment_write_payload(payload)
     except ToolArgumentError as exc:
         return None, tools.tool_error('INVALID_ARGUMENT', str(exc))
     operation = make_operation(

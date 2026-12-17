@@ -288,6 +288,28 @@ class EnvironmentReader(Protocol):
         ...
 
 
+class EnvironmentWriter(Protocol):
+    '''写端口：新增或更新项目环境结构配置（敏感字段自动置空或保留旧密文）。'''
+
+    def upsert_environment(
+        self,
+        actor_id: str,
+        project_id: str,
+        *,
+        env_id: str | None = None,
+        name: str | None = None,
+        target_version: str | None = None,
+        base_url: str | None = None,
+        allow_trial: bool | None = None,
+        is_default: bool | None = None,
+        variables: Mapping[str, Any] | None = None,
+        hooks: Mapping[str, Any] | None = None,
+        auth_profiles: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        '''新增或更新环境；凭据由适配器剥离后返回脱敏视图与待补填项。'''
+        ...
+
+
 class TrialRunner(Protocol):
     '''可选的执行器试跑端口：在会话内同步验证一条修订的实现。'''
 

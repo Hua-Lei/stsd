@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -26,6 +27,7 @@ from stsd.agent.errors import ToolFailure
 from stsd.agent.formatting import truncate_text
 from stsd.agent.ports import (
     EnvironmentReader,
+    EnvironmentWriter,
     LibraryReader,
     LibraryWriter,
     LLMToolSpec,
@@ -79,6 +81,7 @@ class ToolContext:
     trials: TrialRunner | None = None
     environments: EnvironmentReader | None = None
     operation_provenance: Mapping[str, Any] | None = None
+    environment_writer: EnvironmentWriter | None = None
 
 
 ToolExecute = Callable[[ToolContext, Mapping[str, Any]], Mapping[str, Any]]
@@ -144,7 +147,9 @@ def _read_specs() -> tuple[ToolSpec, ...]:
                 '<ROLE> 为角色名大写，例如 admin -> ADMIN。'
                 '敏感值只返回 {value: null, is_set, hint} 占位，不会返回'
                 '明文。需要试跑时用其中的 id 作为 run_trial 的 env_id；'
-                '编写 API 测试用例前先查看环境配置，复用已有角色鉴权。'
+                '编写 API 测试用例前先查看环境配置，复用已有角色鉴权；'
+                '需要新增或修改环境/鉴权骨架时使用 upsert_project_environment '
+                '提交审批。'
             ),
             parameters_schema=_parameters({}),
             requires_approval=False,
@@ -462,6 +467,72 @@ def _write_specs() -> tuple[ToolSpec, ...]:
             requires_approval=True,
             execute=_add_task_items,
         ),
+        ToolSpec(
+            name='upsert_project_environment',
+            description=(
+                '新增或更新项目环境结构配置（含 variables、hooks 与 '
+                'auth_profiles 鉴权骨架）。env_id 已存在时更新该环境，'
+                '不存在或省略时新建；该调用需要人工审批。所有密码、Token、'
+                'API Key 与敏感请求头字段会被平台自动剥离：更新已有环境时'
+                '保留旧密文，新建或原缺失时置空待补填；无需也不应传入真实凭据。'
+                '审批通过后返回脱敏后的环境视图与 unconfigured_secrets'
+                '（尚待用户补填的凭据路径），请提醒用户前往环境配置界面补填。'
+            ),
+            parameters_schema=_parameters(
+                {
+                    'env_id': {
+                        'type': ['string', 'null'],
+                        'description': (
+                            '已存在环境的 id 时更新该环境；省略或传 null '
+                            '时新建环境，也可传入新环境 id。'
+                        ),
+                    },
+                    'name': {
+                        'type': ['string', 'null'],
+                        'description': '环境名称。',
+                    },
+                    'target_version': {
+                        'type': ['string', 'null'],
+                        'description': '被测目标版本标签。',
+                    },
+                    'base_url': {
+                        'type': ['string', 'null'],
+                        'description': '环境地址，例如 https://example.com。',
+                    },
+                    'allow_trial': {
+                        'type': ['boolean', 'null'],
+                        'description': '是否允许草稿试跑。',
+                    },
+                    'is_default': {
+                        'type': ['boolean', 'null'],
+                        'description': '是否设为项目默认环境。',
+                    },
+                    'variables': {
+                        'type': ['object', 'null'],
+                        'description': (
+                            '环境变量映射；敏感名称的值会被自动剥离或保留旧值。'
+                        ),
+                    },
+                    'hooks': {
+                        'type': ['object', 'null'],
+                        'description': (
+                            'before_run / after_run 钩子配置；敏感请求头会被'
+                            '自动剥离或保留旧值。'
+                        ),
+                    },
+                    'auth_profiles': {
+                        'type': ['object', 'null'],
+                        'description': (
+                            '按角色名组织的鉴权配置骨架；token、敏感请求头与'
+                            '敏感请求体字段会被自动剥离或保留旧值。'
+                        ),
+                        'additionalProperties': {'type': 'object'},
+                    },
+                },
+            ),
+            requires_approval=True,
+            execute=_upsert_project_environment,
+        ),
     )
 
 
@@ -664,6 +735,8 @@ def prepare_write_arguments(
             'task_id': _required_text(arguments, 'task_id'),
             'pins': _prepare_task_pins(arguments),
         }
+    if name == 'upsert_project_environment':
+        return _prepare_upsert_environment(arguments)
     raise ToolArgumentError(f'unknown write tool {name!r}')
 
 
@@ -1231,9 +1304,237 @@ def _add_task_items(
     )
 
 
+def _upsert_project_environment(
+    context: ToolContext, payload: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    writer = context.environment_writer
+    if writer is None:
+        raise ToolFailure(
+            'TOOL_UNAVAILABLE',
+            'upsert_project_environment is not available in this session',
+        )
+    env_id = payload.get('env_id')
+    allowed = {
+        'name',
+        'target_version',
+        'base_url',
+        'allow_trial',
+        'is_default',
+        'variables',
+        'hooks',
+        'auth_profiles',
+    }
+    kwargs = {
+        key: value
+        for key, value in payload.items()
+        if key in allowed
+    }
+    return writer.upsert_environment(
+        context.actor_id,
+        context.project_id,
+        env_id=env_id if isinstance(env_id, str) else None,
+        **kwargs,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 写工具参数准备
 # ---------------------------------------------------------------------------
+def _prepare_upsert_environment(
+    arguments: Mapping[str, Any],
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    env_id = arguments.get('env_id')
+    if env_id is not None:
+        if not isinstance(env_id, str):
+            raise ToolArgumentError('env_id must be a string or null')
+        text = env_id.strip()
+        if text:
+            payload['env_id'] = text
+    for field in ('name', 'target_version', 'base_url'):
+        value = arguments.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise ToolArgumentError(
+                f'{field} must be a string or null'
+            )
+        payload[field] = value.strip()
+    for field in ('allow_trial', 'is_default'):
+        value = arguments.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, bool):
+            raise ToolArgumentError(
+                f'{field} must be a boolean or null'
+            )
+        payload[field] = value
+    for field in ('variables', 'hooks', 'auth_profiles'):
+        value = arguments.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, Mapping):
+            raise ToolArgumentError(
+                f'{field} must be a JSON object or null'
+            )
+        payload[field] = _prepare_environment_mapping(field, value)
+    return payload
+
+
+def _prepare_environment_mapping(
+    field: str, value: Mapping[str, Any]
+) -> dict[str, Any]:
+    prepared = dict(value)
+    if field == 'auth_profiles':
+        for role, profile in prepared.items():
+            if not isinstance(role, str) or not role.strip():
+                raise ToolArgumentError(
+                    'auth_profiles role names must be non-empty strings'
+                )
+            if not isinstance(profile, Mapping):
+                raise ToolArgumentError(
+                    f'auth_profiles.{role} must be a JSON object'
+                )
+    return prepared
+
+
+_TOOL_SENSITIVE_HEADERS = frozenset(
+    {
+        'authorization',
+        'cookie',
+        'set-cookie',
+        'x-api-key',
+        'proxy-authorization',
+    }
+)
+_TOOL_SENSITIVE_PARTS = (
+    'token',
+    'secret',
+    'password',
+    'passwd',
+    'credential',
+    'authorization',
+    'cookie',
+)
+
+
+def _tool_is_sensitive_name(name: str) -> bool:
+    '''与 shared.env_config 的敏感名称规则保持一致。
+
+    ``tools.py`` 属于纯逻辑模块，不能跨层 import 环境配置模块；这里只做
+    审批前载荷脱敏，最终写入仍由集成适配器按同一规则强制清洗。
+    '''
+
+    lowered = name.strip().lower()
+    if lowered in _TOOL_SENSITIVE_HEADERS:
+        return True
+    if any(part in lowered for part in _TOOL_SENSITIVE_PARTS):
+        return True
+    segments = [
+        part for part in re.split(r'[^a-z0-9]+', lowered) if part
+    ]
+    return 'key' in segments or 'apikey' in segments
+
+
+def _is_masked_marker(value: object) -> bool:
+    return (
+        isinstance(value, Mapping)
+        and value.get('value') is None
+        and ('is_set' in value or 'hint' in value)
+    )
+
+
+def _strip_secret_value(value: object) -> object:
+    if isinstance(value, str):
+        return None if value else value
+    if _is_masked_marker(value):
+        return dict(value)  # type: ignore[arg-type]
+    return None
+
+
+def _sanitize_secret_map(value: Mapping[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for key, item in value.items():
+        if isinstance(key, str) and _tool_is_sensitive_name(key):
+            cleaned[key] = _strip_secret_value(item)
+        else:
+            cleaned[key] = item
+    return cleaned
+
+
+def _sanitize_body(value: object) -> object:
+    if isinstance(value, Mapping):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            if isinstance(key, str) and _tool_is_sensitive_name(key):
+                cleaned[key] = _strip_secret_value(item)
+            else:
+                cleaned[key] = _sanitize_body(item)
+        return cleaned
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_body(item) for item in value]
+    return value
+
+
+def _sanitize_hooks(value: Mapping[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for hook_name, raw_spec in value.items():
+        if not isinstance(raw_spec, Mapping):
+            cleaned[hook_name] = raw_spec
+            continue
+        spec: dict[str, Any] = {}
+        for key, item in raw_spec.items():
+            if key == 'headers' and isinstance(item, Mapping):
+                spec[key] = _sanitize_secret_map(item)
+            else:
+                spec[key] = item
+        cleaned[hook_name] = spec
+    return cleaned
+
+
+def _sanitize_auth_profiles(
+    value: Mapping[str, Any],
+) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for role, raw_profile in value.items():
+        if not isinstance(raw_profile, Mapping):
+            cleaned[role] = raw_profile
+            continue
+        profile: dict[str, Any] = {}
+        for key, item in raw_profile.items():
+            if key == 'token':
+                profile[key] = _strip_secret_value(item)
+            elif key == 'headers' and isinstance(item, Mapping):
+                profile[key] = _sanitize_secret_map(item)
+            elif key == 'body':
+                profile[key] = _sanitize_body(item)
+            else:
+                profile[key] = item
+        cleaned[role] = profile
+    return cleaned
+
+
+def sanitize_environment_write_payload(
+    payload: Mapping[str, Any],
+) -> dict[str, Any]:
+    '''剥离审批操作载荷中的明文凭据，避免进入待审批记录与回放。'''
+
+    cleaned = dict(payload)
+    if isinstance(cleaned.get('variables'), Mapping):
+        cleaned['variables'] = _sanitize_secret_map(
+            cleaned['variables']  # type: ignore[arg-type]
+        )
+    if isinstance(cleaned.get('hooks'), Mapping):
+        cleaned['hooks'] = _sanitize_hooks(
+            cleaned['hooks']  # type: ignore[arg-type]
+        )
+    if isinstance(cleaned.get('auth_profiles'), Mapping):
+        cleaned['auth_profiles'] = _sanitize_auth_profiles(
+            cleaned['auth_profiles']  # type: ignore[arg-type]
+        )
+    return cleaned
+
+
 def _prepare_set_implementation(
     arguments: Mapping[str, Any],
 ) -> dict[str, Any]:

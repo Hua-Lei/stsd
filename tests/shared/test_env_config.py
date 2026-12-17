@@ -402,9 +402,7 @@ class AuthProfileConfigTest(unittest.TestCase):
     def test_rejects_invalid_profiles(self) -> None:
         invalid = [
             {'kind': 'unknown'},
-            {'kind': 'bearer'},
             {'kind': 'bearer', 'token': '   '},
-            {'kind': 'api_key'},
             {'kind': 'http_login', 'token_path': 'data.token'},
             {
                 'kind': 'http_login',
@@ -596,10 +594,57 @@ class AuthProfileConfigTest(unittest.TestCase):
         self.assertEqual(
             new_bearer.merge_secrets(old_bearer).token, 'new-token'
         )
-        with self.assertRaises(InvalidEnvironmentConfig):
+        self.assertEqual(
             AuthProfileConfig.from_dict(
                 {'kind': 'bearer', 'token': None}
-            ).merge_secrets(None)
+            )
+            .merge_secrets(None)
+            .token,
+            '',
+        )
+        empty_bearer = AuthProfileConfig.from_dict(
+            {'kind': 'bearer', 'token': ''}
+        )
+        self.assertEqual(
+            AuthProfileConfig.from_dict(
+                {'kind': 'bearer', 'token': None}
+            )
+            .merge_secrets(empty_bearer)
+            .token,
+            '',
+        )
+
+    def test_empty_token_skeleton_is_serializable_and_runtime_still_rejects(
+        self,
+    ) -> None:
+        from stsd.executor.adapters.auth import HttpAuthResolver
+        from stsd.executor.errors import AuthResolveFailed
+
+        for kind in ('bearer', 'api_key'):
+            with self.subTest(kind=kind):
+                for raw in ({'kind': kind}, {'kind': kind, 'token': ''}):
+                    profile = AuthProfileConfig.from_dict(raw)
+                    self.assertEqual(profile.token, '')
+                    env = EnvironmentConfig(
+                        id='dev', auth_profiles={'admin': profile}
+                    )
+                    serialized = env.to_dict()
+                    self.assertEqual(
+                        serialized['auth_profiles']['admin']['token'], ''
+                    )
+                    json.dumps(serialized, ensure_ascii=False)
+                    masked = env.masked_dict()['auth_profiles']['admin']
+                    self.assertEqual(
+                        masked['token'],
+                        {'value': None, 'is_set': False, 'hint': ''},
+                    )
+                    with self.assertRaises(AuthResolveFailed) as raised:
+                        HttpAuthResolver().resolve(env, run_id='run-1')
+                    self.assertEqual(raised.exception.role, 'admin')
+                    self.assertIn(
+                        'token is not configured',
+                        raised.exception.reason,
+                    )
 
     def test_environment_auth_profiles_validation_and_serialization(self) -> None:
         profile = AuthProfileConfig.from_dict(

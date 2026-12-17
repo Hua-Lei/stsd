@@ -202,24 +202,10 @@ export async function loadBackendProjects(account: Account): Promise<ProjectWork
 
 export async function createBackendProject(
   name: string,
-  baseUrl: string,
   account: Account,
 ): Promise<ProjectWorkspace> {
-  const webConfig = {
-    default_env_id: 'default',
-    environments: [
-      {
-        id: 'default',
-        name: '默认环境',
-        target_version: '',
-        base_url: baseUrl,
-        variables: {},
-        hooks: {},
-        allow_trial: true,
-      },
-    ],
-  }
-  const view = await createProject(name, webConfig, account.id)
+  // 环境由项目创建后在“环境配置”中维护，创建项目时不预置默认环境。
+  const view = await createProject(name, { environments: [], default_env_id: '' }, account.id)
   // 版本必须在创建时提供文档，所以这里不再自动创建空版本；
   // 首个版本由用户在项目页通过“新建版本”显式创建。
   return projectFromBackend(view, [], account)

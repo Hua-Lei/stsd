@@ -459,7 +459,7 @@ export default function ProjectPage({
           <div>
             <span className="eyebrow">PROJECT OVERVIEW</span>
             <h1>{project.name}</h1>
-            <span className="muted service-address">被测服务：{project.baseUrl}</span>
+            <span className="muted service-address">被测服务：{project.baseUrl || '未配置'}</span>
             <span className="muted project-id">
               项目 ID：
               <Typography.Text copyable={{ text: project.id }}>{project.id}</Typography.Text>

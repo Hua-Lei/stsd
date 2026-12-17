@@ -154,11 +154,14 @@ def create_project(uow: AbstractUnitOfWork,
     '''CreateProject：创建项目并保存链接 Web 的基本配置。'''
     _require_actor(command.actor_id)
     name = _require_text(command.project_name, 'project_name')
-    config = merge_masked_web_config(
-        {},
-        _require_multi_environment_config(
-            _normalize_web_config(command.web_config)
-        ),
+    raw_config = _normalize_web_config(command.web_config)
+    # 创建项目时不要求预置环境，省略 web_config 即得到空环境列表。
+    config = (
+        merge_masked_web_config(
+            {}, _require_multi_environment_config(raw_config)
+        )
+        if raw_config
+        else {'environments': [], 'default_env_id': ''}
     )
 
     project = Project(

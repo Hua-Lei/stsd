@@ -5,7 +5,6 @@ import type { CreateKind, ProjectWorkspace } from '../types/platform'
 import { listProjectEnvironments } from '../features/access/api'
 export interface CreationValues {
   name: string
-  baseUrl?: string
   version?: string
   envId?: string
   parent?: string
@@ -94,18 +93,6 @@ export default function CreationModal({
           >
             <Input maxLength={80} />
           </Form.Item>
-          {kind === 'project' && (
-            <Form.Item
-              name="baseUrl"
-              label="被测服务地址"
-              rules={[
-                { required: true, message: '请输入服务地址' },
-                { type: 'url', message: '请输入完整的 http 或 https 地址' },
-              ]}
-            >
-              <Input placeholder="https://example.com" />
-            </Form.Item>
-          )}
           {kind === 'task' && (
             <Form.Item
               name="version"

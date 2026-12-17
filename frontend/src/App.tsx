@@ -599,10 +599,9 @@ export default function App() {
         go('auth')
         return
       }
-      const baseUrl = values.baseUrl?.trim() ?? ''
       void (async () => {
         try {
-          const next = await createBackendProject(name, baseUrl, account)
+          const next = await createBackendProject(name, account)
           setState((s) => ({
             ...s,
             projects: [...s.projects, next],

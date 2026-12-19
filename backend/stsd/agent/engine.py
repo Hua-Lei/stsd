@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Generator, Iterator
 from dataclasses import dataclass
 from typing import Any, cast
@@ -68,6 +69,10 @@ class ModelTurn:
     tool_calls: tuple[ToolCall, ...] = ()
 
 
+class _TurnCancelled(Exception):
+    '''内部信号：外部已主动取消当前轮次。'''
+
+
 class AgentLoopEngine:
     '''一轮对话的模型循环：驱动模型、执行只读工具、拦截写工具。'''
 
@@ -76,7 +81,11 @@ class AgentLoopEngine:
         self._store = store
 
     def run(
-        self, state: SessionState, prepared: PreparedContext
+        self,
+        state: SessionState,
+        prepared: PreparedContext,
+        *,
+        cancel: threading.Event | None = None,
     ) -> Iterator[AgentEvent]:
         '''执行一轮模型循环并产出流事件。'''
 
@@ -112,12 +121,15 @@ class AgentLoopEngine:
 
             messages = context_module.build_llm_messages(state, prepared)
             for _step in range(deps.settings.max_steps):
+                if cancel is not None and cancel.is_set():
+                    raise _TurnCancelled()
                 completed = yield from _stream_model_step(
                     deps,
                     messages,
                     llm_tools,
                     project_id=state.project_id,
                     actor_id=state.actor_id,
+                    cancel=cancel,
                 )
                 model_turn = ModelTurn(
                     text=completed.text,
@@ -204,6 +216,8 @@ class AgentLoopEngine:
                     )
                 )
                 yield MessageDelta(delta=MAX_STEPS_MESSAGE)
+        except _TurnCancelled:
+            failure = AgentError('agent turn was cancelled')
         except AgentError as exc:
             failure = exc
         except GeneratorExit:
@@ -216,22 +230,31 @@ class AgentLoopEngine:
             )
             failure = AgentError('internal error while running the model loop')
         finally:
-            turn_messages = list(
-                _close_dangling(
-                    turn_messages,
-                    reserved_call_ids=frozenset(
+            if cancel is not None and cancel.is_set():
+                # 已由 cancel_session 显式重置状态；此处跳过落库以免覆盖后续轮次。
+                final_state = None
+            else:
+                reserved = (
+                    frozenset()
+                    if failure is not None
+                    else frozenset(
                         operation.tool_call_id
                         for operation in turn_operations
-                    ),
+                    )
                 )
-            )
-            final_state = self._finalize(
-                state.session_id,
-                turn_messages,
-                turn_operations,
-                failed=failure is not None,
-            )
-            finalize_failed = final_state is None
+                turn_messages = list(
+                    _close_dangling(
+                        turn_messages,
+                        reserved_call_ids=reserved,
+                    )
+                )
+                final_state = self._finalize(
+                    state.session_id,
+                    turn_messages,
+                    turn_operations,
+                    failed=failure is not None,
+                )
+                finalize_failed = final_state is None
 
         if failure is not None or finalize_failed:
             code = failure.code if failure is not None else 'AGENT_ERROR'
@@ -327,6 +350,11 @@ def _execute_read_call(
         return tools.tool_error(exc.code, exc.message)
     except ToolArgumentError as exc:
         return tools.tool_error('INVALID_ARGUMENT', str(exc))
+    except Exception as exc:
+        logger.exception('read tool %s failed unexpectedly', call.name)
+        return tools.tool_error(
+            'INTERNAL_TOOL_ERROR', str(exc) or 'tool execution failed'
+        )
     return tool_result(payload)
 
 
@@ -377,7 +405,7 @@ def _close_tool_call(
 def _close_dangling(
     turn_messages: list[Message], *, reserved_call_ids: frozenset[str]
 ) -> tuple[Message, ...]:
-    '''异常中断时给尚未闭合的只读调用补中断回执；写调用留给审批。'''
+    '''异常中断时给未落库的调用补中断回执；正常挂起时保留待审批写调用。'''
 
     closed = {
         message.tool_call_id
@@ -414,6 +442,7 @@ def _stream_model_step(
     *,
     project_id: str,
     actor_id: str,
+    cancel: threading.Event | None = None,
 ) -> Generator[AgentEvent, None, LLMCompleted]:
     '''消费一轮模型流，把增量转成流事件，返回本轮完成信息。'''
 
@@ -427,6 +456,8 @@ def _stream_model_step(
             actor_id=actor_id,
         )
     ):
+        if cancel is not None and cancel.is_set():
+            raise _TurnCancelled()
         if isinstance(event, LLMThinkingDelta):
             yield ThinkingDelta(delta=event.delta)
         elif isinstance(event, LLMTextDelta):

@@ -371,6 +371,22 @@ export default function Assistant({
             {chat?.status === 'awaiting_op' && !api.busy && (
               <Alert type="warning" showIcon title="当前有待审批操作，继续提问会作废未处理操作。" />
             )}
+            {chat?.status === 'running' && !api.busy && (
+              <Alert
+                type="info"
+                showIcon
+                title="当前会话正在后台处理中，状态将自动同步。"
+                action={
+                  <Button
+                    size="small"
+                    loading={api.cancelling}
+                    onClick={() => void api.cancel()}
+                  >
+                    停止 / 解锁
+                  </Button>
+                }
+              />
+            )}
             {!chat?.messages.length && !api.pending && !api.activeId && (
               <div className="assistant-welcome">
                 <CatIcon />
@@ -444,6 +460,14 @@ export default function Assistant({
                 <i />
                 <i />
                 <span>正在处理请求</span>
+                <Button
+                  size="small"
+                  type="link"
+                  loading={api.cancelling}
+                  onClick={() => void api.cancel()}
+                >
+                  停止
+                </Button>
               </div>
             )}
           </div>

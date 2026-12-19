@@ -57,6 +57,14 @@ class ResolveOperations:
     decisions: Sequence[OperationDecision]
 
 
+@dataclass(frozen=True)
+class CancelSession:
+    '''主动取消当前运行中的轮次并解除会话锁定。'''
+
+    actor_id: str
+    session_id: str
+
+
 # ---------------------------------------------------------------------------
 # 配置
 # ---------------------------------------------------------------------------

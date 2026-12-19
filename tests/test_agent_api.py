@@ -19,6 +19,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from stsd.agent.command import (
+    CancelSession,
     Chat,
     GetSession,
     ListSessions,
@@ -136,6 +137,10 @@ class FakeAgent:
 
     def get_session(self, command: GetSession) -> SessionView:
         self._record('get_session', command)
+        return self.session
+
+    def cancel_session(self, command: CancelSession) -> SessionView:
+        self._record('cancel_session', command)
         return self.session
 
     def list_sessions(self, command: ListSessions) -> list[SessionSummary]:
@@ -679,6 +684,42 @@ class AgentApiTest(unittest.TestCase):
         self.assertEqual(
             extra_field.json()['error']['code'], 'INVALID_ARGUMENT'
         )
+
+    def test_cancel_session_endpoint(self) -> None:
+        self.fake.session = session_view(status='idle')
+        response = self.client.post(
+            '/api/agent/sessions/ses_1/cancel', headers=self.headers
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'idle')
+        self.assertEqual(
+            self.fake.calls['cancel_session'],
+            [CancelSession(actor_id='actor-1', session_id='ses_1')],
+        )
+
+    def test_stream_async_emits_keepalive(self) -> None:
+        import asyncio
+        import time
+
+        from stsd.api.routers.agent import SSE_KEEPALIVE_FRAME, _stream_async
+
+        def slow_events():
+            time.sleep(0.08)
+            yield SessionStarted(
+                session_id='ses_1', project_id='proj_1', status='running'
+            )
+
+        async def collect() -> list[str]:
+            return [
+                frame
+                async for frame in _stream_async(
+                    slow_events(), keepalive_seconds=0.02
+                )
+            ]
+
+        frames = asyncio.run(collect())
+        self.assertIn(SSE_KEEPALIVE_FRAME, frames)
+        self.assertTrue(any('event: session_started' in f for f in frames))
 
 
 if __name__ == '__main__':

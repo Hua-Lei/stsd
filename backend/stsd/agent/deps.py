@@ -35,7 +35,7 @@ class AgentSettings:
     inline_reference_limit: int = 5
     docs_char_limit: int = 20_000
     tool_output_char_limit: int = 4_000
-    stale_turn_seconds: float = 600.0
+    stale_turn_seconds: float = 300.0
 
     def __post_init__(self) -> None:
         for name in ('max_steps', 'inline_reference_limit'):

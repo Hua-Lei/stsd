@@ -69,6 +69,7 @@ class OpenAICompatibleClient:
         text_parts: list[str] = []
         pending: dict[int, dict[str, str]] = {}
         response_model: str | None = None
+        stream = None
         try:
             stream = self._get_client().chat.completions.create(
                 **self._create_kwargs(request)
@@ -96,6 +97,12 @@ class OpenAICompatibleClient:
                     'increase the request timeout'
                 ) from exc
             raise LLMProviderError(f'LLM stream failed: {exc}') from exc
+        finally:
+            if stream is not None and hasattr(stream, 'close'):
+                try:
+                    stream.close()
+                except Exception:
+                    pass
         yield LLMCompleted(
             text=''.join(text_parts),
             tool_calls=_tool_calls(pending),

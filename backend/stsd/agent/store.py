@@ -17,6 +17,7 @@ import json
 import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -55,6 +56,7 @@ from stsd.agent.state import (
     Operation,
     OperationOutcome,
     SessionState,
+    SessionStatus,
     ToolCall,
 )
 
@@ -513,6 +515,35 @@ class AgentStore:
             self._save_state(session, state, current)
             return current
 
+    def cancel_session(
+        self, session_id: str, *, now: datetime
+    ) -> SessionState:
+        '''强制解除会话运行锁定，并清理该会话上的审批占位。'''
+
+        with self._write() as session:
+            state = self._load_session(session, session_id)
+            if state is None:
+                raise SessionNotFound(session_id)
+            session.execute(
+                update(agent_operations)
+                .where(
+                    agent_operations.c.session_id == session_id,
+                    agent_operations.c.claimed_at.is_not(None),
+                )
+                .values(claimed_at=None)
+            )
+            if state.status != 'running':
+                return state
+            target: SessionStatus = (
+                'awaiting_op' if state.pending_operations else 'idle'
+            )
+            session.execute(
+                update(agent_sessions)
+                .where(agent_sessions.c.session_id == session_id)
+                .values(status=target, updated_at=_db_time(now))
+            )
+            return replace(state, status=target, updated_at=now)
+
     # ---- 恢复 -------------------------------------------------------
     def recover_interrupted(
         self,
@@ -694,16 +725,39 @@ class AgentStore:
         running_before: datetime | None,
         claims_before: datetime | None,
     ) -> tuple[int, int]:
-        session_stmt = update(agent_sessions).where(
+        select_stmt = select(agent_sessions.c.session_id).where(
             agent_sessions.c.status == 'running'
         )
         if running_before is not None:
-            session_stmt = session_stmt.where(
+            select_stmt = select_stmt.where(
                 agent_sessions.c.updated_at < _db_time(running_before)
             )
-        sessions = session.execute(
-            session_stmt.values(status='idle')
-        ).rowcount
+        matched_ids = list(session.execute(select_stmt).scalars())
+        if matched_ids:
+            awaiting_ids = set(
+                session.execute(
+                    select(agent_operations.c.session_id)
+                    .where(
+                        agent_operations.c.session_id.in_(matched_ids),
+                        agent_operations.c.status == 'pending',
+                    )
+                    .distinct()
+                ).scalars()
+            )
+            idle_ids = [sid for sid in matched_ids if sid not in awaiting_ids]
+            if awaiting_ids:
+                session.execute(
+                    update(agent_sessions)
+                    .where(agent_sessions.c.session_id.in_(awaiting_ids))
+                    .values(status='awaiting_op')
+                )
+            if idle_ids:
+                session.execute(
+                    update(agent_sessions)
+                    .where(agent_sessions.c.session_id.in_(idle_ids))
+                    .values(status='idle')
+                )
+        sessions = len(matched_ids)
         claim_stmt = update(agent_operations).where(
             agent_operations.c.claimed_at.is_not(None)
         )

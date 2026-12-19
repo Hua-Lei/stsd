@@ -18,6 +18,7 @@
 
 from stsd.agent.app import AgentApp, build_agent_app
 from stsd.agent.command import (
+    CancelSession,
     Chat,
     DecisionAction,
     GetLLMConfig,
@@ -85,6 +86,7 @@ __all__ = [
     'AgentEvent',
     'AgentService',
     'AgentSettings',
+    'CancelSession',
     'Chat',
     'ContextReference',
     'DecisionAction',

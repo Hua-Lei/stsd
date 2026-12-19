@@ -18,6 +18,7 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
 from stsd.agent.command import (
+    CancelSession,
     Chat,
     GetSession,
     ListSessions,
@@ -62,6 +63,8 @@ SSE_HEADERS = {
     'Cache-Control': 'no-cache',
     'X-Accel-Buffering': 'no',
 }
+SSE_KEEPALIVE_SECONDS = 15.0
+SSE_KEEPALIVE_FRAME = ': keepalive\n\n'
 
 
 # ---------------------------------------------------------------------------
@@ -121,6 +124,15 @@ def list_sessions(
     )
 
 
+@router.post('/agent/sessions/{session_id}/cancel')
+def cancel_session(
+    session_id: str, context: ContextDep, actor: SessionMemberDep
+) -> SessionView:
+    return context.agent.cancel_session(
+        CancelSession(actor_id=actor, session_id=session_id)
+    )
+
+
 @router.post('/agent/sessions/{session_id}/decisions')
 def resolve_operations(
     session_id: str,
@@ -171,17 +183,23 @@ def _sse_response(events: Iterable[AgentEvent]) -> StreamingResponse:
     )
 
 
-async def _stream_async(events: Iterable[AgentEvent]) -> AsyncIterator[str]:
+async def _stream_async(
+    events: Iterable[AgentEvent],
+    *,
+    keepalive_seconds: float = SSE_KEEPALIVE_SECONDS,
+) -> AsyncIterator[str]:
     '''把同步事件流包成异步流，并在客户端断开时关闭底层生成器。
 
     Starlette 对同步迭代器不会在连接断开时调用 ``close()``；Agent 的
     ``running`` 状态由生成器的 ``finally`` 收尾，如果生成器一直被搁置，
     就会留下永远处理中的会话。这里在取消/异常时主动关闭，必要时等线程
     里的 ``next()`` 结束后再关闭，避免 ``generator already executing``。
+    等待事件期间定期发送 SSE 注释帧，避免长思考/试跑时连接被代理掐断。
     '''
 
     iterator = _stream(events)
     loop = asyncio.get_running_loop()
+    future: asyncio.Future[tuple[bool, str | None]] | None = None
 
     def next_frame() -> tuple[bool, str | None]:
         try:
@@ -196,9 +214,9 @@ async def _stream_async(events: Iterable[AgentEvent]) -> AsyncIterator[str]:
             # 生成器仍在其它线程执行；由 done 回调在它结束后再关闭。
             pass
 
-    def close_when_done(future: asyncio.Future[tuple[bool, str | None]]) -> None:
+    def close_when_done(done_future: asyncio.Future[tuple[bool, str | None]]) -> None:
         try:
-            future.result()
+            done_future.result()
         except BaseException:
             pass
         close_iterator()
@@ -206,16 +224,22 @@ async def _stream_async(events: Iterable[AgentEvent]) -> AsyncIterator[str]:
     try:
         while True:
             future = loop.run_in_executor(None, next_frame)
-            try:
-                more, frame = await future
-            except asyncio.CancelledError:
-                future.add_done_callback(close_when_done)
-                raise
+            while True:
+                try:
+                    more, frame = await asyncio.wait_for(
+                        asyncio.shield(future), timeout=keepalive_seconds
+                    )
+                    break
+                except TimeoutError:
+                    yield SSE_KEEPALIVE_FRAME
             if not more or frame is None:
                 return
             yield frame
     finally:
-        close_iterator()
+        if future is not None and not future.done():
+            future.add_done_callback(close_when_done)
+        else:
+            close_iterator()
 
 
 def _stream(events: Iterable[AgentEvent]) -> Iterator[str]:

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from stsd.agent.adapters.config import LLMConfigStore, LLMConnectionConfig
 from stsd.agent.command import (
+    CancelSession,
     Chat,
     GetLLMConfig,
     GetSession,
@@ -47,6 +48,7 @@ class AgentApp:
         [ResolveOperations], SessionTurn
     ]
     get_session: Callable[[GetSession], SessionView]
+    cancel_session: Callable[[CancelSession], SessionView]
     session_project_id: Callable[[GetSessionProject], str | None]
     list_sessions: Callable[[ListSessions], list[SessionSummary]]
     get_llm_config: Callable[[GetLLMConfig], LLMConfigView]
@@ -106,6 +108,7 @@ def build_agent_app(
         resolve_operations=service.resolve_operations,
         resolve_operations_stream=service.resolve_operations_stream,
         get_session=service.get_session,
+        cancel_session=service.cancel_session,
         session_project_id=service.session_project_id,
         list_sessions=service.list_sessions,
         get_llm_config=get_llm_config,

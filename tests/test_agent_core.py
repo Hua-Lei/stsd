@@ -182,5 +182,35 @@ class ContextPolicyTest(unittest.TestCase):
         self.assertIn('<references>', messages[-1].content)
 
 
+    def test_build_llm_messages_self_heals_dangling_tool_calls(self) -> None:
+        base = new_state()
+        assistant = state.make_message(
+            'assistant',
+            '',
+            message_id='msg_a',
+            created_at=NOW,
+            tool_calls=(
+                state.ToolCall(
+                    call_id='call_orphan',
+                    name='create_section',
+                    arguments='{"name": "登录"}',
+                ),
+            ),
+        )
+        follow_up = state.make_message(
+            'user', '继续', message_id='msg_u2', created_at=NOW
+        )
+        corrupted = base.end_turn((assistant, follow_up), now=NOW).apply(base)
+        prepared = context.PreparedContext(ambient='env', hydrated='')
+
+        messages = context.build_llm_messages(corrupted, prepared)
+        self.assertEqual(
+            [m.role for m in messages],
+            ['system', 'user', 'assistant', 'tool', 'user'],
+        )
+        self.assertEqual(messages[3].tool_call_id, 'call_orphan')
+        self.assertIn('TURN_ABORTED', messages[3].content)
+
+
 if __name__ == '__main__':
     unittest.main()

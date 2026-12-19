@@ -1303,7 +1303,7 @@ class InterruptedTurnTest(AgentServiceTest):
 
         self.store.recover_interrupted()
 
-        self.assertEqual(self.current_session_status(), 'idle')
+        self.assertEqual(self.current_session_status(), 'awaiting_op')
 
 
 class ApprovalConcurrencyTest(AgentServiceTest):
@@ -1398,6 +1398,136 @@ class ApprovalContinuationTest(AgentServiceTest):
             ['approved', 'approved'],
         )
         self.assertEqual(final.messages[-1].content, '都处理完了。')
+
+
+class StabilityAndRecoveryTest(AgentServiceTest):
+    def test_abort_turn_closes_intercepted_write_tool_call(self) -> None:
+        self.llm.add(
+            tool_script(
+                tool_call('call_w', 'create_section', '{"name": "登录模块"}')
+            )
+        )
+        turn = self.app.start_session_stream(
+            StartSession(
+                actor_id=ACTOR, project_id=PROJECT_ID, prompt='建个目录'
+            )
+        )
+        gen = turn.events
+        for event in gen:
+            if isinstance(event, OperationCreated):
+                gen.close()
+                break
+
+        view = self.session_view(turn.session_id)
+        self.assertEqual(view.status, 'idle')
+        self.assertEqual(view.operations, ())
+        tools = [m for m in view.messages if m.role == 'tool']
+        self.assertEqual(len(tools), 1)
+        self.assertEqual(tools[0].tool_call_id, 'call_w')
+        self.assertIn('TURN_ABORTED', tools[0].content)
+
+    def test_unexpected_read_and_write_tool_errors_do_not_crash(self) -> None:
+        self.llm.add(
+            tool_script(tool_call('read_1', 'get_section_tree', '{}')),
+            {'deltas': ['已恢复'], 'text': '读工具报错已处理'},
+        )
+        turn = self.app.start_session_stream(
+            StartSession(
+                actor_id=ACTOR, project_id=PROJECT_ID, prompt='查目录'
+            )
+        )
+        with patch.object(
+            self.library,
+            'get_section_tree',
+            side_effect=RuntimeError('boom read'),
+        ):
+            list(turn.events)
+        view = self.session_view(turn.session_id)
+        self.assertEqual(view.status, 'idle')
+        self.assertIn('INTERNAL_TOOL_ERROR', view.messages[2].content)
+        self.assertIn('boom read', view.messages[2].content)
+
+        awaiting, _ = self.start_awaiting_write(
+            tool_call('write_1', 'create_section', '{"name": "登录模块"}')
+        )
+        op_id = awaiting.operations[0].operation_id
+        self.llm.add({'deltas': ['知道了'], 'text': '写工具报错已处理'})
+        with patch.object(
+            self.writer,
+            'create_section',
+            side_effect=RuntimeError('boom write'),
+        ):
+            resolved = self.resolve_one(op_id)
+        self.assertEqual(resolved.status, 'idle')
+        self.assertEqual(resolved.operations[0].status, 'discarded')
+        self.assertEqual(resolved.operations[0].error_code, 'INTERNAL_TOOL_ERROR')
+        self.assertIn('boom write', resolved.operations[0].error_message or '')
+
+    def test_recover_interrupted_preserves_awaiting_op(self) -> None:
+        awaiting, _ = self.start_awaiting_write(
+            tool_call('call_1', 'create_section', '{"name": "登录模块"}')
+        )
+        self.force_status(awaiting.session_id, 'running')
+        self.llm.add({'deltas': ['ok'], 'text': 'ok'})
+        idle_view = self.app.start_session(
+            StartSession(
+                actor_id=ACTOR, project_id=PROJECT_ID, prompt='普通会话'
+            )
+        )
+        self.force_status(idle_view.session_id, 'running')
+
+        recovered_sessions, _ = self.store.recover_interrupted()
+        self.assertEqual(recovered_sessions, 2)
+        self.assertEqual(
+            self.session_view(awaiting.session_id).status, 'awaiting_op'
+        )
+        self.assertEqual(self.session_view(idle_view.session_id).status, 'idle')
+
+    def test_cancel_session_unlocks_and_signals_active_turn(self) -> None:
+        from stsd.agent.command import CancelSession
+
+        awaiting, _ = self.start_awaiting_write(
+            tool_call('call_1', 'create_section', '{"name": "登录模块"}')
+        )
+        self.force_status(awaiting.session_id, 'running')
+        unlocked = self.app.cancel_session(
+            CancelSession(actor_id=ACTOR, session_id=awaiting.session_id)
+        )
+        self.assertEqual(unlocked.status, 'awaiting_op')
+
+        started = threading.Event()
+        release = threading.Event()
+
+        class BlockingLLM:
+            def stream(self, request):
+                started.set()
+                release.wait(timeout=5)
+                yield LLMTextDelta(delta='late chunk')
+                yield LLMCompleted(text='late chunk', tool_calls=())
+
+        self._build_app(llm=BlockingLLM())
+        turn = self.app.start_session_stream(
+            StartSession(
+                actor_id=ACTOR, project_id=PROJECT_ID, prompt='阻塞'
+            )
+        )
+        events: list[object] = []
+
+        def consume() -> None:
+            events.extend(turn.events)
+
+        worker = threading.Thread(target=consume)
+        worker.start()
+        self.assertTrue(started.wait(timeout=5))
+        cancelled = self.app.cancel_session(
+            CancelSession(actor_id=ACTOR, session_id=turn.session_id)
+        )
+        self.assertEqual(cancelled.status, 'idle')
+        release.set()
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(self.session_view(turn.session_id).status, 'idle')
+        self.assertIsInstance(events[-1], TurnFailed)
 
 
 if __name__ == '__main__':

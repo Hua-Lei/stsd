@@ -631,6 +631,12 @@ def render_run(run: RunDetail, *, output_limit: int) -> str:
 # ---------------------------------------------------------------------------
 # 发往模型的消息
 # ---------------------------------------------------------------------------
+INTERRUPTED_TOOL_MESSAGE = (
+    '{"error": {"code": "TURN_ABORTED", '
+    '"message": "tool execution was interrupted"}}'
+)
+
+
 def build_llm_messages(
     state: SessionState, prepared: PreparedContext
 ) -> list[LLMMessage]:
@@ -642,6 +648,11 @@ def build_llm_messages(
             content=f'{SYSTEM_PROMPT}\n\n{prepared.ambient}',
         )
     ]
+    answered = {
+        message.tool_call_id
+        for message in state.messages
+        if message.role == 'tool' and message.tool_call_id is not None
+    }
     last_index = len(state.messages) - 1
     for index, message in enumerate(state.messages):
         if message.role == 'user':
@@ -659,6 +670,16 @@ def build_llm_messages(
                 )
         elif message.role == 'assistant':
             messages.append(_assistant_message(message))
+            for call in message.tool_calls:
+                if call.call_id not in answered:
+                    messages.append(
+                        LLMMessage(
+                            role='tool',
+                            content=INTERRUPTED_TOOL_MESSAGE,
+                            tool_call_id=call.call_id,
+                        )
+                    )
+                    answered.add(call.call_id)
         else:
             messages.append(
                 LLMMessage(

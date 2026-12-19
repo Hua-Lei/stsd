@@ -19,12 +19,14 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 from stsd.agent import tools, views
 from stsd.agent.command import (
+    CancelSession,
     Chat,
     GetSession,
     GetSessionProject,
@@ -89,6 +91,8 @@ class AgentService:
         self._store = store
         self._assembler = ContextAssembler(deps)
         self._engine = AgentLoopEngine(deps, store)
+        self._lock = threading.Lock()
+        self._cancels: dict[str, threading.Event] = {}
 
     # ------------------------------------------------------------------
     # 生成类写操作
@@ -203,6 +207,20 @@ class AgentService:
             )
         return state
 
+    def cancel_session(self, command: CancelSession) -> views.SessionView:
+        '''主动取消运行中的轮次并解除会话锁定。'''
+
+        actor_id = require_actor(command.actor_id)
+        session_id = require_text(command.session_id, 'session_id')
+        state = self._require_state(session_id)
+        state.ensure_owned(actor_id)
+        with self._lock:
+            event = self._cancels.get(session_id)
+        if event is not None:
+            event.set()
+        updated = self._store.cancel_session(session_id, now=now_utc())
+        return views.session_view(updated)
+
     # ------------------------------------------------------------------
     # 读接口
     # ------------------------------------------------------------------
@@ -271,6 +289,19 @@ class AgentService:
             self._resume_events(state, prepared),
         )
 
+    def _run_engine(
+        self, state: SessionState, prepared: PreparedContext
+    ) -> Iterator[AgentEvent]:
+        cancel = threading.Event()
+        with self._lock:
+            self._cancels[state.session_id] = cancel
+        try:
+            yield from self._engine.run(state, prepared, cancel=cancel)
+        finally:
+            with self._lock:
+                if self._cancels.get(state.session_id) is cancel:
+                    self._cancels.pop(state.session_id, None)
+
     def _start_events(
         self,
         session_id: str,
@@ -291,7 +322,7 @@ class AgentService:
             now=now_utc(),
         )
         self._store.create_session(state)
-        yield from self._engine.run(state, prepared)
+        yield from self._run_engine(state, prepared)
 
     def _chat_events(
         self,
@@ -309,7 +340,7 @@ class AgentService:
             now=now_utc(),
             new_id=new_id,
         )
-        yield from self._engine.run(current, prepared)
+        yield from self._run_engine(current, prepared)
 
     def _resume_events(
         self, state: SessionState, prepared: PreparedContext
@@ -331,7 +362,7 @@ class AgentService:
             current = self._store.get_session(state.session_id) or state
             yield from self._static_events(current)
             return
-        yield from self._engine.run(resumed, prepared)
+        yield from self._run_engine(resumed, prepared)
 
     @staticmethod
     def _static_events(state: SessionState) -> Iterator[AgentEvent]:
@@ -387,6 +418,14 @@ class AgentService:
         except ToolArgumentError as exc:
             return Rejected(
                 error_code='INVALID_ARGUMENT', error_message=str(exc)
+            )
+        except Exception as exc:
+            logger.exception(
+                'write tool %s failed unexpectedly', operation.kind
+            )
+            return Rejected(
+                error_code='INTERNAL_TOOL_ERROR',
+                error_message=str(exc) or 'tool execution failed',
             )
         return Approved(result=result)
 

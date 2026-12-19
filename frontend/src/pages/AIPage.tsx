@@ -72,6 +72,7 @@ export default function AIPage({
   onReference,
   initialSessionId,
   onReply,
+  active = true,
 }: {
   project: ProjectWorkspace
   preferences: Preferences
@@ -79,6 +80,7 @@ export default function AIPage({
   onReference: (id: string) => void
   initialSessionId?: string
   onReply?: (session: SessionView) => void
+  active?: boolean
 }) {
   const api = useAgentSessions(project.id, actorId, initialSessionId, onReply)
   const [query, setQuery] = useState(''),
@@ -96,7 +98,7 @@ export default function AIPage({
   const pendingUser = useRef<HTMLElement>(null)
   const approvalAnchor = useRef<HTMLDivElement>(null)
   const [sentAt, setSentAt] = useState(0)
-  useAgentFocus(project.id, actorId, api.activeId, visible)
+  useAgentFocus(project.id, actorId, api.activeId, visible && active)
   const chat =
     api.detail?.status === 'ready' && api.detail.value.session_id === api.activeId
       ? api.detail.value
@@ -383,7 +385,11 @@ export default function AIPage({
     </div>
   )
   return (
-    <div className={`ai-page glass-card ${collapsed ? 'history-collapsed' : ''}`}>
+    <div
+      className={`ai-page glass-card ${collapsed ? 'history-collapsed' : ''}`}
+      style={active ? undefined : { display: 'none' }}
+      aria-hidden={!active || undefined}
+    >
       <aside className="ai-history">
         <header>
           <Button
@@ -591,6 +597,19 @@ export default function AIPage({
             title="当前会话有待审批操作；继续提问会作废尚未处理的操作。"
           />
         )}
+        {chat?.status === 'running' && !api.busy && (
+          <Alert
+            className="ai-session-notice"
+            type="info"
+            showIcon
+            title="该会话正在后台处理中，状态将自动同步。"
+            action={
+              <Button size="small" loading={api.cancelling} onClick={() => void api.cancel()}>
+                停止 / 解锁
+              </Button>
+            }
+          />
+        )}
         {messages.length || api.pending || operations.length ? (
           <>
             {turns.length > 1 && (
@@ -718,7 +737,19 @@ export default function AIPage({
                   />
                 </div>
               )}
-              {api.busy && <Spin size="small" aria-label="正在生成回复" />}
+              {api.busy && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <Spin size="small" aria-label="正在生成回复" />
+                  <Button
+                    size="small"
+                    type="link"
+                    loading={api.cancelling}
+                    onClick={() => void api.cancel()}
+                  >
+                    停止生成
+                  </Button>
+                </div>
+              )}
             </div>
             {composer}
           </>

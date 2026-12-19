@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ApiError } from '../../api/http'
 import {
+  cancelSession,
   getSession,
   resolveOperations,
   sendMessage,
@@ -45,6 +46,7 @@ export function useAgentConversation(
   const [activeId, setActiveId] = useState('')
   const [pending, setPending] = useState<PendingTurn | null>(null)
   const [busy, setBusy] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
   const [runningSessionId, setRunningSessionId] = useState('')
   const [error, setError] = useState('')
   const source = useId(),
@@ -164,6 +166,54 @@ export function useAgentConversation(
     },
     [refreshDetail],
   )
+  const remoteRunning = !busy && detail?.status === 'ready' && detail.value.status === 'running'
+  useEffect(() => {
+    if (!remoteRunning || !activeId || !projectId || !actorId) return
+    const id = activeId
+    const controller = new AbortController()
+    const timer = window.setInterval(() => {
+      if (lock.current || active.current !== id) return
+      void getSession(projectId, id, actorId, controller.signal)
+        .then((session) => {
+          if (!mounted.current || controller.signal.aborted || active.current !== id) return
+          confirmed.current = session
+          setDetail({ status: 'ready', value: session })
+          if (session.status !== 'running')
+            publishAgentUpdate(projectId, actorId, session.session_id, source)
+        })
+        .catch(() => {})
+    }, 3000)
+    return () => {
+      window.clearInterval(timer)
+      controller.abort()
+    }
+  }, [remoteRunning, activeId, projectId, actorId, source])
+  const cancel = useCallback(async () => {
+    const targetId = runningSessionId || active.current
+    generation.current?.abort()
+    generation.current = null
+    clearStreamBuffer()
+    lock.current = false
+    setBusy(false)
+    setRunningSessionId('')
+    setPending(null)
+    if (!targetId || !projectId || !actorId) return
+    setCancelling(true)
+    try {
+      const session = await cancelSession(projectId, targetId, actorId)
+      if (!mounted.current) return
+      if (active.current === targetId) {
+        confirmed.current = session
+        setDetail({ status: 'ready', value: session })
+        setError('')
+      }
+      publishAgentUpdate(projectId, actorId, session.session_id, source)
+    } catch (err: unknown) {
+      if (mounted.current && active.current === targetId) setError(errorText(err))
+    } finally {
+      if (mounted.current) setCancelling(false)
+    }
+  }, [runningSessionId, projectId, actorId, source])
   useEffect(() => {
     if (busy || appliedRevision.current === update.revision) return
     appliedRevision.current = update.revision
@@ -324,10 +374,12 @@ export function useAgentConversation(
     activeId,
     pending,
     busy,
+    cancelling,
     runningSessionId,
     error,
     select,
     refreshDetail,
+    cancel,
     canDecide,
     send: (prompt: string, references: ContextReference[] = []) => run({ prompt, references }),
     resolve: (decisions: OperationDecisionItem[]) => run({ decisions }),

@@ -37,6 +37,27 @@ export async function getSession(
   return session
 }
 
+export async function cancelSession(
+  projectId: string,
+  sessionId: string,
+  actorId: string,
+) {
+  const session = await request<SessionView>(
+    `/agent/sessions/${encodeURIComponent(sessionId)}/cancel`,
+    {
+      method: 'POST',
+      actorId: requireActor(actorId),
+    },
+  )
+  if (
+    session.project_id !== projectId ||
+    session.actor_id !== actorId ||
+    session.session_id !== sessionId
+  )
+    throw new ApiError('返回的会话不属于当前项目或操作者。', { code: 'SESSION_MISMATCH' })
+  return session
+}
+
 const eventNames = new Set([
   'session_started',
   'thinking_delta',

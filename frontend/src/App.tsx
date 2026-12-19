@@ -120,6 +120,7 @@ export default function App() {
     [mode, setMode] = useState<AssistantMode>('minimized'),
     [updateId, setUpdateId] = useState<string | null>(null),
     [targetId, setTargetId] = useState(''),
+    [mountedAiKey, setMountedAiKey] = useState(''),
     [versionSelections, setVersionSelections] = useState<Record<string, ProjectVersionSelection>>(
       {},
     )
@@ -1194,27 +1195,7 @@ export default function App() {
         }}
       />
     )
-  else if (project && page === 'ai')
-    content = (
-      <AIPage
-        key={`${project.id}:${state.account?.id ?? ''}:${targetId}`}
-        project={project}
-        preferences={state.preferences}
-        actorId={state.account?.id ?? ''}
-        initialSessionId={targetId || undefined}
-        onReply={notifyAgentReply}
-        onReference={(value) => {
-          const id = value.slice(value.indexOf(':') + 1)
-          if (value.startsWith('case:')) {
-            setActiveId(id)
-            navigate('library')
-          } else if (value.startsWith('run:')) {
-            setTargetId(id)
-            navigate('tasks')
-          }
-        }}
-      />
-    )
+  else if (project && page === 'ai') content = null
   else if (page === 'settings')
     content = (
       <SettingsPage
@@ -1227,6 +1208,8 @@ export default function App() {
         onLogout={logout}
       />
     )
+  const aiKey = project ? `${project.id}:${state.account?.id ?? ''}` : ''
+  if (page === 'ai' && aiKey && mountedAiKey !== aiKey) setMountedAiKey(aiKey)
   return (
     <>
       <AppLayout
@@ -1259,6 +1242,27 @@ export default function App() {
         }
       >
         {content}
+        {project && aiKey && (page === 'ai' || mountedAiKey === aiKey) && (
+          <AIPage
+            key={aiKey}
+            active={page === 'ai'}
+            project={project}
+            preferences={state.preferences}
+            actorId={state.account?.id ?? ''}
+            initialSessionId={page === 'ai' && targetId ? targetId : undefined}
+            onReply={notifyAgentReply}
+            onReference={(value) => {
+              const id = value.slice(value.indexOf(':') + 1)
+              if (value.startsWith('case:')) {
+                setActiveId(id)
+                navigate('library')
+              } else if (value.startsWith('run:')) {
+                setTargetId(id)
+                navigate('tasks')
+              }
+            }}
+          />
+        )}
       </AppLayout>
       {storageError && (
         <div className="storage-warning" role="alert">

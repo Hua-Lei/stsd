@@ -17,6 +17,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     MetaData,
     PrimaryKeyConstraint,
@@ -114,6 +115,7 @@ runs = Table(
         server_default=text("''"),
     ),
     Column("received_at", UTCDateTime, nullable=False),
+    Index("ix_runs_task_received", "task_id", "received_at"),
 )
 
 run_results = Table(
@@ -236,6 +238,13 @@ def upgrade_schema(engine: Engine) -> None:
     tables = set(inspector.get_table_names())
     if 'runs' not in tables or 'run_results' not in tables:
         return
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                'CREATE INDEX IF NOT EXISTS ix_runs_task_received '
+                'ON runs (task_id, received_at)'
+            )
+        )
     run_columns = {column['name'] for column in inspector.get_columns('runs')}
     result_columns = {
         column['name'] for column in inspector.get_columns('run_results')

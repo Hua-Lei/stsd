@@ -41,7 +41,7 @@ class AnthropicCompatibleClient:
         model: str,
         base_url: str | None = None,
         api_key: str | None = None,
-        timeout: float = 60.0,
+        timeout: float = 30.0,
         max_tokens: int = 4096,
         client_factory: Callable[..., Any] | None = None,
     ) -> None:
@@ -154,8 +154,17 @@ class AnthropicCompatibleClient:
 
     def _get_client(self) -> Any:
         if self._client is None:
-            factory = self._client_factory or httpx.Client
-            self._client = factory(timeout=self._timeout)
+            if self._client_factory is None:
+                self._client = httpx.Client(
+                    timeout=httpx.Timeout(
+                        connect=5.0,
+                        read=self._timeout,
+                        write=10.0,
+                        pool=5.0,
+                    )
+                )
+            else:
+                self._client = self._client_factory(timeout=self._timeout)
         return self._client
 
     def _headers(self) -> dict[str, str]:

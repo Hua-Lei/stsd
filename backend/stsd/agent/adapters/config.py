@@ -35,7 +35,7 @@ class LLMConnectionConfig:
     model: str = ''
     base_url: str | None = None
     api_key: str | None = None
-    timeout: float = 180.0
+    timeout: float = 30.0
     max_tokens: int = 4096
 
 

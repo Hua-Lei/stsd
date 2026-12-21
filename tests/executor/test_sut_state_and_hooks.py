@@ -253,6 +253,7 @@ class ExecutorStateTest(unittest.TestCase):
             self.sandbox_factory,
             PytestPlatform(python='python'),
             revision_timeout=5,
+            batch_size=1,
         )
         self.executor = Executor(
             store=self.store,

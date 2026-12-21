@@ -23,7 +23,9 @@ from stsd.shared.implementation import (
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        body = json.dumps({'ok': True}).encode('utf-8')
+        if self.path.startswith('/hang'):
+            time.sleep(10)
+        body = json.dumps({'ok': True, 'path': self.path}).encode('utf-8')
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
@@ -138,6 +140,79 @@ class PytestEndToEndTest(unittest.TestCase):
         self.assertEqual(outcome.status, 'error')
         self.assertIn('timed out', outcome.output)
         self.assertLess(elapsed, 10)
+
+    def test_run_batch_isolates_traces_and_checks(self) -> None:
+        py_ver = f'{sys.version_info.major}.{sys.version_info.minor}'
+        inputs = []
+        for idx, path in enumerate(('/a', '/b', '/c')):
+            content = (
+                'import os, httpx\n'
+                'def test_call():\n'
+                '    base = os.environ["STSD_BASE_URL"]\n'
+                '    with httpx.Client(trust_env=False) as c:\n'
+                f'        r = c.get(base + "{path}")\n'
+                f'        assert r.status_code == 200 and r.json()["path"] == "{path}"\n'
+            )
+            files = {'tests/test_item.py': content}
+            impl = PytestImplementation(
+                source=package_from_files(files),
+                python_version=py_ver,
+                main_file='tests/test_item.py',
+                inputs=('base_url',),
+            )
+            inputs.append(
+                RevisionInput(
+                    testpoint_id=f'tp-{idx}',
+                    revision_ver=1,
+                    implementation=impl,
+                    files=files,
+                    bindings={'base_url': self.base_url},
+                )
+            )
+        runner = RevisionRunner(self.factory, self.platform, revision_timeout=30.0)
+        outcomes = runner.run(inputs)
+        self.assertEqual([o.status for o in outcomes], ['passed', 'passed', 'passed'])
+        for idx, path in enumerate(('/a', '/b', '/c')):
+            self.assertEqual(len(outcomes[idx].checks), 1)
+            self.assertEqual(len(outcomes[idx].http_traces), 1)
+            self.assertTrue(outcomes[idx].http_traces[0].url.endswith(path))
+
+    def test_http_timeout_cap_interrupts_hanging_httpx_call(self) -> None:
+        platform = PytestPlatform(
+            python=sys.executable,
+            install_pytest=False,
+            install_requirements=False,
+            http_timeout=0.8,
+        )
+        content = (
+            'import os, httpx\n'
+            'def test_hang():\n'
+            '    base = os.environ["STSD_BASE_URL"]\n'
+            '    with httpx.Client(trust_env=False, timeout=None) as c:\n'
+            '        c.get(base + "/hang")\n'
+        )
+        files = {'tests/test_hang.py': content}
+        impl = PytestImplementation(
+            source=package_from_files(files),
+            python_version=f'{sys.version_info.major}.{sys.version_info.minor}',
+            main_file='tests/test_hang.py',
+            inputs=('base_url',),
+        )
+        runner = RevisionRunner(self.factory, platform, revision_timeout=30.0)
+        started = time.perf_counter()
+        outcome = runner.run_one(
+            RevisionInput(
+                testpoint_id='tp-hang',
+                revision_ver=1,
+                implementation=impl,
+                files=files,
+                bindings={'base_url': self.base_url},
+            )
+        )
+        elapsed = time.perf_counter() - started
+        self.assertEqual(outcome.status, 'failed')
+        self.assertEqual(outcome.outcome_kind, 'timeout')
+        self.assertLess(elapsed, 10.0)
 
 
 if __name__ == '__main__':

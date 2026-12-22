@@ -25,6 +25,8 @@ from stsd.executor.records import (
 from stsd.shared.execution import CheckResult, HttpTrace
 from stsd.shared.implementation import Implementation
 
+from ._warm_worker import WarmWorkerPool
+
 _OUTPUT_LIMIT = 20000
 _ERROR_LIMIT = 2000
 _MESSAGE_LIMIT = 4000
@@ -32,6 +34,7 @@ _TRACE_LIMIT = 100
 
 _JUNIT_FILE = '_stsd_junit.xml'
 _TRACE_FILE = '_stsd_traces.json'
+_BATCH_REPORT_FILE = '_stsd_batch.json'
 _TRACE_PLUGIN_MODULE = '_stsd_http_traces'
 _TRACE_PLUGIN_FILE = f'{_TRACE_PLUGIN_MODULE}.py'
 _TRACE_PLUGIN_SOURCE = (
@@ -59,11 +62,23 @@ class PytestPlatform:
         install_pytest: bool = False,
         install_requirements: bool = True,
         install_timeout: float = 600.0,
+        http_timeout: float | None = 4.0,
+        warm_worker: bool = False,
     ) -> None:
         self._python = python
         self._install_pytest = install_pytest
         self._install_requirements = install_requirements
         self._install_timeout = install_timeout
+        self._http_timeout = http_timeout
+        self._warm_pool = WarmWorkerPool(python) if warm_worker else None
+
+    def warmup(self) -> None:
+        if self._warm_pool is not None:
+            self._warm_pool.warmup()
+
+    def close(self) -> None:
+        if self._warm_pool is not None:
+            self._warm_pool.close()
 
     def environment_signature(
         self, implementation: Implementation
@@ -97,7 +112,6 @@ class PytestPlatform:
     ) -> PlatformResult:
         for path, content in files.items():
             workspace.write_file(path, content)
-        workspace.write_file(_TRACE_PLUGIN_FILE, _TRACE_PLUGIN_SOURCE)
 
         environment = {
             'PYTHONUNBUFFERED': '1',
@@ -105,21 +119,42 @@ class PytestPlatform:
             'PYTHONPATH': '.',
             **_binding_env(bindings),
         }
-        command = [
-            self._python,
-            '-m',
-            'pytest',
-            implementation.main_file,
-            '-p',
-            'no:cacheprovider',
-            '-p',
-            _TRACE_PLUGIN_MODULE,
-            f'--junitxml={_JUNIT_FILE}',
-            '-q',
-        ]
-        result = workspace.run(
-            command, env=environment, timeout=timeout
-        )
+        if (
+            self._http_timeout is not None
+            and self._http_timeout > 0
+            and 'STSD_HTTP_TIMEOUT' not in environment
+        ):
+            environment['STSD_HTTP_TIMEOUT'] = str(self._http_timeout)
+
+        result: CommandResult | None = None
+        workspace_root = getattr(workspace, 'root', None)
+        if self._warm_pool is not None and isinstance(workspace_root, Path):
+            result = self._warm_pool.run(
+                cwd=workspace_root,
+                main_file=implementation.main_file,
+                env=environment,
+                junit=_JUNIT_FILE,
+                timeout=timeout,
+            )
+
+        if result is None:
+            workspace.write_file(_TRACE_PLUGIN_FILE, _TRACE_PLUGIN_SOURCE)
+            command = [
+                self._python,
+                '-m',
+                'pytest',
+                implementation.main_file,
+                '-p',
+                'no:cacheprovider',
+                '-p',
+                _TRACE_PLUGIN_MODULE,
+                f'--junitxml={_JUNIT_FILE}',
+                '-q',
+                '--tb=short',
+            ]
+            result = workspace.run(
+                command, env=environment, timeout=timeout
+            )
         if result.timed_out:
             raise ExecutionTimeout(
                 'pytest timed out' + _output_suffix(result)
@@ -130,6 +165,110 @@ class PytestPlatform:
             checks=_read_checks(workspace),
             http_traces=_read_traces(workspace),
         )
+
+    def run_batch(
+        self,
+        workspace: Workspace,
+        items: Sequence[tuple[Implementation, Mapping[str, str]]],
+        bindings: Mapping[str, str],
+        timeout: float,
+    ) -> list[PlatformResult | None]:
+        '''在单次 pytest 进程中批量运行同环境同绑定的修订。
+
+        某修订若出现收集错误或结果缺失，该槽位返回 ``None`` 以便上层
+        自动回落单条隔离重跑。
+        '''
+        workspace.write_file(_TRACE_PLUGIN_FILE, _TRACE_PLUGIN_SOURCE)
+        entry_files: list[str] = []
+        for idx, (implementation, files) in enumerate(items):
+            prefix = f'cases/rev_{idx}'
+            for path, content in files.items():
+                workspace.write_file(f'{prefix}/{path}', content)
+            entry_files.append(f'{prefix}/{implementation.main_file}')
+
+        environment = {
+            'PYTHONUNBUFFERED': '1',
+            'PYTHONDONTWRITEBYTECODE': '1',
+            'PYTHONPATH': '.',
+            'STSD_BATCH_REPORT': _BATCH_REPORT_FILE,
+            **_binding_env(bindings),
+        }
+        if (
+            self._http_timeout is not None
+            and self._http_timeout > 0
+            and 'STSD_HTTP_TIMEOUT' not in environment
+        ):
+            environment['STSD_HTTP_TIMEOUT'] = str(self._http_timeout)
+        command = [
+            self._python,
+            '-m',
+            'pytest',
+            *entry_files,
+            '--import-mode=importlib',
+            '-p',
+            'no:cacheprovider',
+            '-p',
+            _TRACE_PLUGIN_MODULE,
+            '-q',
+            '--tb=short',
+        ]
+        result = workspace.run(command, env=environment, timeout=timeout)
+        if result.timed_out:
+            return [None] * len(items)
+        try:
+            payload = json.loads(workspace.read_file(_BATCH_REPORT_FILE))
+        except Exception:  # noqa: BLE001 - 批量报告异常时整批回落单条
+            return [None] * len(items)
+        if not isinstance(payload, dict):
+            return [None] * len(items)
+
+        checks_map = payload.get('checks') or {}
+        traces_map = payload.get('traces') or {}
+        errors_map = payload.get('errors') or {}
+
+        outcomes: list[PlatformResult | None] = []
+        for idx in range(len(items)):
+            rev = f'rev_{idx}'
+            if errors_map.get(rev):
+                outcomes.append(None)
+                continue
+            raw_checks = checks_map.get(rev) or []
+            if not raw_checks:
+                outcomes.append(None)
+                continue
+            checks = tuple(
+                CheckResult(
+                    name=str(item.get('name', '')),
+                    status=str(item.get('status', 'error')),
+                    duration_ms=round(float(item.get('duration_ms', 0.0) or 0.0), 1),
+                    message=str(item.get('message', ''))[-_MESSAGE_LIMIT:],
+                )
+                for item in raw_checks
+            )
+            traces = _parse_traces(traces_map.get(rev) or [])
+            if any(c.status == 'error' for c in checks):
+                status: PlatformStatus = 'error'
+            elif any(c.status == 'failed' for c in checks):
+                status = 'failed'
+            else:
+                status = 'passed'
+            passed = sum(1 for c in checks if c.status == 'passed')
+            failed = sum(1 for c in checks if c.status == 'failed')
+            errors = sum(1 for c in checks if c.status == 'error')
+            parts = [f'{passed} passed, {failed} failed, {errors} error']
+            for check in checks:
+                if check.message:
+                    parts.append(f'[{check.name}] {check.message}')
+            output = '\n'.join(parts)[-_OUTPUT_LIMIT:]
+            outcomes.append(
+                PlatformResult(
+                    status=status,
+                    output=output,
+                    checks=checks,
+                    http_traces=traces,
+                )
+            )
+        return outcomes
 
     def _pip_install(
         self, sandbox: Sandbox, arguments: Sequence[str]
@@ -211,6 +350,18 @@ def _case_message(element: ElementTree.Element) -> str:
     return text[-_MESSAGE_LIMIT:]
 
 
+def _parse_traces(data: object) -> tuple[HttpTrace, ...]:
+    if not isinstance(data, list):
+        return ()
+    traces: list[HttpTrace] = []
+    for item in data[:_TRACE_LIMIT]:
+        try:
+            traces.append(HttpTrace.from_dict(item))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return tuple(traces)
+
+
 def _read_traces(workspace: Workspace) -> tuple[HttpTrace, ...]:
     '''读内置插件交付的 HTTP 现场；文件缺失或解析失败时降级为空。'''
     try:
@@ -221,16 +372,7 @@ def _read_traces(workspace: Workspace) -> tuple[HttpTrace, ...]:
         data = json.loads(content)
     except ValueError:
         return ()
-    if not isinstance(data, list):
-        return ()
-
-    traces: list[HttpTrace] = []
-    for item in data[:_TRACE_LIMIT]:
-        try:
-            traces.append(HttpTrace.from_dict(item))
-        except (KeyError, TypeError, ValueError):
-            continue
-    return tuple(traces)
+    return _parse_traces(data)
 
 
 # --------------------------------------------------------------------------- 输出

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 from stsd.shared.execution import OutcomeKind
 from stsd.shared.implementation import Implementation
@@ -38,6 +39,8 @@ class RevisionRunner:
         platform: PlatformAdapter | PlatformRegistry,
         *,
         revision_timeout: float = 300.0,
+        batch_size: int = 25,
+        batch_workers: int = 4,
     ) -> None:
         self._sandbox_factory = sandbox_factory
         if isinstance(platform, PlatformRegistry):
@@ -45,6 +48,8 @@ class RevisionRunner:
         else:
             self._platforms = PlatformRegistry([platform])
         self._revision_timeout = revision_timeout
+        self._batch_size = max(1, batch_size)
+        self._batch_workers = max(1, batch_workers)
 
     def run(
         self, inputs: Sequence[RevisionInput]
@@ -72,6 +77,18 @@ class RevisionRunner:
     def run_one(self, item: RevisionInput) -> RevisionOutcome:
         return self.run([item])[0]
 
+    def warmup(self) -> None:
+        for platform in self._platforms.all():
+            warmup = getattr(platform, 'warmup', None)
+            if callable(warmup):
+                warmup()
+
+    def close(self) -> None:
+        for platform in self._platforms.all():
+            close = getattr(platform, 'close', None)
+            if callable(close):
+                close()
+
     # ------------------------------------------------------------------ 分组
     def _run_group(
         self,
@@ -88,14 +105,39 @@ class RevisionRunner:
             return
 
         try:
-            for index, item in enumerate(group):
+            platform = self._platforms.get(group[0].implementation.kind)
+            fallback: list[RevisionInput] = []
+            if len(group) > 1 and hasattr(platform, 'run_batch'):
+                chunks: list[list[RevisionInput]] = []
+                by_bindings: dict[tuple[tuple[str, str], ...], list[RevisionInput]] = {}
+                for item in group:
+                    if len(item.files) == 1:
+                        key = tuple(sorted(item.bindings.items()))
+                        by_bindings.setdefault(key, []).append(item)
+                    else:
+                        fallback.append(item)
+                for bound_items in by_bindings.values():
+                    for i in range(0, len(bound_items), self._batch_size):
+                        chunk = bound_items[i : i + self._batch_size]
+                        if len(chunk) > 1:
+                            chunks.append(chunk)
+                        else:
+                            fallback.extend(chunk)
+                if chunks:
+                    fallback.extend(
+                        self._run_chunks(sandbox, platform, chunks, outcomes)
+                    )
+            else:
+                fallback = group
+
+            for index, item in enumerate(fallback):
                 if sandbox is None:
                     try:
                         sandbox = self._create_prepared(
                             signature, item.implementation
                         )
                     except Exception as exc:  # noqa: BLE001
-                        self._mark_not_run(group[index:], outcomes, exc)
+                        self._mark_not_run(fallback[index:], outcomes, exc)
                         return
                 completed = self._run_one(sandbox, item, outcomes)
                 if not completed or not sandbox.is_healthy:
@@ -104,6 +146,65 @@ class RevisionRunner:
         finally:
             if sandbox is not None:
                 self._close(sandbox)
+
+    def _run_chunks(
+        self,
+        sandbox: Sandbox,
+        platform: PlatformAdapter,
+        chunks: list[list[RevisionInput]],
+        outcomes: dict[RevisionKey, RevisionOutcome],
+    ) -> list[RevisionInput]:
+        def run_chunk(
+            chunk_idx: int, chunk: list[RevisionInput]
+        ) -> tuple[list[RevisionInput], list[object] | None, float]:
+            started = time.perf_counter()
+            try:
+                with sandbox.workspace(f'batch-{chunk_idx}') as workspace:
+                    results = platform.run_batch(  # type: ignore[attr-defined]
+                        workspace,
+                        [(item.implementation, item.files) for item in chunk],
+                        chunk[0].bindings,
+                        self._revision_timeout,
+                    )
+                return chunk, results, _elapsed_ms(started)
+            except Exception:
+                logger.warning(
+                    'batch pytest chunk %d failed; falling back to single runs',
+                    chunk_idx,
+                    exc_info=True,
+                )
+                return chunk, None, _elapsed_ms(started)
+
+        fallback: list[RevisionInput] = []
+        max_workers = min(self._batch_workers, len(chunks))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [
+                pool.submit(run_chunk, idx, chunk)
+                for idx, chunk in enumerate(chunks)
+            ]
+            for future in futures:
+                chunk, results, chunk_ms = future.result()
+                if results is None or len(results) != len(chunk):
+                    fallback.extend(chunk)
+                    continue
+                per_item_fallback = round(chunk_ms / len(chunk), 1)
+                for item, result in zip(chunk, results):
+                    if result is None:
+                        fallback.append(item)
+                        continue
+                    duration_ms = round(
+                        sum(c.duration_ms for c in result.checks), 1
+                    )
+                    outcomes[item.key] = RevisionOutcome(
+                        testpoint_id=item.testpoint_id,
+                        revision_ver=item.revision_ver,
+                        status=result.status,
+                        output=result.output,
+                        duration_ms=duration_ms or per_item_fallback,
+                        checks=result.checks,
+                        http_traces=result.http_traces,
+                    )
+        return fallback
 
     def _create_prepared(
         self,

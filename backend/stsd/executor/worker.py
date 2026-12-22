@@ -37,8 +37,9 @@ class TaskQueueWorker:
         run_task: RunTask,
         clock: Clock = utc_now,
         worker_id: str | None = None,
-        poll_interval: float = 1.0,
+        poll_interval: float = 0.2,
         lease_seconds: float = 600.0,
+        concurrency: int = 1,
     ) -> None:
         self._store = store
         self._publisher = publisher
@@ -47,13 +48,20 @@ class TaskQueueWorker:
         self._worker_id = worker_id or _new_worker_id()
         self._poll_interval = max(poll_interval, 0.01)
         self._lease_seconds = lease_seconds
+        self._concurrency = max(1, concurrency)
         self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._wake_event = threading.Event()
+        self._threads: list[threading.Thread] = []
 
-    def run_once(self) -> bool:
+    def wake(self) -> None:
+        '''入队后立即唤醒空闲 worker，避免空等轮询间隔。'''
+        self._wake_event.set()
+
+    def run_once(self, worker_id: str | None = None) -> bool:
         '''领取并执行一条任务；没有可领取的任务时返回 False。'''
+        active_id = worker_id or self._worker_id
         entry = self._store.claim(
-            worker_id=self._worker_id,
+            worker_id=active_id,
             lease_seconds=self._lease_seconds,
             now=self._clock(),
         )
@@ -66,7 +74,7 @@ class TaskQueueWorker:
             self._publisher.publish(event)
             if not self._store.mark_done(
                 task_run_id=entry.task_run_id,
-                worker_id=self._worker_id,
+                worker_id=active_id,
                 now=self._clock(),
             ):
                 logger.warning(
@@ -82,7 +90,7 @@ class TaskQueueWorker:
             try:
                 self._store.mark_failed(
                     task_run_id=entry.task_run_id,
-                    worker_id=self._worker_id,
+                    worker_id=active_id,
                     error=f'{type(exc).__name__}: {exc}',
                     now=self._clock(),
                 )
@@ -96,30 +104,44 @@ class TaskQueueWorker:
 
     def start(self) -> None:
         '''启动后台轮询线程；重复调用安全。'''
-        if self._thread is not None and self._thread.is_alive():
+        if any(thread.is_alive() for thread in self._threads):
             return
         self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._loop, name='stsd-executor', daemon=True
-        )
-        self._thread.start()
+        self._wake_event.clear()
+        self._threads = []
+        for idx in range(self._concurrency):
+            wid = (
+                self._worker_id
+                if self._concurrency == 1
+                else f'{self._worker_id}-{idx}'
+            )
+            thread = threading.Thread(
+                target=self._loop,
+                args=(wid,),
+                name=f'stsd-executor-{idx}',
+                daemon=True,
+            )
+            self._threads.append(thread)
+            thread.start()
 
     def stop(self, timeout: float | None = None) -> None:
         self._stop_event.set()
-        thread = self._thread
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=timeout)
-        self._thread = None
+        self._wake_event.set()
+        for thread in self._threads:
+            if thread.is_alive():
+                thread.join(timeout=timeout)
+        self._threads = []
 
-    def _loop(self) -> None:
+    def _loop(self, worker_id: str) -> None:
         while not self._stop_event.is_set():
+            self._wake_event.clear()
             try:
-                worked = self.run_once()
+                worked = self.run_once(worker_id)
             except Exception:
                 logger.exception('executor loop failed')
                 worked = False
-            if not worked:
-                self._stop_event.wait(self._poll_interval)
+            if not worked and not self._stop_event.is_set():
+                self._wake_event.wait(self._poll_interval)
 
 
 def _new_worker_id() -> str:

@@ -64,8 +64,87 @@ _TEXTUAL_TYPES = (
 )
 
 _TRACES = []
+_BATCH_CHECKS = {}
+_BATCH_TRACES = {}
+_BATCH_ERRORS = {}
 _CURRENT = contextvars.ContextVar('stsd_check_name', default='')
 _PHASE = contextvars.ContextVar('stsd_phase', default='')
+_CURRENT_REV = contextvars.ContextVar('stsd_rev', default='')
+
+
+def reset_state():
+    _TRACES.clear()
+    _BATCH_CHECKS.clear()
+    _BATCH_TRACES.clear()
+    _BATCH_ERRORS.clear()
+    _CURRENT.set('')
+    _PHASE.set('')
+    _CURRENT_REV.set('')
+
+
+def _batch_report_path():
+    return os.environ.get('STSD_BATCH_REPORT', '').strip()
+
+
+def _rev_from_nodeid(nodeid):
+    normalized = str(nodeid or '').replace('\\', '/')
+    if normalized.startswith('cases/rev_'):
+        parts = normalized.split('/')
+        if len(parts) >= 2:
+            return parts[1]
+    return ''
+
+
+def _http_timeout_cap():
+    raw = os.environ.get('STSD_HTTP_TIMEOUT', '').strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _clamp_httpx_request_timeout(request):
+    cap = _http_timeout_cap()
+    if cap is None:
+        return
+    timeout = request.extensions.get('timeout')
+    if isinstance(timeout, dict):
+        clamped = {}
+        for key in ('connect', 'read', 'write', 'pool'):
+            value = timeout.get(key)
+            if value is None or (isinstance(value, (int, float)) and value > cap):
+                clamped[key] = cap
+            else:
+                clamped[key] = value
+        request.extensions['timeout'] = clamped
+    else:
+        request.extensions['timeout'] = {
+            'connect': cap,
+            'read': cap,
+            'write': cap,
+            'pool': cap,
+        }
+
+
+def _clamp_requests_timeout(kwargs):
+    cap = _http_timeout_cap()
+    if cap is None:
+        return
+    value = kwargs.get('timeout')
+    if value is None:
+        kwargs['timeout'] = cap
+    elif isinstance(value, (int, float)):
+        if value > cap:
+            kwargs['timeout'] = cap
+    elif isinstance(value, tuple) and len(value) == 2:
+        c, r = value
+        kwargs['timeout'] = (
+            cap if c is None or (isinstance(c, (int, float)) and c > cap) else c,
+            cap if r is None or (isinstance(r, (int, float)) and r > cap) else r,
+        )
 
 
 def pytest_sessionstart(session):
@@ -76,24 +155,90 @@ def pytest_sessionstart(session):
 def pytest_runtest_setup(item):
     _CURRENT.set(item.name)
     _PHASE.set('setup')
+    _CURRENT_REV.set(_rev_from_nodeid(item.nodeid))
 
 
 def pytest_runtest_call(item):
     _CURRENT.set(item.name)
     _PHASE.set('call')
+    _CURRENT_REV.set(_rev_from_nodeid(item.nodeid))
 
 
 def pytest_runtest_teardown(item, nextitem):
     _CURRENT.set(item.name)
     _PHASE.set('teardown')
+    _CURRENT_REV.set(_rev_from_nodeid(item.nodeid))
 
 
 def pytest_runtest_logfinish(nodeid, location):
     _CURRENT.set('')
     _PHASE.set('')
+    _CURRENT_REV.set('')
+
+
+def pytest_runtest_logreport(report):
+    if not _batch_report_path():
+        return
+    rev = _rev_from_nodeid(report.nodeid)
+    if not rev:
+        return
+    status = None
+    if report.when == 'call':
+        if report.passed:
+            status = 'passed'
+        elif report.skipped:
+            status = 'skipped'
+        else:
+            status = 'failed'
+    elif report.when in ('setup', 'teardown') and report.failed:
+        status = 'error'
+    elif report.when == 'setup' and report.skipped:
+        status = 'skipped'
+    if status is None:
+        return
+    name = report.nodeid.split('::')[-1]
+    message = ''
+    if status in ('failed', 'error'):
+        message = (getattr(report, 'longreprtext', '') or '')[-MAX_ERROR_CHARS:]
+    _BATCH_CHECKS.setdefault(rev, []).append(
+        {
+            'name': name,
+            'status': status,
+            'duration_ms': round(float(getattr(report, 'duration', 0.0) or 0.0) * 1000, 1),
+            'message': message,
+        }
+    )
+
+
+def pytest_collectreport(report):
+    if not _batch_report_path() or not report.failed:
+        return
+    rev = _rev_from_nodeid(report.nodeid)
+    if not rev:
+        return
+    message = (getattr(report, 'longreprtext', '') or 'collection failed')[
+        -MAX_ERROR_CHARS:
+    ]
+    _BATCH_ERRORS.setdefault(rev, []).append(message)
 
 
 def pytest_sessionfinish(session, exitstatus):
+    batch_path = _batch_report_path()
+    if batch_path:
+        try:
+            with open(batch_path, 'w', encoding='utf-8') as handle:
+                json.dump(
+                    {
+                        'checks': _BATCH_CHECKS,
+                        'traces': _BATCH_TRACES,
+                        'errors': _BATCH_ERRORS,
+                    },
+                    handle,
+                    ensure_ascii=False,
+                )
+        except OSError:
+            pass
+        return
     try:
         with open(TRACE_FILE, 'w', encoding='utf-8') as handle:
             json.dump(_TRACES, handle, ensure_ascii=False)
@@ -115,6 +260,7 @@ def _install_httpx():
     original = httpx.Client.send
 
     def traced(self, request, *args, **kwargs):
+        _clamp_httpx_request_timeout(request)
         started = time.perf_counter()
         try:
             response = original(self, request, *args, **kwargs)
@@ -130,6 +276,7 @@ def _install_httpx():
     async_original = httpx.AsyncClient.send
 
     async def async_traced(self, request, *args, **kwargs):
+        _clamp_httpx_request_timeout(request)
         started = time.perf_counter()
         try:
             response = await async_original(self, request, *args, **kwargs)
@@ -154,6 +301,7 @@ def _install_requests():
     original = requests.Session.send
 
     def traced(self, request, **kwargs):
+        _clamp_requests_timeout(kwargs)
         started = time.perf_counter()
         try:
             response = original(self, request, **kwargs)
@@ -286,7 +434,9 @@ def _content_type(headers):
 # 记录
 # ---------------------------------------------------------------------------
 def _remember(request, response, started, error):
-    if len(_TRACES) >= MAX_TRACES:
+    rev = _CURRENT_REV.get() if _batch_report_path() else ''
+    bucket = _BATCH_TRACES.setdefault(rev, []) if rev else _TRACES
+    if len(bucket) >= MAX_TRACES:
         return
     secrets = _dynamic_secrets()
     request_headers_raw = getattr(request, 'headers', None) or {}
@@ -321,7 +471,7 @@ def _remember(request, response, started, error):
         trace['error'] = _redact_dynamic(
             f'{type(error).__name__}: {error}', secrets
         )[:MAX_ERROR_CHARS]
-    _TRACES.append(trace)
+    bucket.append(trace)
 
 
 def _request_body(request):

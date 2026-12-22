@@ -217,7 +217,9 @@ def bootstrap(
         sandbox_factory = _build_sandbox_factory(
             runtime, settings, work_root
         )
-    platform = _build_platform_registry(platform, runtime)
+    platform = _build_platform_registry(
+        platform, runtime, http_timeout=settings.http_timeout
+    )
     runner = RevisionRunner(
         sandbox_factory,
         platform,
@@ -234,6 +236,7 @@ def bootstrap(
         auth_resolver=HttpAuthResolver(),
         lease_seconds=settings.lease_seconds,
         poll_interval=settings.poll_interval,
+        worker_concurrency=settings.worker_concurrency,
     )
 
     # ---- 事件订阅 ----
@@ -394,9 +397,13 @@ def _build_sandbox_factory(
 def _build_platform_registry(
     platform: PlatformAdapter | PlatformRegistry | None,
     runtime: str,
+    *,
+    http_timeout: float | None = 4.0,
 ) -> PlatformRegistry:
     if platform is None:
-        return PlatformRegistry(default_platforms(runtime=runtime))
+        return PlatformRegistry(
+            default_platforms(runtime=runtime, http_timeout=http_timeout)
+        )
     if isinstance(platform, PlatformRegistry):
         return platform
     return PlatformRegistry([platform])

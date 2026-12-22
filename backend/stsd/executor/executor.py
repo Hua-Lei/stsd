@@ -76,8 +76,9 @@ class Executor:
         auth_resolver: AuthResolver | None = None,
         clock: Clock = utc_now,
         worker_id: str | None = None,
-        poll_interval: float = 1.0,
+        poll_interval: float = 0.2,
         lease_seconds: float = 600.0,
+        worker_concurrency: int = 1,
     ) -> None:
         self._store = store
         self._task_reader = task_reader
@@ -95,6 +96,7 @@ class Executor:
             worker_id=worker_id,
             poll_interval=poll_interval,
             lease_seconds=lease_seconds,
+            concurrency=worker_concurrency,
         )
 
     # ------------------------------------------------------------------ 入队
@@ -107,13 +109,15 @@ class Executor:
             raise TaskNotFound(task_id)
         if task.status != 'LOCKED':
             raise TaskNotExecutable(task_id, task.status)
-        return self._store.enqueue(
+        entry = self._store.enqueue(
             task_id=task_id,
             task_run_id=uuid4().hex,
             project_id=task.project_id,
             created_by=actor_id,
             now=self._clock(),
         )
+        self._task_queue_worker.wake()
+        return entry
 
     def get_task_execution(
         self, project_id: str, task_id: str
@@ -177,10 +181,12 @@ class Executor:
 
     def start(self) -> None:
         '''启动后台轮询线程；重复调用安全。'''
+        self._runner.warmup()
         self._task_queue_worker.start()
 
     def stop(self, timeout: float | None = None) -> None:
         self._task_queue_worker.stop(timeout=timeout)
+        self._runner.close()
 
     def _run_task(self, entry: QueueEntry) -> TaskExecCompleted:
         task = self._task_reader.get_task(entry.task_id)

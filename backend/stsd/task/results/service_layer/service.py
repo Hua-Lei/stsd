@@ -120,6 +120,8 @@ def list_runs(
     limit = _normalize_limit(command.limit)
     task_id = _normalize_task_id(command.task_id)
     with uow:
+        if hasattr(uow.runs, "list_run_summaries"):
+            return uow.runs.list_run_summaries(task_id, limit)
         return [
             views.summary(run)
             for run in uow.runs.list_runs(task_id, limit)

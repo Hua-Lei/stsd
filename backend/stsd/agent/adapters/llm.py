@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from typing import Any
 
+import httpx
 from openai import OpenAI
 
 from stsd.agent.errors import LLMProviderError
@@ -38,7 +39,7 @@ class OpenAICompatibleClient:
         model: str,
         base_url: str | None = None,
         api_key: str | None = None,
-        timeout: float = 60.0,
+        timeout: float = 30.0,
         client_factory: Callable[..., Any] | None = None,
     ) -> None:
         self._model = model
@@ -111,15 +112,24 @@ class OpenAICompatibleClient:
 
     def _get_client(self) -> Any:
         if self._client is None:
-            kwargs: dict[str, Any] = {
-                'base_url': self._base_url,
-                'api_key': self._api_key or _PLACEHOLDER_API_KEY,
-                'timeout': self._timeout,
-            }
             if self._client_factory is None:
-                self._client = OpenAI(**kwargs)
+                self._client = OpenAI(
+                    base_url=self._base_url,
+                    api_key=self._api_key or _PLACEHOLDER_API_KEY,
+                    timeout=httpx.Timeout(
+                        connect=5.0,
+                        read=self._timeout,
+                        write=10.0,
+                        pool=5.0,
+                    ),
+                    max_retries=0,
+                )
             else:
-                self._client = self._client_factory(**kwargs)
+                self._client = self._client_factory(
+                    base_url=self._base_url,
+                    api_key=self._api_key or _PLACEHOLDER_API_KEY,
+                    timeout=self._timeout,
+                )
         return self._client
 
     def _create_kwargs(self, request: LLMRequest) -> dict[str, Any]:

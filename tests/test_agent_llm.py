@@ -159,7 +159,7 @@ class OpenAICompatibleClientTest(unittest.TestCase):
                 {
                     'base_url': 'http://127.0.0.1:8000/v1',
                     'api_key': 'EMPTY',
-                    'timeout': 60.0,
+                    'timeout': 30.0,
                 }
             ],
         )
@@ -345,6 +345,18 @@ class OpenAICompatibleClientTest(unittest.TestCase):
         with self.assertRaises(LLMProviderError) as raised:
             next(events)
         self.assertIsInstance(raised.exception.__cause__, RuntimeError)
+
+    def test_default_openai_client_disables_retries(self) -> None:
+        from unittest.mock import patch
+
+        client = OpenAICompatibleClient(
+            model='model-x', api_key='key', timeout=30.0
+        )
+        with patch('stsd.agent.adapters.llm.OpenAI') as mock_openai:
+            client._get_client()
+        kwargs = mock_openai.call_args.kwargs
+        self.assertEqual(kwargs['max_retries'], 0)
+        self.assertEqual(kwargs['timeout'].read, 30.0)
 
 
 if __name__ == '__main__':

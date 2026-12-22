@@ -80,7 +80,9 @@ class ExecutionSettings(BaseSettings):
     work_root: str = '.stsd/exec'
     revision_timeout: float = 300.0
     lease_seconds: float = 600.0
-    poll_interval: float = 1.0
+    poll_interval: float = 0.2
+    worker_concurrency: int = 2
+    http_timeout: float = 4.0
     runtime: str = 'local'
     docker_image: str = 'python'
     docker_network: str | None = None
@@ -99,7 +101,7 @@ class LLMSettings(BaseSettings):
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str = ''
-    llm_timeout: float = 180.0
+    llm_timeout: float = 30.0
     llm_max_tokens: int = 4096
     llm_config_path: str = '.stsd/llm.json'
 
@@ -120,7 +122,9 @@ class AgentRuntimeSettings(BaseSettings):
 def get_engine(url: str | None = None) -> Engine:
     '''url 缺省时取 STSD_DB_URL。测试可传 "sqlite://" 得到内存库。'''
     db_url = url or DbSettings().db_url
-    is_sqlite = make_url(db_url).get_backend_name() == 'sqlite'
+    parsed = make_url(db_url)
+    is_sqlite = parsed.get_backend_name() == 'sqlite'
+    is_sqlite_file = is_sqlite and parsed.database not in (None, '', ':memory:')
     engine = create_engine(
         db_url,
         connect_args={'check_same_thread': False} if is_sqlite else {},
@@ -131,6 +135,9 @@ def get_engine(url: str | None = None) -> Engine:
         def _configure_sqlite(dbapi_conn: sqlite3.Connection, _) -> None:
             dbapi_conn.execute('PRAGMA foreign_keys=ON')
             dbapi_conn.execute('PRAGMA busy_timeout=5000')
+            if is_sqlite_file:
+                dbapi_conn.execute('PRAGMA journal_mode=WAL')
+                dbapi_conn.execute('PRAGMA synchronous=NORMAL')
     return engine
 
 

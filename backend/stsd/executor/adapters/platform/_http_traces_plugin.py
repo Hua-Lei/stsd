@@ -72,6 +72,16 @@ _PHASE = contextvars.ContextVar('stsd_phase', default='')
 _CURRENT_REV = contextvars.ContextVar('stsd_rev', default='')
 
 
+def reset_state():
+    _TRACES.clear()
+    _BATCH_CHECKS.clear()
+    _BATCH_TRACES.clear()
+    _BATCH_ERRORS.clear()
+    _CURRENT.set('')
+    _PHASE.set('')
+    _CURRENT_REV.set('')
+
+
 def _batch_report_path():
     return os.environ.get('STSD_BATCH_REPORT', '').strip()
 

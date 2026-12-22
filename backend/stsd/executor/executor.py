@@ -181,10 +181,12 @@ class Executor:
 
     def start(self) -> None:
         '''启动后台轮询线程；重复调用安全。'''
+        self._runner.warmup()
         self._task_queue_worker.start()
 
     def stop(self, timeout: float | None = None) -> None:
         self._task_queue_worker.stop(timeout=timeout)
+        self._runner.close()
 
     def _run_task(self, entry: QueueEntry) -> TaskExecCompleted:
         task = self._task_reader.get_task(entry.task_id)

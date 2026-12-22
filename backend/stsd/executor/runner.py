@@ -77,6 +77,18 @@ class RevisionRunner:
     def run_one(self, item: RevisionInput) -> RevisionOutcome:
         return self.run([item])[0]
 
+    def warmup(self) -> None:
+        for platform in self._platforms.all():
+            warmup = getattr(platform, 'warmup', None)
+            if callable(warmup):
+                warmup()
+
+    def close(self) -> None:
+        for platform in self._platforms.all():
+            close = getattr(platform, 'close', None)
+            if callable(close):
+                close()
+
     # ------------------------------------------------------------------ 分组
     def _run_group(
         self,

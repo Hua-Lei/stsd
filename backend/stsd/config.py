@@ -82,7 +82,7 @@ class ExecutionSettings(BaseSettings):
     lease_seconds: float = 600.0
     poll_interval: float = 0.2
     worker_concurrency: int = 2
-    http_timeout: float = 4.5
+    http_timeout: float = 4.0
     runtime: str = 'local'
     docker_image: str = 'python'
     docker_network: str | None = None

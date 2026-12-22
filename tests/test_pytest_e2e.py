@@ -214,6 +214,113 @@ class PytestEndToEndTest(unittest.TestCase):
         self.assertEqual(outcome.outcome_kind, 'timeout')
         self.assertLess(elapsed, 10.0)
 
+    def test_warm_worker_reuses_process_and_isolates_state(self) -> None:
+        platform = PytestPlatform(
+            python=sys.executable,
+            install_pytest=False,
+            install_requirements=False,
+            http_timeout=4.0,
+            warm_worker=True,
+        )
+        try:
+            runner = RevisionRunner(self.factory, platform, revision_timeout=30.0)
+            py_ver = f'{sys.version_info.major}.{sys.version_info.minor}'
+            for idx, path in enumerate(('/warm_a', '/warm_b')):
+                content = (
+                    'import os, httpx\n'
+                    'def test_warm():\n'
+                    '    base = os.environ["STSD_BASE_URL"]\n'
+                    '    tag = os.environ["STSD_TAG"]\n'
+                    f'    assert tag == "tag_{idx}"\n'
+                    '    with httpx.Client(trust_env=False) as c:\n'
+                    f'        r = c.get(base + "{path}")\n'
+                    f'        assert r.status_code == 200 and r.json()["path"] == "{path}"\n'
+                )
+                files = {'tests/test_warm.py': content}
+                impl = PytestImplementation(
+                    source=package_from_files(files),
+                    python_version=py_ver,
+                    main_file='tests/test_warm.py',
+                    inputs=('base_url', 'tag'),
+                )
+                outcome = runner.run_one(
+                    RevisionInput(
+                        testpoint_id=f'tp-warm-{idx}',
+                        revision_ver=1,
+                        implementation=impl,
+                        files=files,
+                        bindings={'base_url': self.base_url, 'tag': f'tag_{idx}'},
+                    )
+                )
+                self.assertEqual(outcome.status, 'passed', outcome.output)
+                self.assertEqual(len(outcome.checks), 1)
+                self.assertEqual(len(outcome.http_traces), 1)
+                self.assertTrue(outcome.http_traces[0].url.endswith(path))
+        finally:
+            platform.close()
+
+    def test_warm_worker_hang_finishes_under_six_seconds(self) -> None:
+        platform = PytestPlatform(
+            python=sys.executable,
+            install_pytest=False,
+            install_requirements=False,
+            http_timeout=4.0,
+            warm_worker=True,
+        )
+        try:
+            runner = RevisionRunner(self.factory, platform, revision_timeout=30.0)
+            py_ver = f'{sys.version_info.major}.{sys.version_info.minor}'
+            # 先执行一次极简用例以完成 worker 预热
+            ok_files = {'tests/test_ok.py': 'def test_ok():\n    assert True\n'}
+            ok_impl = PytestImplementation(
+                source=package_from_files(ok_files),
+                python_version=py_ver,
+                main_file='tests/test_ok.py',
+                inputs=('base_url',),
+            )
+            warmup_outcome = runner.run_one(
+                RevisionInput(
+                    testpoint_id='tp-warm-ok',
+                    revision_ver=1,
+                    implementation=ok_impl,
+                    files=ok_files,
+                    bindings={'base_url': self.base_url},
+                )
+            )
+            self.assertEqual(warmup_outcome.status, 'passed')
+
+            hang_files = {
+                'tests/test_hang.py': (
+                    'import os, httpx\n'
+                    'def test_hang():\n'
+                    '    base = os.environ["STSD_BASE_URL"]\n'
+                    '    with httpx.Client(trust_env=False, timeout=None) as c:\n'
+                    '        c.get(base + "/hang")\n'
+                )
+            }
+            hang_impl = PytestImplementation(
+                source=package_from_files(hang_files),
+                python_version=py_ver,
+                main_file='tests/test_hang.py',
+                inputs=('base_url',),
+            )
+            started = time.perf_counter()
+            outcome = runner.run_one(
+                RevisionInput(
+                    testpoint_id='tp-warm-hang',
+                    revision_ver=1,
+                    implementation=hang_impl,
+                    files=hang_files,
+                    bindings={'base_url': self.base_url},
+                )
+            )
+            elapsed = time.perf_counter() - started
+            self.assertEqual(outcome.status, 'failed')
+            self.assertEqual(outcome.outcome_kind, 'timeout')
+            self.assertLess(elapsed, 6.0)
+        finally:
+            platform.close()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -25,6 +25,8 @@ from stsd.executor.records import (
 from stsd.shared.execution import CheckResult, HttpTrace
 from stsd.shared.implementation import Implementation
 
+from ._warm_worker import WarmWorkerPool
+
 _OUTPUT_LIMIT = 20000
 _ERROR_LIMIT = 2000
 _MESSAGE_LIMIT = 4000
@@ -60,13 +62,23 @@ class PytestPlatform:
         install_pytest: bool = False,
         install_requirements: bool = True,
         install_timeout: float = 600.0,
-        http_timeout: float | None = 4.5,
+        http_timeout: float | None = 4.0,
+        warm_worker: bool = False,
     ) -> None:
         self._python = python
         self._install_pytest = install_pytest
         self._install_requirements = install_requirements
         self._install_timeout = install_timeout
         self._http_timeout = http_timeout
+        self._warm_pool = WarmWorkerPool(python) if warm_worker else None
+
+    def warmup(self) -> None:
+        if self._warm_pool is not None:
+            self._warm_pool.warmup()
+
+    def close(self) -> None:
+        if self._warm_pool is not None:
+            self._warm_pool.close()
 
     def environment_signature(
         self, implementation: Implementation
@@ -100,7 +112,6 @@ class PytestPlatform:
     ) -> PlatformResult:
         for path, content in files.items():
             workspace.write_file(path, content)
-        workspace.write_file(_TRACE_PLUGIN_FILE, _TRACE_PLUGIN_SOURCE)
 
         environment = {
             'PYTHONUNBUFFERED': '1',
@@ -114,21 +125,36 @@ class PytestPlatform:
             and 'STSD_HTTP_TIMEOUT' not in environment
         ):
             environment['STSD_HTTP_TIMEOUT'] = str(self._http_timeout)
-        command = [
-            self._python,
-            '-m',
-            'pytest',
-            implementation.main_file,
-            '-p',
-            'no:cacheprovider',
-            '-p',
-            _TRACE_PLUGIN_MODULE,
-            f'--junitxml={_JUNIT_FILE}',
-            '-q',
-        ]
-        result = workspace.run(
-            command, env=environment, timeout=timeout
-        )
+
+        result: CommandResult | None = None
+        workspace_root = getattr(workspace, 'root', None)
+        if self._warm_pool is not None and isinstance(workspace_root, Path):
+            result = self._warm_pool.run(
+                cwd=workspace_root,
+                main_file=implementation.main_file,
+                env=environment,
+                junit=_JUNIT_FILE,
+                timeout=timeout,
+            )
+
+        if result is None:
+            workspace.write_file(_TRACE_PLUGIN_FILE, _TRACE_PLUGIN_SOURCE)
+            command = [
+                self._python,
+                '-m',
+                'pytest',
+                implementation.main_file,
+                '-p',
+                'no:cacheprovider',
+                '-p',
+                _TRACE_PLUGIN_MODULE,
+                f'--junitxml={_JUNIT_FILE}',
+                '-q',
+                '--tb=short',
+            ]
+            result = workspace.run(
+                command, env=environment, timeout=timeout
+            )
         if result.timed_out:
             raise ExecutionTimeout(
                 'pytest timed out' + _output_suffix(result)

@@ -398,7 +398,7 @@ def _build_platform_registry(
     platform: PlatformAdapter | PlatformRegistry | None,
     runtime: str,
     *,
-    http_timeout: float | None = 4.5,
+    http_timeout: float | None = 4.0,
 ) -> PlatformRegistry:
     if platform is None:
         return PlatformRegistry(

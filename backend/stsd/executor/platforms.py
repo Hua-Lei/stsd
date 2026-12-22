@@ -35,6 +35,9 @@ class PlatformRegistry:
         except KeyError as exc:
             raise PlatformNotSupported(kind) from exc
 
+    def all(self) -> tuple[PlatformAdapter, ...]:
+        return tuple(self._platforms.values())
+
     def environment_signature(
         self, implementation: Implementation
     ) -> EnvironmentSignature:

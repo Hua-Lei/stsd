@@ -545,6 +545,200 @@ class ExecutorStateTest(unittest.TestCase):
         self.assertEqual(outcome.status, 'passed')
         self.assertEqual(self.hook_caller.calls, [])
 
+    def test_inputs_declaring_runtime_bindings_succeed_without_variables(
+        self,
+    ) -> None:
+        self.add_task([('tp1', 1)])
+        self.add_revision(
+            'tp1',
+            1,
+            inputs=('base_url', 'run_id', 'test_prefix', 'STSD_RUN_ID'),
+        )
+        entry = self.executor.exec_task('actor-1', 'task-1')
+        self.assertTrue(self.executor.run_once())
+
+        env = self.environments()[0]
+        self.assertEqual(env['STSD_RUN_ID'], entry.task_run_id)
+        self.assertEqual(
+            env['STSD_TEST_PREFIX'], expected_prefix(entry.task_run_id)
+        )
+
+    def test_relative_hook_urls_resolve_against_base_url(self) -> None:
+        self.use_hooks(
+            before={'url': '/_test/reset'},
+            after={'url': '/_test/cleanup', 'method': 'DELETE'},
+        )
+        self.add_task([('tp1', 1)])
+        self.executor.exec_task('actor-1', 'task-1')
+        self.assertTrue(self.executor.run_once())
+
+        self.assertEqual(
+            [call['hook'].url for call in self.hook_caller.calls],
+            [
+                'http://example.test/_test/reset',
+                'http://example.test/_test/cleanup',
+            ],
+        )
+
+    def test_multi_account_after_run_cleanup_per_role_and_isolation(
+        self,
+    ) -> None:
+        from types import MappingProxyType
+        from stsd.executor.ports import ResolvedAuth
+
+        class MultiRoleAuthResolver:
+            def resolve(self, environment, *, run_id: str) -> ResolvedAuth:
+                return ResolvedAuth(
+                    env_vars={
+                        'STSD_AUTH_ADMIN_TOKEN': 'tok-admin',
+                        'STSD_AUTH_USER_TOKEN': 'tok-user',
+                        'STSD_AUTH_ROLES': 'admin,user',
+                    },
+                    secret_values=('tok-admin', 'tok-user'),
+                    role_headers=MappingProxyType(
+                        {
+                            'admin': MappingProxyType(
+                                {'Authorization': 'Bearer tok-admin'}
+                            ),
+                            'user': MappingProxyType(
+                                {'Authorization': 'Bearer tok-user'}
+                            ),
+                        }
+                    ),
+                )
+
+        class MultiRoleHookCaller:
+            def __init__(self) -> None:
+                self.calls: list[dict[str, object]] = []
+
+            def invoke(
+                self,
+                hook: HookSpec,
+                *,
+                run_id: str,
+                test_prefix: str,
+                task_id: str,
+                auth_roles: Sequence[str] = (),
+            ) -> None:
+                self.calls.append(
+                    {
+                        'url': hook.url,
+                        'headers': dict(hook.headers),
+                        'auth_role': hook.auth_role,
+                        'auth_roles': tuple(auth_roles),
+                    }
+                )
+                if hook.auth_role == 'admin':
+                    raise HookFailed('admin cleanup failed')
+
+        hook_caller = MultiRoleHookCaller()
+        executor = Executor(
+            store=self.store,
+            task_reader=self.task_reader,
+            testpoint_reader=self.testpoint_reader,
+            binding_lookup=self.binding_lookup,
+            runner=self.runner,
+            publisher=self.publisher,
+            hook_caller=hook_caller,
+            auth_resolver=MultiRoleAuthResolver(),
+            clock=FakeClock(),
+            worker_id='worker-1',
+            lease_seconds=10,
+        )
+        self.binding_lookup.configs['project-1'] = {
+            'default_env_id': 'default',
+            'environments': [
+                {
+                    'id': 'default',
+                    'name': '默认环境',
+                    'base_url': 'http://example.test',
+                    'variables': {'STSD_AUTH_ADMIN_TOKEN': 'user-override'},
+                    'hooks': {
+                        'after_run': {
+                            'url': '/_test/cleanup',
+                            'method': 'DELETE',
+                            'auth_role': '*',
+                            'headers': {'X-Test-Secret': 'sec'},
+                        }
+                    },
+                    'auth_profiles': {
+                        'admin': {'kind': 'bearer', 'token': 'tok-admin'},
+                        'user': {'kind': 'bearer', 'token': 'tok-user'},
+                    },
+                }
+            ],
+        }
+        self.add_task([('tp1', 1)])
+        executor.exec_task('actor-1', 'task-1')
+        self.assertTrue(executor.run_once())
+
+        # user-override 不能覆盖运行时注入的 STSD_AUTH_ADMIN_TOKEN
+        self.assertEqual(
+            self.environments()[0]['STSD_AUTH_ADMIN_TOKEN'], 'tok-admin'
+        )
+        # 逐角色清理：即使 admin 清理失败，user 仍然会执行
+        self.assertEqual(len(hook_caller.calls), 2)
+        self.assertEqual(
+            [c['auth_role'] for c in hook_caller.calls], ['admin', 'user']
+        )
+        self.assertEqual(
+            hook_caller.calls[0]['headers'],
+            {'Authorization': 'Bearer tok-admin', 'X-Test-Secret': 'sec'},
+        )
+        self.assertEqual(
+            hook_caller.calls[1]['headers'],
+            {'Authorization': 'Bearer tok-user', 'X-Test-Secret': 'sec'},
+        )
+        self.assertEqual(
+            [c['auth_roles'] for c in hook_caller.calls],
+            [('admin',), ('user',)],
+        )
+
+    def test_role_scoped_after_run_skips_when_auth_failed(self) -> None:
+        from stsd.executor.errors import AuthResolveFailed
+
+        class FailingAuthResolver:
+            def resolve(self, environment, *, run_id: str):
+                raise AuthResolveFailed('admin', 'login failed with HTTP 401')
+
+        executor = Executor(
+            store=self.store,
+            task_reader=self.task_reader,
+            testpoint_reader=self.testpoint_reader,
+            binding_lookup=self.binding_lookup,
+            runner=self.runner,
+            publisher=self.publisher,
+            hook_caller=self.hook_caller,
+            auth_resolver=FailingAuthResolver(),
+            clock=FakeClock(),
+            worker_id='worker-1',
+            lease_seconds=10,
+        )
+        self.binding_lookup.configs['project-1'] = {
+            'default_env_id': 'default',
+            'environments': [
+                {
+                    'id': 'default',
+                    'name': '默认环境',
+                    'base_url': 'http://example.test',
+                    'hooks': {
+                        'after_run': {
+                            'url': '/_test/cleanup',
+                            'method': 'DELETE',
+                            'auth_role': 'admin',
+                        }
+                    },
+                    'auth_profiles': {
+                        'admin': {'kind': 'bearer', 'token': 'tok-admin'},
+                    },
+                }
+            ],
+        }
+        self.add_task([('tp1', 1)])
+        executor.exec_task('actor-1', 'task-1')
+        self.assertTrue(executor.run_once())
+        self.assertEqual(self.hook_caller.calls, [])
+
 
 class _HookServer(ThreadingHTTPServer):
     daemon_threads = True

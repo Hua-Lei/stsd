@@ -4,12 +4,14 @@ import type {
   AuthProfileKind,
   AuthProfileMethod,
   AuthProfileView,
+  AuthRegisterMode,
   MaskedValue,
 } from './api'
 
 export const AUTH_PROFILE_KINDS: readonly AuthProfileKind[] = ['bearer', 'api_key', 'http_login']
 export const AUTH_PROFILE_METHODS: readonly AuthProfileMethod[] = ['POST', 'PUT', 'GET']
 export const AUTH_EXTRACT_MODES: readonly AuthExtractMode[] = ['json', 'cookie']
+export const AUTH_REGISTER_MODES: readonly AuthRegisterMode[] = ['on_missing', 'always']
 export const AUTH_ROLE_PATTERN = /^[a-z][a-z0-9_]{0,31}$/
 export const DEFAULT_AUTH_TIMEOUT = 15
 export const MAX_AUTH_TIMEOUT = 60
@@ -41,6 +43,11 @@ export interface AuthProfileFormItem {
   token_path: string
   cookie_name: string
   timeout_seconds: number
+  register_url: string
+  register_method: AuthProfileMethod
+  register_headers: AuthKeyValueRow[]
+  register_body: AuthKeyValueRow[]
+  register_mode: AuthRegisterMode
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -70,7 +77,13 @@ export function authRoleError(value: unknown): string | null {
 export function authLoginUrlError(value: unknown): string | null {
   const text = typeof value === 'string' ? value.trim() : ''
   if (!text) return '请输入登录地址'
-  if (/\s/.test(text)) return '登录地址不能包含空白字符'
+  return authOptionalUrlError(text)
+}
+
+export function authOptionalUrlError(value: unknown): string | null {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (!text) return null
+  if (/\s/.test(text)) return '地址不能包含空白字符'
   if (text.startsWith('/')) return null
   try {
     const url = new URL(text)
@@ -96,6 +109,10 @@ function normalizeMethod(value: unknown): AuthProfileMethod {
 
 function normalizeExtractMode(value: unknown): AuthExtractMode {
   return value === 'cookie' ? 'cookie' : 'json'
+}
+
+function normalizeRegisterMode(value: unknown): AuthRegisterMode {
+  return value === 'always' ? 'always' : 'on_missing'
 }
 
 export function authDefaultHeader(
@@ -157,6 +174,11 @@ function profileFormItem(role: string, raw: Record<string, unknown>): AuthProfil
     token_path: typeof raw.token_path === 'string' ? raw.token_path : '',
     cookie_name: typeof raw.cookie_name === 'string' ? raw.cookie_name : '',
     timeout_seconds: authTimeoutValue(raw.timeout_seconds),
+    register_url: typeof raw.register_url === 'string' ? raw.register_url : '',
+    register_method: normalizeMethod(raw.register_method),
+    register_headers: keyValueRows(raw.register_headers),
+    register_body: keyValueRows(raw.register_body),
+    register_mode: normalizeRegisterMode(raw.register_mode),
   }
 }
 
@@ -187,6 +209,11 @@ export function emptyAuthProfileFormItem(): AuthProfileFormItem {
     token_path: '',
     cookie_name: '',
     timeout_seconds: DEFAULT_AUTH_TIMEOUT,
+    register_url: '',
+    register_method: 'POST',
+    register_headers: [],
+    register_body: [],
+    register_mode: 'on_missing',
   }
 }
 
@@ -196,9 +223,9 @@ function tokenInput(item: AuthProfileFormItem): string | null {
   return token
 }
 
-function headerInputs(item: AuthProfileFormItem): Record<string, string | null> {
+function headerInputs(rows?: AuthKeyValueRow[]): Record<string, string | null> {
   const headers: Record<string, string | null> = {}
-  for (const row of item.headers ?? []) {
+  for (const row of rows ?? []) {
     const key = row.key?.trim()
     if (!key) continue
     const value = row.value ?? ''
@@ -207,9 +234,9 @@ function headerInputs(item: AuthProfileFormItem): Record<string, string | null> 
   return headers
 }
 
-function bodyInputs(item: AuthProfileFormItem): Record<string, unknown> {
+function bodyInputs(rows?: AuthKeyValueRow[]): Record<string, unknown> {
   const body: Record<string, unknown> = {}
-  for (const row of item.body ?? []) {
+  for (const row of rows ?? []) {
     const key = row.key?.trim()
     if (!key) continue
     const value = row.value ?? ''
@@ -255,8 +282,22 @@ function buildLoginProfile(
     method: normalizeMethod(item.method),
     extract_mode: extractMode,
     timeout_seconds: authTimeoutValue(item.timeout_seconds),
-    headers: headerInputs(item),
-    body: bodyInputs(item),
+    headers: headerInputs(item.headers),
+    body: bodyInputs(item.body),
+  }
+  const registerUrl = item.register_url?.trim() ?? ''
+  const registerHeaders = headerInputs(item.register_headers)
+  const registerBody = bodyInputs(item.register_body)
+  if (
+    registerUrl ||
+    Object.keys(registerHeaders).length > 0 ||
+    Object.keys(registerBody).length > 0
+  ) {
+    profile.register_url = registerUrl
+    profile.register_method = normalizeMethod(item.register_method)
+    profile.register_mode = normalizeRegisterMode(item.register_mode)
+    profile.register_headers = registerHeaders
+    profile.register_body = registerBody
   }
   if (extractMode === 'cookie') {
     profile.cookie_name = item.cookie_name?.trim() ?? ''

@@ -12,6 +12,7 @@ from stsd.integration.agent.environments_writer import AccessEnvironmentWriter
 from stsd.integration.agent.library_reader import LibraryAgentReader
 from stsd.integration.agent.library_writer import LibraryWriterAdapter
 from stsd.integration.agent.run_reader import ResultsAgentRunReader
+from stsd.integration.agent.scope_writer import AccessScopeWriter
 from stsd.integration.agent.task_writer import TaskWriterAdapter
 from stsd.integration.agent.trial_runner import TrialRunnerAdapter
 
@@ -19,6 +20,7 @@ __all__ = [
     'AccessEnvironmentReader',
     'AccessEnvironmentWriter',
     'AccessProjectContextReader',
+    'AccessScopeWriter',
     'LibraryAgentReader',
     'LibraryWriterAdapter',
     'ResultsAgentRunReader',

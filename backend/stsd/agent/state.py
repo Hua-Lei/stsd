@@ -38,6 +38,7 @@ OperationKind = Literal[
     'create_task',
     'add_task_items',
     'upsert_project_environment',
+    'update_version_scope',
 ]
 ContextKind = Literal[
     'project_version',

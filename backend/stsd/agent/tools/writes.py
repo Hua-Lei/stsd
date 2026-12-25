@@ -236,6 +236,60 @@ def tool_specs() -> tuple[ToolSpec, ...]:
             requires_approval=True,
             execute=_upsert_project_environment,
         ),
+        ToolSpec(
+            name='update_version_scope',
+            description=(
+                '更新指定项目版本的本轮测试范围（summary、in_scope）与排除项'
+                '（exclusions）。先调用 get_version_scope 与文档工具确认现有'
+                '范围和文档变化后再提交；该调用需要人工审批后才会生效。'
+            ),
+            parameters_schema=_parameters(
+                {
+                    'proj_ver': {
+                        'type': 'string',
+                        'description': '项目版本号，例如 "v1.0"。',
+                    },
+                    'summary': {
+                        'type': ['string', 'null'],
+                        'description': '本轮测试范围概述。',
+                    },
+                    'in_scope': {
+                        'type': 'array',
+                        'description': '纳入本轮范围的需求、接口或其他条目。',
+                        'items': {
+                            'type': 'object',
+                            'properties': {
+                                'kind': {
+                                    'type': 'string',
+                                    'enum': ['requirement', 'endpoint', 'other'],
+                                },
+                                'ref': {'type': 'string'},
+                                'title': {'type': 'string'},
+                                'note': {'type': 'string'},
+                            },
+                            'required': ['kind', 'ref'],
+                            'additionalProperties': False,
+                        },
+                    },
+                    'exclusions': {
+                        'type': 'array',
+                        'description': '本轮明确排除的目标及原因。',
+                        'items': {
+                            'type': 'object',
+                            'properties': {
+                                'target': {'type': 'string'},
+                                'reason': {'type': 'string'},
+                            },
+                            'required': ['target'],
+                            'additionalProperties': False,
+                        },
+                    },
+                },
+                ('proj_ver',),
+            ),
+            requires_approval=True,
+            execute=_update_version_scope,
+        ),
     )
 
 
@@ -379,6 +433,25 @@ def _upsert_project_environment(
     )
 
 
+def _update_version_scope(
+    context: ToolContext, payload: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    writer = context.scope_writer
+    if writer is None:
+        raise ToolFailure(
+            'TOOL_UNAVAILABLE',
+            'update_version_scope is not available in this session',
+        )
+    return writer.update_version_scope(
+        context.actor_id,
+        context.project_id,
+        payload['proj_ver'],
+        summary=payload.get('summary', ''),
+        in_scope=payload.get('in_scope', ()),
+        exclusions=payload.get('exclusions', ()),
+    )
+
+
 def prepare_write_arguments(
     name: str, arguments: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -431,6 +504,8 @@ def prepare_write_arguments(
         }
     if name == 'upsert_project_environment':
         return _prepare_upsert_environment(arguments)
+    if name == 'update_version_scope':
+        return _prepare_update_version_scope(arguments)
     raise ToolArgumentError(f'unknown write tool {name!r}')
 
 
@@ -598,9 +673,12 @@ def _sanitize_auth_profiles(
         for key, item in raw_profile.items():
             if key == 'token':
                 profile[key] = _strip_secret_value(item)
-            elif key == 'headers' and isinstance(item, Mapping):
+            elif (
+                key in ('headers', 'register_headers')
+                and isinstance(item, Mapping)
+            ):
                 profile[key] = _sanitize_secret_map(item)
-            elif key == 'body':
+            elif key in ('body', 'register_body'):
                 profile[key] = _sanitize_body(item)
             else:
                 profile[key] = item
@@ -825,3 +903,90 @@ def _prepare_spec(arguments: Mapping[str, Any]) -> dict[str, Any] | None:
     ):
         return None
     return fields
+
+
+_SCOPE_ITEM_KINDS = frozenset({'requirement', 'endpoint', 'other'})
+
+
+def _prepare_update_version_scope(
+    arguments: Mapping[str, Any],
+) -> dict[str, Any]:
+    proj_ver = _required_text(arguments, 'proj_ver')
+    summary = _optional_text(arguments, 'summary') or ''
+    raw_in_scope = arguments.get('in_scope')
+    in_scope: list[dict[str, str]] = []
+    if raw_in_scope is not None:
+        if not isinstance(raw_in_scope, list):
+            raise ToolArgumentError('in_scope must be an array')
+        seen_scope: set[tuple[str, str]] = set()
+        for index, item in enumerate(raw_in_scope):
+            if not isinstance(item, Mapping):
+                raise ToolArgumentError(f'in_scope[{index}] must be an object')
+            kind = item.get('kind')
+            if not isinstance(kind, str) or kind not in _SCOPE_ITEM_KINDS:
+                raise ToolArgumentError(
+                    f'in_scope[{index}].kind must be one of '
+                    f'{sorted(_SCOPE_ITEM_KINDS)}'
+                )
+            ref = item.get('ref')
+            if not isinstance(ref, str) or not ref.strip():
+                raise ToolArgumentError(
+                    f'in_scope[{index}].ref must be a non-empty string'
+                )
+            title = item.get('title', '')
+            note = item.get('note', '')
+            if not isinstance(title, str) or not isinstance(note, str):
+                raise ToolArgumentError(
+                    f'in_scope[{index}] title and note must be strings'
+                )
+            clean_ref = ref.strip()
+            dedup_key = (kind, clean_ref.upper())
+            if dedup_key in seen_scope:
+                continue
+            seen_scope.add(dedup_key)
+            in_scope.append(
+                {
+                    'kind': kind,
+                    'ref': clean_ref,
+                    'title': title.strip(),
+                    'note': note.strip(),
+                }
+            )
+    raw_exclusions = arguments.get('exclusions')
+    exclusions: list[dict[str, str]] = []
+    if raw_exclusions is not None:
+        if not isinstance(raw_exclusions, list):
+            raise ToolArgumentError('exclusions must be an array')
+        seen_excl: set[str] = set()
+        for index, item in enumerate(raw_exclusions):
+            if not isinstance(item, Mapping):
+                raise ToolArgumentError(
+                    f'exclusions[{index}] must be an object'
+                )
+            target = item.get('target')
+            if not isinstance(target, str) or not target.strip():
+                raise ToolArgumentError(
+                    f'exclusions[{index}].target must be a non-empty string'
+                )
+            reason = item.get('reason', '')
+            if not isinstance(reason, str):
+                raise ToolArgumentError(
+                    f'exclusions[{index}].reason must be a string'
+                )
+            clean_target = target.strip()
+            dedup_key_excl = clean_target.upper()
+            if dedup_key_excl in seen_excl:
+                continue
+            seen_excl.add(dedup_key_excl)
+            exclusions.append(
+                {
+                    'target': clean_target,
+                    'reason': reason.strip(),
+                }
+            )
+    return {
+        'proj_ver': proj_ver,
+        'summary': summary,
+        'in_scope': in_scope,
+        'exclusions': exclusions,
+    }

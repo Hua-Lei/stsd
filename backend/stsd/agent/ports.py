@@ -310,6 +310,23 @@ class EnvironmentWriter(Protocol):
         ...
 
 
+class ScopeWriter(Protocol):
+    '''审批通过后更新项目版本的测试范围与排除项。'''
+
+    def update_version_scope(
+        self,
+        actor_id: str,
+        project_id: str,
+        proj_ver: str,
+        *,
+        summary: str,
+        in_scope: Sequence[Mapping[str, Any]],
+        exclusions: Sequence[Mapping[str, Any]],
+    ) -> Mapping[str, Any]:
+        '''更新版本范围；Access 错误由实现折叠成 ``ToolFailure``。'''
+        ...
+
+
 class TrialRunner(Protocol):
     '''可选的执行器试跑端口：在会话内同步验证一条修订的实现。'''
 

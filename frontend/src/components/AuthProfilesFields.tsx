@@ -1,13 +1,19 @@
 import { Button, Form, Input, InputNumber, Select } from 'antd'
 import type { FormInstance } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
-import type { AuthExtractMode, AuthProfileKind, AuthProfileMethod } from '../features/access/api'
+import type {
+  AuthExtractMode,
+  AuthProfileKind,
+  AuthProfileMethod,
+  AuthRegisterMode,
+} from '../features/access/api'
 import {
   AUTH_EXTRACT_MODES,
   AUTH_PROFILE_METHODS,
   MAX_AUTH_TIMEOUT,
   authDefaultHeader,
   authLoginUrlError,
+  authOptionalUrlError,
   authRoleError,
   emptyAuthProfileFormItem,
 } from '../features/access/authProfiles'
@@ -26,6 +32,11 @@ const EXTRACT_OPTIONS: { value: AuthExtractMode; label: string }[] = AUTH_EXTRAC
   (mode) => ({ value: mode, label: mode === 'json' ? 'JSON 字段' : 'Cookie' }),
 )
 
+const REGISTER_MODE_OPTIONS: { value: AuthRegisterMode; label: string }[] = [
+  { value: 'on_missing', label: '登录失败时自动注册并重试' },
+  { value: 'always', label: '登录前先尝试注册（容忍 409）' },
+]
+
 function fieldValidator(validate: (value: unknown) => string | null) {
   return {
     validator: (_rule: unknown, value: unknown) => {
@@ -34,6 +45,8 @@ function fieldValidator(validate: (value: unknown) => string | null) {
     },
   }
 }
+
+type AuthKeyValueField = 'headers' | 'body' | 'register_headers' | 'register_body'
 
 function KeyValueRow({
   form,
@@ -46,7 +59,7 @@ function KeyValueRow({
 }: {
   form: FormInstance
   rootName: number
-  field: 'headers' | 'body'
+  field: AuthKeyValueField
   index: number
   keyPlaceholder: string
   valuePlaceholder: string
@@ -106,7 +119,7 @@ function KeyValueRowsEditor({
 }: {
   form: FormInstance
   rootName: number
-  field: 'headers' | 'body'
+  field: AuthKeyValueField
   keyPlaceholder: string
   valuePlaceholder: string
   addLabel: string
@@ -332,6 +345,44 @@ function AuthProfileCard({
               keyPlaceholder="请求头名，例如 X-Tenant"
               valuePlaceholder="请求头值"
               addLabel="添加登录请求头"
+            />
+          </details>
+
+          <details className="auth-profile-extra">
+            <summary>预置账号自动注册（可选）</summary>
+            <div className="hook-inline">
+              <Form.Item name={[name, 'register_method']} label="注册方法">
+                <Select options={METHOD_OPTIONS} />
+              </Form.Item>
+              <Form.Item name={[name, 'register_mode']} label="触发策略">
+                <Select options={REGISTER_MODE_OPTIONS} />
+              </Form.Item>
+            </div>
+            <Form.Item
+              name={[name, 'register_url']}
+              label="注册地址"
+              extra="留空时不自动注册；支持以 / 开头的相对路径或完整 http(s) 地址。"
+              rules={[fieldValidator(authOptionalUrlError)]}
+            >
+              <Input placeholder="/api/auth/register" />
+            </Form.Item>
+            <h5 className="auth-section-title">注册请求体（留空时复用登录请求体）</h5>
+            <KeyValueRowsEditor
+              form={form}
+              rootName={name}
+              field="register_body"
+              keyPlaceholder="字段名，例如 username / email / password"
+              valuePlaceholder="字段值"
+              addLabel="添加注册请求体字段"
+            />
+            <h5 className="auth-section-title">注册请求头（可选）</h5>
+            <KeyValueRowsEditor
+              form={form}
+              rootName={name}
+              field="register_headers"
+              keyPlaceholder="请求头名，例如 X-Tenant"
+              valuePlaceholder="请求头值"
+              addLabel="添加注册请求头"
             />
           </details>
         </>

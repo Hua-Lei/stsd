@@ -448,6 +448,7 @@ class AgentService:
             trials=deps.trials,
             environments=deps.environments,
             environment_writer=deps.environment_writer,
+            scope_writer=deps.scope_writer,
             operation_provenance=operation_provenance,
         )
 

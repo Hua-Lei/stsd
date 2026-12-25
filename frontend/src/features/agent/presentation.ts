@@ -7,6 +7,8 @@ export const operationNames: Record<string, string> = {
   set_implementation: '保存 pytest 实现',
   create_task: '创建任务',
   add_task_items: '添加任务用例',
+  upsert_project_environment: '更新环境配置',
+  update_version_scope: '更新版本范围',
 }
 export function operationSummary(operation: AgentOperation): string {
   const payload = operation.payload
@@ -33,6 +35,15 @@ export function operationSummary(operation: AgentOperation): string {
       const count =
         pins && typeof pins === 'object' && !Array.isArray(pins) ? Object.keys(pins).length : 0
       return count ? `添加任务用例（${count} 条）` : '添加任务用例'
+    }
+    case 'upsert_project_environment': {
+      const envId = typeof payload.env_id === 'string' ? payload.env_id : ''
+      const label = name || envId
+      return label ? `更新环境配置「${label}」` : '更新环境配置'
+    }
+    case 'update_version_scope': {
+      const projVer = typeof payload.proj_ver === 'string' ? payload.proj_ver : ''
+      return projVer ? `更新版本范围（${projVer}）` : '更新版本范围'
     }
     default:
       return operationNames[operation.kind] ?? operation.kind

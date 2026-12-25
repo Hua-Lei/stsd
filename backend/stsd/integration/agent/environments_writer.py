@@ -289,34 +289,34 @@ def _clean_auth_profile(
     for key, value in incoming.items():
         if key == 'token':
             continue
-        if key == 'headers':
+        if key == 'headers' or key == 'register_headers':
             if value is None:
                 value = {}
             if not isinstance(value, Mapping):
                 raise ToolFailure(
                     'INVALID_ARGUMENT',
-                    'auth profile headers must be a JSON object',
+                    f'auth profile {key} must be a JSON object',
                 )
             old_headers = (
-                old_profile.get('headers') if old_profile is not None else None
+                old_profile.get(key) if old_profile is not None else None
             )
-            cleaned['headers'] = _clean_secret_map(
+            cleaned[key] = _clean_secret_map(
                 value,
                 updating=updating,
                 existing=old_headers if updating else None,
             )
-        elif key == 'body':
+        elif key == 'body' or key == 'register_body':
             if value is None:
                 value = {}
             if not isinstance(value, Mapping):
                 raise ToolFailure(
                     'INVALID_ARGUMENT',
-                    'auth profile body must be a JSON object',
+                    f'auth profile {key} must be a JSON object',
                 )
             old_body = (
-                old_profile.get('body') if old_profile is not None else None
+                old_profile.get(key) if old_profile is not None else None
             )
-            cleaned['body'] = _clean_body_value(
+            cleaned[key] = _clean_body_value(
                 value,
                 updating=updating,
                 existing=old_body if updating else None,
@@ -326,14 +326,11 @@ def _clean_auth_profile(
     # Token 永远不接收 Agent 传入值：更新保留旧值，新建/原缺失落空串骨架。
     cleaned['token'] = None if updating else ''
     if updating and old_profile is not None:
-        if 'headers' not in incoming:
-            old_headers = old_profile.get('headers')
-            if isinstance(old_headers, Mapping) and old_headers:
-                cleaned['headers'] = _preserve_old_value(old_headers)
-        if 'body' not in incoming:
-            old_body = old_profile.get('body')
-            if isinstance(old_body, Mapping) and old_body:
-                cleaned['body'] = _preserve_old_value(old_body)
+        for map_key in ('headers', 'register_headers', 'body', 'register_body'):
+            if map_key not in incoming:
+                old_val = old_profile.get(map_key)
+                if isinstance(old_val, Mapping) and old_val:
+                    cleaned[map_key] = _preserve_old_value(old_val)
     return cleaned
 
 
@@ -487,22 +484,24 @@ def _unconfigured_secrets(environment: Mapping[str, Any]) -> list[str]:
                 profile.get('token')
             ):
                 paths.append(f'auth_profiles.{role}.token')
-            headers = profile.get('headers')
-            if isinstance(headers, Mapping):
-                for key, value in headers.items():
-                    if (
-                        isinstance(key, str)
-                        and is_sensitive_name(key)
-                        and _is_unset_marker(value)
-                    ):
-                        paths.append(
-                            f'auth_profiles.{role}.headers.{key}'
-                        )
-            body = profile.get('body')
-            if isinstance(body, Mapping):
-                _collect_body_unset(
-                    body, f'auth_profiles.{role}.body', paths
-                )
+            for headers_field in ('headers', 'register_headers'):
+                headers = profile.get(headers_field)
+                if isinstance(headers, Mapping):
+                    for key, value in headers.items():
+                        if (
+                            isinstance(key, str)
+                            and is_sensitive_name(key)
+                            and _is_unset_marker(value)
+                        ):
+                            paths.append(
+                                f'auth_profiles.{role}.{headers_field}.{key}'
+                            )
+            for body_field in ('body', 'register_body'):
+                body = profile.get(body_field)
+                if isinstance(body, Mapping):
+                    _collect_body_unset(
+                        body, f'auth_profiles.{role}.{body_field}', paths
+                    )
     return paths
 
 

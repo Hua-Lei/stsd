@@ -127,7 +127,7 @@ agent_operations = Table(
     CheckConstraint(
         "kind IN ('create_section', 'add_testpoint', 'revise_testpoint', "
         "'set_implementation', 'create_task', 'add_task_items', "
-        "'upsert_project_environment')",
+        "'upsert_project_environment', 'update_version_scope')",
         name='ck_agent_operations_kind',
     ),
     CheckConstraint(
@@ -827,7 +827,7 @@ def upgrade_operation_kinds(engine: Engine) -> None:
                 "WHERE type='table' AND name='agent_operations'"
             )
         ).scalar()
-    if not schema_sql or "'upsert_project_environment'" in schema_sql:
+    if not schema_sql or "'update_version_scope'" in schema_sql:
         return
     with engine.begin() as connection:
         rows = [

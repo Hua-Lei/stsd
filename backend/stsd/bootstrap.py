@@ -63,6 +63,7 @@ from stsd.integration.agent import (
     AccessEnvironmentReader,
     AccessEnvironmentWriter,
     AccessProjectContextReader,
+    AccessScopeWriter,
     LibraryAgentReader,
     LibraryWriterAdapter,
     ResultsAgentRunReader,
@@ -459,6 +460,7 @@ def _build_agent_app(
         trials=TrialRunnerAdapter(executor.exec_testcase_for_test),
         environments=AccessEnvironmentReader(access),
         environment_writer=AccessEnvironmentWriter(access),
+        scope_writer=AccessScopeWriter(access),
     )
     return build_agent_app(session_factory, deps, config_store)
 

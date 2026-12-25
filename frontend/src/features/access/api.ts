@@ -39,6 +39,7 @@ export interface MaskedValue {
 export type AuthProfileKind = 'bearer' | 'api_key' | 'http_login'
 export type AuthExtractMode = 'json' | 'cookie'
 export type AuthProfileMethod = 'POST' | 'PUT' | 'GET'
+export type AuthRegisterMode = 'on_missing' | 'always'
 
 /** 环境角色鉴权视图；敏感值由后端以 MaskedValue 返回。 */
 export interface AuthProfileView {
@@ -54,6 +55,11 @@ export interface AuthProfileView {
   token_path: string
   cookie_name: string
   timeout_seconds: number
+  register_url?: string
+  register_method?: AuthProfileMethod
+  register_headers?: Record<string, string | MaskedValue>
+  register_body?: Record<string, unknown>
+  register_mode?: AuthRegisterMode
 }
 
 /** 角色鉴权提交结构；null 或 MaskedValue 表示保留已有密文。 */
@@ -70,6 +76,11 @@ export interface AuthProfileInput {
   token_path?: string
   cookie_name?: string
   timeout_seconds?: number
+  register_url?: string
+  register_method?: AuthProfileMethod
+  register_headers?: Record<string, string | null | MaskedValue>
+  register_body?: Record<string, unknown>
+  register_mode?: AuthRegisterMode
 }
 
 export interface ProjectEnvironmentView {

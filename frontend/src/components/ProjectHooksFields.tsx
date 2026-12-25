@@ -54,6 +54,25 @@ function HookBlock({
   placeholder: string
 }) {
   const enabled = Form.useWatch(['hooks', name, 'enabled'], form) === true
+  const rawProfiles = Form.useWatch('auth_profiles', form)
+  const roles = Array.isArray(rawProfiles)
+    ? Array.from(
+        new Set(
+          rawProfiles
+            .map((entry) =>
+              entry && typeof entry === 'object' && typeof entry.role === 'string'
+                ? entry.role.trim()
+                : '',
+            )
+            .filter(Boolean),
+        ),
+      )
+    : []
+  const roleOptions = [
+    { value: '', label: '不附加角色鉴权（仅静态请求头）' },
+    { value: '*', label: '全部已配置角色（逐角色调用清理）' },
+    ...roles.map((role) => ({ value: role, label: `使用角色 ${role} 鉴权` })),
+  ]
   const dependency = [['hooks', name, 'enabled']]
   return (
     <div className="hook-block">
@@ -88,6 +107,15 @@ function HookBlock({
             />
           </Form.Item>
         </div>
+        {name === 'after' && (
+          <Form.Item
+            name={['hooks', name, 'auth_role']}
+            label="鉴权角色（可选）"
+            extra="多账号场景下可指定用某个角色调用清理接口，或选择逐角色分别清理。"
+          >
+            <Select options={roleOptions} disabled={!enabled} />
+          </Form.Item>
+        )}
         <Form.Item
           name={['hooks', name, 'headers']}
           label="请求头（JSON 对象，可选）"

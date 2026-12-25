@@ -306,6 +306,137 @@ class HttpAuthResolverTest(unittest.TestCase):
             )
         self.assertIn('base_url', raised.exception.reason)
 
+    def test_register_on_missing_registers_and_retries_login(self) -> None:
+        sequence: list[tuple[str, str, dict]] = []
+        registered = False
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal registered
+            payload = json.loads(request.content) if request.content else {}
+            sequence.append((request.method, request.url.path, payload))
+            if request.url.path == '/auth/login':
+                if not registered:
+                    return httpx.Response(401, json={'error': 'user missing'})
+                return httpx.Response(200, json={'data': {'token': 'tok-after-reg'}})
+            if request.url.path == '/auth/register':
+                registered = True
+                return httpx.Response(201, json={'ok': True})
+            raise AssertionError(f'unexpected path {request.url.path}')
+
+        env = _environment(
+            {
+                'user_a': {
+                    'kind': 'http_login',
+                    'login_url': '/auth/login',
+                    'body': {'username': 'alice', 'password': 'pw'},
+                    'token_path': 'data.token',
+                    'register_url': '/auth/register',
+                    'register_mode': 'on_missing',
+                }
+            }
+        )
+        resolved = HttpAuthResolver(httpx.MockTransport(handler)).resolve(
+            env, run_id='run-1'
+        )
+        self.assertEqual(
+            [item[:2] for item in sequence],
+            [
+                ('POST', '/auth/login'),
+                ('POST', '/auth/register'),
+                ('POST', '/auth/login'),
+            ],
+        )
+        self.assertEqual(sequence[1][2], {'username': 'alice', 'password': 'pw'})
+        self.assertEqual(
+            resolved.env_vars['STSD_AUTH_USER_A_TOKEN'], 'tok-after-reg'
+        )
+        self.assertEqual(resolved.env_vars['STSD_AUTH_ROLES'], 'user_a')
+        self.assertEqual(
+            dict(resolved.role_headers['user_a']),
+            {'Authorization': 'Bearer tok-after-reg'},
+        )
+
+    def test_register_always_tolerates_409_and_renders_templates(self) -> None:
+        calls: list[tuple[str, dict]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            payload = json.loads(request.content) if request.content else {}
+            calls.append((request.url.path, payload))
+            if request.url.path == '/auth/register':
+                return httpx.Response(409, json={'error': 'already exists'})
+            return httpx.Response(200, json={'token': 'tok-ok'})
+
+        env = _environment(
+            {
+                'ephemeral': {
+                    'kind': 'http_login',
+                    'login_url': '/auth/login',
+                    'body': {
+                        'username': '{{test_prefix}}_user',
+                        'password': 'secret',
+                    },
+                    'token_path': 'token',
+                    'register_url': '/auth/register',
+                    'register_mode': 'always',
+                    'register_body': {
+                        'username': '{{test_prefix}}_user',
+                        'run': '{{run_id}}',
+                        'password': 'secret',
+                    },
+                }
+            }
+        )
+        resolved = HttpAuthResolver(httpx.MockTransport(handler)).resolve(
+            env, run_id='AbCd1234Ef'
+        )
+        self.assertEqual(
+            calls,
+            [
+                (
+                    '/auth/register',
+                    {
+                        'username': 'stsd_abcd1234_user',
+                        'run': 'AbCd1234Ef',
+                        'password': 'secret',
+                    },
+                ),
+                (
+                    '/auth/login',
+                    {
+                        'username': 'stsd_abcd1234_user',
+                        'password': 'secret',
+                    },
+                ),
+            ],
+        )
+        self.assertEqual(resolved.env_vars['STSD_AUTH_EPHEMERAL_TOKEN'], 'tok-ok')
+
+    def test_register_failure_does_not_leak_secrets(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == '/auth/login':
+                return httpx.Response(404, json={'error': 'no user'})
+            return httpx.Response(
+                500, json={'error': 'register crashed super-secret-pw'}
+            )
+
+        env = _environment(
+            {
+                'admin': {
+                    'kind': 'http_login',
+                    'login_url': '/auth/login',
+                    'body': {'username': 'admin', 'password': 'super-secret-pw'},
+                    'token_path': 'token',
+                    'register_url': '/auth/register',
+                }
+            }
+        )
+        with self.assertRaises(AuthResolveFailed) as raised:
+            HttpAuthResolver(httpx.MockTransport(handler)).resolve(
+                env, run_id='run-1'
+            )
+        self.assertIn('register failed with HTTP 500', raised.exception.reason)
+        self.assertNotIn('super-secret-pw', str(raised.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

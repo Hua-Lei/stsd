@@ -104,6 +104,7 @@ class AgentLoopEngine:
             trials=deps.trials,
             environments=deps.environments,
             environment_writer=deps.environment_writer,
+            scope_writer=deps.scope_writer,
         )
 
         turn_messages: list[Message] = []

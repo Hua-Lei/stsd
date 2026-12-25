@@ -18,6 +18,7 @@ from stsd.agent.ports import (
     LLMClient,
     ProjectContextReader,
     RunReader,
+    ScopeWriter,
     TaskWriter,
     TrialRunner,
 )
@@ -76,3 +77,4 @@ class AgentDeps:
     trials: TrialRunner | None = None
     environments: EnvironmentReader | None = None
     environment_writer: EnvironmentWriter | None = None
+    scope_writer: ScopeWriter | None = None

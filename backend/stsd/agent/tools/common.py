@@ -14,6 +14,7 @@ from stsd.agent.ports import (
     LibraryWriter,
     ProjectContextReader,
     RunReader,
+    ScopeWriter,
     TaskWriter,
     TrialRunner,
 )
@@ -39,6 +40,7 @@ class ToolContext:
     environments: EnvironmentReader | None = None
     operation_provenance: Mapping[str, Any] | None = None
     environment_writer: EnvironmentWriter | None = None
+    scope_writer: ScopeWriter | None = None
 
 
 ToolExecute = Callable[[ToolContext, Mapping[str, Any]], Mapping[str, Any]]

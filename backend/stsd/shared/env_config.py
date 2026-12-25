@@ -45,9 +45,24 @@ _AUTH_ROLE_PATTERN = re.compile(r'^[a-z][a-z0-9_]{0,31}$')
 _AUTH_KINDS = frozenset({'bearer', 'api_key', 'http_login'})
 _AUTH_LOGIN_METHODS = frozenset({'POST', 'PUT', 'GET'})
 _AUTH_EXTRACT_MODES = frozenset({'json', 'cookie'})
+_AUTH_REGISTER_MODES = frozenset({'on_missing', 'always'})
 _DEFAULT_AUTH_TIMEOUT = 15.0
 _MAX_AUTH_TIMEOUT = 60.0
 _UNSET = object()
+
+_BUILTIN_RUNTIME_BINDINGS = frozenset(
+    {'STSD_RUN_ID', 'STSD_TEST_PREFIX', 'STSD_AUTH_ROLES'}
+)
+
+
+def canonical_binding_key(name: str) -> str:
+    '''把绑定名规范化为注入沙箱后的环境变量名（与 pytest 适配器一致）。'''
+
+    if name.upper().startswith('STSD_'):
+        key = re.sub(r'[^A-Za-z0-9_]', '_', name).upper()
+        return key
+    key = re.sub(r'[^A-Za-z0-9]', '_', name).strip('_').upper()
+    return f'STSD_{key}' if key else ''
 
 
 class InvalidEnvironmentConfig(ValueError):
@@ -340,20 +355,57 @@ def _validate_cookie_name(name: str) -> None:
         )
 
 
+def _normalize_auth_register_mode(value: object) -> str:
+    if value is None:
+        return 'on_missing'
+    if not isinstance(value, str):
+        raise InvalidEnvironmentConfig(
+            "auth profile register_mode must be 'on_missing' or 'always'"
+        )
+    mode = value.strip().lower()
+    if mode not in _AUTH_REGISTER_MODES:
+        raise InvalidEnvironmentConfig(
+            "auth profile register_mode must be 'on_missing' or 'always'"
+        )
+    return mode
+
+
+def _normalize_hook_auth_role(value: object) -> str:
+    if value is None:
+        return ''
+    if not isinstance(value, str):
+        raise InvalidEnvironmentConfig(
+            'hook auth_role must be a string'
+        )
+    role = value.strip()
+    if not role or role == '*':
+        return role
+    if not _AUTH_ROLE_PATTERN.fullmatch(role):
+        raise InvalidEnvironmentConfig(
+            "hook auth_role must be '*', empty, or match "
+            '^[a-z][a-z0-9_]{0,31}$'
+        )
+    return role
+
+
 def _normalize_hook_url(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise InvalidEnvironmentConfig(
-            'hook url must be a non-empty http:// or https:// URL'
+            'hook url must be a relative path starting with / or an '
+            'absolute http:// or https:// URL'
         )
     text = value.strip()
     if any(char.isspace() for char in text):
         raise InvalidEnvironmentConfig(
             'hook url must not contain whitespace'
         )
+    if text.startswith('/'):
+        return text
     parsed = urlsplit(text)
     if parsed.scheme.lower() not in ('http', 'https') or not parsed.netloc:
         raise InvalidEnvironmentConfig(
-            'hook url must be an absolute http:// or https:// URL'
+            'hook url must be a relative path starting with / or an '
+            'absolute http:// or https:// URL'
         )
     return text
 
@@ -382,6 +434,7 @@ class HookConfig:
     method: str = 'POST'
     headers: Mapping[str, str] = field(default_factory=dict)
     timeout: float = _DEFAULT_HOOK_TIMEOUT
+    auth_role: str = ''
 
     def __post_init__(self) -> None:
         object.__setattr__(self, 'url', _normalize_hook_url(self.url))
@@ -410,6 +463,9 @@ class HookConfig:
         object.__setattr__(
             self, 'timeout', min(float(timeout), _MAX_HOOK_TIMEOUT)
         )
+        object.__setattr__(
+            self, 'auth_role', _normalize_hook_auth_role(self.auth_role)
+        )
 
     @classmethod
     def from_dict(cls, raw: object) -> HookConfig:
@@ -425,18 +481,22 @@ class HookConfig:
             method=raw.get('method', 'POST'),  # type: ignore[arg-type]
             headers=headers,  # type: ignore[arg-type]
             timeout=raw.get('timeout', _DEFAULT_HOOK_TIMEOUT),  # type: ignore[arg-type]
+            auth_role=raw.get('auth_role', ''),  # type: ignore[arg-type]
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             'url': self.url,
             'method': self.method,
             'headers': dict(self.headers),
             'timeout': self.timeout,
         }
+        if self.auth_role:
+            result['auth_role'] = self.auth_role
+        return result
 
     def masked_dict(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             'url': self.url,
             'method': self.method,
             'headers': {
@@ -449,6 +509,9 @@ class HookConfig:
             },
             'timeout': self.timeout,
         }
+        if self.auth_role:
+            result['auth_role'] = self.auth_role
+        return result
 
     def merge_secrets(self, old: HookConfig | None) -> HookConfig:
         old_headers = old.headers if isinstance(old, HookConfig) else {}
@@ -465,6 +528,7 @@ class HookConfig:
             method=self.method,
             headers=headers,
             timeout=self.timeout,
+            auth_role=self.auth_role,
         )
 
 
@@ -558,6 +622,13 @@ class AuthProfileConfig:
     token_path: str = ''
     cookie_name: str = ''
     timeout_seconds: float = _DEFAULT_AUTH_TIMEOUT
+    register_url: str = ''
+    register_method: str = 'POST'
+    register_headers: Mapping[str, str] = field(default_factory=dict)
+    register_body: Mapping[str, Any] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    register_mode: str = 'on_missing'
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, str):
@@ -687,6 +758,45 @@ class AuthProfileConfig:
             self, 'timeout_seconds', min(float(timeout), _MAX_AUTH_TIMEOUT)
         )
 
+        register_url = _normalize_auth_login_url(
+            self.register_url, required=False
+        )
+        object.__setattr__(self, 'register_url', register_url)
+        object.__setattr__(
+            self, 'register_method', _normalize_auth_method(self.register_method)
+        )
+        if self.register_headers is None:
+            register_headers: Mapping[str, str] = {}
+        elif not isinstance(self.register_headers, Mapping):
+            raise InvalidEnvironmentConfig(
+                'auth profile register_headers must be a mapping'
+            )
+        else:
+            register_headers = self.register_headers
+        object.__setattr__(
+            self,
+            'register_headers',
+            _normalize_secret_mapping(
+                register_headers, 'auth profile register_headers'
+            ),
+        )
+        if self.register_body is None:
+            register_body: object = {}
+        else:
+            if not isinstance(self.register_body, Mapping):
+                raise InvalidEnvironmentConfig(
+                    'auth profile register_body must be a mapping'
+                )
+            register_body = self.register_body
+        object.__setattr__(
+            self, 'register_body', _normalize_body_value(register_body)
+        )
+        object.__setattr__(
+            self,
+            'register_mode',
+            _normalize_auth_register_mode(self.register_mode),
+        )
+
     @classmethod
     def from_dict(cls, raw: object) -> AuthProfileConfig:
         if isinstance(raw, cls):
@@ -707,6 +817,12 @@ class AuthProfileConfig:
         body = raw.get('body', {})
         if body is None:
             body = {}
+        register_headers = raw.get('register_headers', {})
+        if register_headers is None:
+            register_headers = {}
+        register_body = raw.get('register_body', {})
+        if register_body is None:
+            register_body = {}
         return cls(
             kind=raw.get('kind'),  # type: ignore[arg-type]
             header_name=header_name,  # type: ignore[arg-type]
@@ -720,10 +836,15 @@ class AuthProfileConfig:
             token_path=raw.get('token_path', ''),  # type: ignore[arg-type]
             cookie_name=raw.get('cookie_name', ''),  # type: ignore[arg-type]
             timeout_seconds=raw.get('timeout_seconds', _DEFAULT_AUTH_TIMEOUT),  # type: ignore[arg-type]
+            register_url=raw.get('register_url', ''),  # type: ignore[arg-type]
+            register_method=raw.get('register_method', 'POST'),  # type: ignore[arg-type]
+            register_headers=register_headers,  # type: ignore[arg-type]
+            register_body=register_body,  # type: ignore[arg-type]
+            register_mode=raw.get('register_mode', 'on_missing'),  # type: ignore[arg-type]
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             'kind': self.kind,
             'header_name': self.header_name,
             'header_prefix': self.header_prefix,
@@ -737,9 +858,16 @@ class AuthProfileConfig:
             'cookie_name': self.cookie_name,
             'timeout_seconds': self.timeout_seconds,
         }
+        if self.register_url or self.register_headers or self.register_body:
+            result['register_url'] = self.register_url
+            result['register_method'] = self.register_method
+            result['register_headers'] = dict(self.register_headers)
+            result['register_body'] = _thaw_body_value(self.register_body)
+            result['register_mode'] = self.register_mode
+        return result
 
     def masked_dict(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             'kind': self.kind,
             'header_name': self.header_name,
             'header_prefix': self.header_prefix,
@@ -760,6 +888,20 @@ class AuthProfileConfig:
             'cookie_name': self.cookie_name,
             'timeout_seconds': self.timeout_seconds,
         }
+        if self.register_url or self.register_headers or self.register_body:
+            result['register_url'] = self.register_url
+            result['register_method'] = self.register_method
+            result['register_headers'] = {
+                key: (
+                    masked_value(value)
+                    if is_sensitive_name(key)
+                    else value
+                )
+                for key, value in self.register_headers.items()
+            }
+            result['register_body'] = _mask_body_value(self.register_body)
+            result['register_mode'] = self.register_mode
+        return result
 
     def merge_secrets(self, old: AuthProfileConfig | None) -> AuthProfileConfig:
         previous = old if isinstance(old, AuthProfileConfig) else None
@@ -780,6 +922,14 @@ class AuthProfileConfig:
         body = _merge_body_value(
             self.body, previous.body if previous else None
         )
+        register_headers = _merge_secret_mapping(
+            self.register_headers,
+            previous.register_headers if previous else None,
+        )
+        register_body = _merge_body_value(
+            self.register_body,
+            previous.register_body if previous else None,
+        )
         return AuthProfileConfig(
             kind=self.kind,
             header_name=self.header_name,
@@ -793,6 +943,11 @@ class AuthProfileConfig:
             token_path=self.token_path,
             cookie_name=self.cookie_name,
             timeout_seconds=self.timeout_seconds,
+            register_url=self.register_url,
+            register_method=self.register_method,
+            register_headers=register_headers,
+            register_body=register_body,  # type: ignore[arg-type]
+            register_mode=self.register_mode,
         )
 
 
@@ -869,6 +1024,18 @@ class EnvironmentConfig:
         object.__setattr__(
             self, 'auth_profiles', MappingProxyType(profiles)
         )
+        if self.hooks.before_run is not None and self.hooks.before_run.auth_role:
+            raise InvalidEnvironmentConfig(
+                'before_run hook cannot specify auth_role because it runs '
+                'before auth resolution'
+            )
+        if self.hooks.after_run is not None:
+            role = self.hooks.after_run.auth_role
+            if role and role != '*' and role not in profiles:
+                raise InvalidEnvironmentConfig(
+                    f'after_run hook auth_role {role!r} is not defined in '
+                    'auth_profiles'
+                )
 
     @classmethod
     def from_dict(
@@ -988,9 +1155,23 @@ class EnvironmentConfig:
             auth_profiles=profiles,
         )
 
+    def is_runtime_binding(self, name: str) -> bool:
+        '''判断一个绑定名是否由平台运行时注入（禁止被用户变量覆盖）。'''
+
+        canonical = canonical_binding_key(name)
+        if canonical in _BUILTIN_RUNTIME_BINDINGS:
+            return True
+        for role in self.auth_profiles:
+            prefix = f'STSD_AUTH_{role.upper()}'
+            if canonical in (f'{prefix}_HEADERS', f'{prefix}_TOKEN'):
+                return True
+        return False
+
     def resolve_bindings(self, names: Sequence[str]) -> dict[str, str]:
         resolved: dict[str, str] = {}
         for name in names:
+            if self.is_runtime_binding(name):
+                continue
             value = self.base_url if name == 'base_url' else self.variables.get(name)
             if not isinstance(value, str) or not value.strip():
                 raise InvalidEnvironmentConfig(

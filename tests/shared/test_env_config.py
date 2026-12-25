@@ -707,3 +707,156 @@ class AuthProfileConfigTest(unittest.TestCase):
             EnvironmentConfig(id='dev', variables={'PLAIN': 'old'})
         )
         self.assertEqual(dict(merged.auth_profiles), {})
+
+    def test_hook_relative_url_and_auth_role_validation(self) -> None:
+        rel_hook = HookConfig(url='/_test/cleanup', method='DELETE', auth_role='admin')
+        self.assertEqual(rel_hook.url, '/_test/cleanup')
+        self.assertEqual(rel_hook.auth_role, 'admin')
+        self.assertEqual(rel_hook.to_dict()['auth_role'], 'admin')
+        self.assertEqual(rel_hook.masked_dict()['auth_role'], 'admin')
+
+        wild_hook = HookConfig(url='/_test/cleanup', auth_role='*')
+        self.assertEqual(wild_hook.auth_role, '*')
+
+        for bad_role in ('Admin', '1abc', 'bad-role'):
+            with self.subTest(bad_role=bad_role), self.assertRaises(
+                InvalidEnvironmentConfig
+            ):
+                HookConfig(url='/_test/cleanup', auth_role=bad_role)
+
+        # before_run 不能指定 auth_role
+        with self.assertRaises(InvalidEnvironmentConfig):
+            EnvironmentConfig.from_dict(
+                {
+                    'id': 'dev',
+                    'base_url': 'http://example.test',
+                    'hooks': {
+                        'before_run': {
+                            'url': '/_test/reset',
+                            'auth_role': 'admin',
+                        }
+                    },
+                    'auth_profiles': {
+                        'admin': {'kind': 'bearer', 'token': 'tok'}
+                    },
+                }
+            )
+
+        # after_run 指定了不存在的角色
+        with self.assertRaises(InvalidEnvironmentConfig):
+            EnvironmentConfig.from_dict(
+                {
+                    'id': 'dev',
+                    'base_url': 'http://example.test',
+                    'hooks': {
+                        'after_run': {
+                            'url': '/_test/cleanup',
+                            'auth_role': 'ghost',
+                        }
+                    },
+                    'auth_profiles': {
+                        'admin': {'kind': 'bearer', 'token': 'tok'}
+                    },
+                }
+            )
+
+    def test_auth_profile_register_fields_mask_and_merge(self) -> None:
+        old = AuthProfileConfig.from_dict(
+            {
+                'kind': 'http_login',
+                'login_url': '/auth/login',
+                'body': {'username': 'alice', 'password': 'pw'},
+                'token_path': 'token',
+                'register_url': '/auth/register',
+                'register_method': 'put',
+                'register_mode': 'always',
+                'register_headers': {
+                    'X-Admin-Secret': 'old-reg-secret',
+                    'X-Trace': 't1',
+                },
+                'register_body': {
+                    'username': 'alice',
+                    'password': 'old-reg-password',
+                },
+            }
+        )
+        self.assertEqual(old.register_method, 'PUT')
+        self.assertEqual(old.register_mode, 'always')
+        masked = old.masked_dict()
+        self.assertEqual(
+            masked['register_headers']['X-Admin-Secret'],
+            masked_value('old-reg-secret'),
+        )
+        self.assertEqual(masked['register_headers']['X-Trace'], 't1')
+        self.assertEqual(
+            masked['register_body']['password'],
+            masked_value('old-reg-password'),
+        )
+
+        incoming = AuthProfileConfig.from_dict(
+            {
+                'kind': 'http_login',
+                'login_url': '/auth/login',
+                'body': {'username': 'alice', 'password': None},
+                'token_path': 'token',
+                'register_url': '/auth/register',
+                'register_method': 'POST',
+                'register_mode': 'on_missing',
+                'register_headers': {
+                    'X-Admin-Secret': None,
+                    'X-Trace': 't2',
+                },
+                'register_body': {
+                    'username': 'alice',
+                    'password': REDACTED,
+                },
+            }
+        )
+        merged = incoming.merge_secrets(old)
+        self.assertEqual(merged.register_headers['X-Admin-Secret'], 'old-reg-secret')
+        self.assertEqual(merged.register_headers['X-Trace'], 't2')
+        self.assertEqual(merged.to_dict()['register_body']['password'], 'old-reg-password')
+
+        with self.assertRaises(InvalidEnvironmentConfig):
+            AuthProfileConfig.from_dict(
+                {
+                    'kind': 'http_login',
+                    'login_url': '/login',
+                    'token_path': 'token',
+                    'register_mode': 'invalid',
+                }
+            )
+
+    def test_resolve_bindings_skips_runtime_owned_bindings(self) -> None:
+        env = EnvironmentConfig.from_dict(
+            {
+                'id': 'dev',
+                'base_url': 'http://example.test',
+                'variables': {
+                    'run_id': 'stale',
+                    'STSD_TEST_PREFIX': 'stale',
+                    'STSD_AUTH_ADMIN_TOKEN': 'stale',
+                    'TENANT': 'acme',
+                },
+                'auth_profiles': {
+                    'admin': {'kind': 'bearer', 'token': 'tok'}
+                },
+            }
+        )
+        resolved = env.resolve_bindings(
+            [
+                'base_url',
+                'run_id',
+                'test_prefix',
+                'STSD_RUN_ID',
+                'STSD_AUTH_ROLES',
+                'STSD_AUTH_ADMIN_HEADERS',
+                'STSD_AUTH_ADMIN_TOKEN',
+                'TENANT',
+            ]
+        )
+        self.assertEqual(
+            resolved, {'base_url': 'http://example.test', 'TENANT': 'acme'}
+        )
+        with self.assertRaises(InvalidEnvironmentConfig):
+            env.resolve_bindings(['base_url', 'missing_var'])

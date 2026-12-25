@@ -12,6 +12,7 @@ export interface HookFormValues {
   method: HookMethod
   timeout: number
   headers: string
+  auth_role: string
 }
 
 export interface HookConfig {
@@ -19,6 +20,7 @@ export interface HookConfig {
   method: HookMethod
   headers?: Record<string, string>
   timeout: number
+  auth_role?: string
 }
 
 export interface ProjectHooks {
@@ -38,6 +40,7 @@ function emptyHookForm(): HookFormValues {
     method: 'POST',
     timeout: DEFAULT_HOOK_TIMEOUT,
     headers: '',
+    auth_role: '',
   }
 }
 
@@ -63,6 +66,7 @@ function hookFormValues(raw: unknown): HookFormValues {
     method,
     timeout: timeoutValue(raw.timeout),
     headers: isRecord(raw.headers) ? JSON.stringify(raw.headers, null, 2) : '',
+    auth_role: typeof raw.auth_role === 'string' ? raw.auth_role : '',
   }
 }
 
@@ -96,6 +100,8 @@ export function projectHooksFormValues(
 export function hookUrlError(value: unknown): string | null {
   const text = typeof value === 'string' ? value.trim() : ''
   if (!text) return '请填写钩子地址'
+  if (/\s/.test(text)) return '钩子地址不能包含空白字符'
+  if (text.startsWith('/')) return null
   try {
     const url = new URL(text)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
@@ -103,7 +109,7 @@ export function hookUrlError(value: unknown): string | null {
     }
     return null
   } catch {
-    return '请输入完整的 http(s) 地址'
+    return '请输入以 / 开头的相对路径或完整的 http(s) 地址'
   }
 }
 
@@ -152,6 +158,8 @@ function buildHookConfig(values: HookFormValues | undefined): HookConfig | null 
   }
   const headers = hookHeaders(values.headers)
   if (headers && Object.keys(headers).length) config.headers = headers
+  const authRole = typeof values.auth_role === 'string' ? values.auth_role.trim() : ''
+  if (authRole) config.auth_role = authRole
   return config
 }
 

@@ -7,6 +7,7 @@ Executor 只做三件事：把任务放进队列、领取任务并跑完、同�
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 from collections.abc import Mapping, Sequence
@@ -18,6 +19,7 @@ from stsd.shared.env_config import (
     HookConfig,
     InvalidEnvironmentConfig,
     ProjectEnvironments,
+    canonical_binding_key,
 )
 from stsd.shared.events import EventPublisher, TaskExecCompleted
 from stsd.shared.execution import RevisionResult
@@ -272,9 +274,12 @@ class Executor:
     ) -> list[RevisionOutcome]:
         before = environment.hooks.before_run if environment else None
         try:
-            self._invoke_hook(before, run_id, task.task_id)
+            self._invoke_hook(
+                before, run_id, task.task_id, environment=environment
+            )
         except HookFailed as exc:
             return [_hook_failed_outcome(item, exc) for item in task.items]
+        resolved_auth: ResolvedAuth | None = None
         try:
             try:
                 resolved_auth = self._resolve_auth(environment, run_id)
@@ -288,7 +293,13 @@ class Executor:
             )
         finally:
             after = environment.hooks.after_run if environment else None
-            self._invoke_after_run(after, run_id, task.task_id)
+            self._invoke_after_run(
+                after,
+                run_id,
+                task.task_id,
+                environment=environment,
+                resolved_auth=resolved_auth,
+            )
 
     def _resolve_auth(
         self,
@@ -349,27 +360,171 @@ class Executor:
         hook: HookConfig | None,
         run_id: str,
         task_id: str,
+        *,
+        environment: EnvironmentConfig | None = None,
+        auth_roles: Sequence[str] = (),
     ) -> None:
         if hook is None:
             return
-        self._hook_caller.invoke(
-            hook,
+        resolved_url = _resolve_hook_url(hook, environment)
+        target = (
+            hook
+            if resolved_url == hook.url
+            else HookConfig(
+                url=resolved_url,
+                method=hook.method,
+                headers=hook.headers,
+                timeout=hook.timeout,
+                auth_role=hook.auth_role,
+            )
+        )
+        self._call_hook_caller(
+            target,
             run_id=run_id,
             test_prefix=_test_prefix(run_id),
             task_id=task_id,
+            auth_roles=auth_roles,
         )
+
+    def _call_hook_caller(
+        self,
+        hook: HookConfig,
+        *,
+        run_id: str,
+        test_prefix: str,
+        task_id: str,
+        auth_roles: Sequence[str] = (),
+    ) -> None:
+        kwargs: dict[str, Any] = {
+            'run_id': run_id,
+            'test_prefix': test_prefix,
+            'task_id': task_id,
+        }
+        if auth_roles and _accepts_kwarg(
+            self._hook_caller.invoke, 'auth_roles'
+        ):
+            kwargs['auth_roles'] = tuple(auth_roles)
+        self._hook_caller.invoke(hook, **kwargs)
 
     def _invoke_after_run(
         self,
         hook: HookConfig | None,
         run_id: str,
         task_id: str,
+        *,
+        environment: EnvironmentConfig | None = None,
+        resolved_auth: ResolvedAuth | None = None,
     ) -> None:
+        if hook is None:
+            return
         try:
-            self._invoke_hook(hook, run_id, task_id)
+            resolved_url = _resolve_hook_url(hook, environment)
         except Exception as exc:  # noqa: BLE001 - 清理失败不能覆盖执行结论
             logger.warning(
                 'after_run hook failed for task %s: %s', task_id, exc
+            )
+            return
+
+        all_roles = (
+            tuple(sorted(environment.auth_profiles))
+            if environment and environment.auth_profiles
+            else ()
+        )
+        test_prefix = _test_prefix(run_id)
+        if not hook.auth_role:
+            target = (
+                hook
+                if resolved_url == hook.url
+                else HookConfig(
+                    url=resolved_url,
+                    method=hook.method,
+                    headers=hook.headers,
+                    timeout=hook.timeout,
+                )
+            )
+            try:
+                self._call_hook_caller(
+                    target,
+                    run_id=run_id,
+                    test_prefix=test_prefix,
+                    task_id=task_id,
+                    auth_roles=all_roles,
+                )
+            except Exception as exc:  # noqa: BLE001 - 清理失败不能覆盖执行结论
+                logger.warning(
+                    'after_run hook failed for task %s: %s', task_id, exc
+                )
+            return
+
+        role_headers_map = (
+            resolved_auth.role_headers if resolved_auth is not None else {}
+        )
+        if hook.auth_role == '*':
+            if not role_headers_map:
+                logger.warning(
+                    "after_run hook requires auth_role='*' for task %s "
+                    'but no auth roles were resolved',
+                    task_id,
+                )
+                return
+            for role in sorted(role_headers_map):
+                target = HookConfig(
+                    url=resolved_url,
+                    method=hook.method,
+                    headers=_merge_hook_headers(
+                        role_headers_map[role], hook.headers
+                    ),
+                    timeout=hook.timeout,
+                    auth_role=role,
+                )
+                try:
+                    self._call_hook_caller(
+                        target,
+                        run_id=run_id,
+                        test_prefix=test_prefix,
+                        task_id=task_id,
+                        auth_roles=(role,),
+                    )
+                except Exception as exc:  # noqa: BLE001 - 单角色失败不阻塞其他角色
+                    logger.warning(
+                        'after_run hook failed for task %s role %s: %s',
+                        task_id,
+                        role,
+                        exc,
+                    )
+            return
+
+        role = hook.auth_role
+        role_headers = role_headers_map.get(role)
+        if role_headers is None:
+            logger.warning(
+                'after_run hook requires auth_role=%r for task %s '
+                'but that role was not resolved',
+                role,
+                task_id,
+            )
+            return
+        target = HookConfig(
+            url=resolved_url,
+            method=hook.method,
+            headers=_merge_hook_headers(role_headers, hook.headers),
+            timeout=hook.timeout,
+            auth_role=role,
+        )
+        try:
+            self._call_hook_caller(
+                target,
+                run_id=run_id,
+                test_prefix=test_prefix,
+                task_id=task_id,
+                auth_roles=(role,),
+            )
+        except Exception as exc:  # noqa: BLE001 - 清理失败不能覆盖执行结论
+            logger.warning(
+                'after_run hook failed for task %s role %s: %s',
+                task_id,
+                role,
+                exc,
             )
 
     def _prepare_revision_input(
@@ -420,6 +575,16 @@ class Executor:
             bindings = resolved.resolve_bindings(implementation.inputs)
         except InvalidEnvironmentConfig as exc:
             raise BindingUnavailable(str(exc)) from exc
+        reserved = {'STSD_RUN_ID', 'STSD_TEST_PREFIX', 'STSD_AUTH_ROLES'}
+        if auth is not None:
+            reserved.update(
+                canonical_binding_key(key) for key in auth.env_vars
+            )
+        bindings = {
+            key: value
+            for key, value in bindings.items()
+            if canonical_binding_key(key) not in reserved
+        }
         bindings['run_id'] = run_id
         bindings['test_prefix'] = _test_prefix(run_id)
         if auth is not None:
@@ -508,6 +673,45 @@ def _test_prefix(run_id: str) -> str:
 
     cleaned = re.sub(r'[^a-zA-Z0-9]', '', run_id).lower()
     return f'stsd_{cleaned[:8]}'
+
+
+def _resolve_hook_url(
+    hook: HookConfig, environment: EnvironmentConfig | None
+) -> str:
+    if not hook.url.startswith('/'):
+        return hook.url
+    base_url = environment.base_url.strip() if environment is not None else ''
+    if not base_url:
+        raise HookFailed(
+            'hook url is relative but environment base_url is empty'
+        )
+    return base_url.rstrip('/') + hook.url
+
+
+def _merge_hook_headers(
+    role_headers: Mapping[str, str], configured: Mapping[str, str]
+) -> dict[str, str]:
+    configured_lower = {name.lower() for name in configured}
+    merged = {
+        name: value
+        for name, value in role_headers.items()
+        if name.lower() not in configured_lower
+    }
+    merged.update(configured)
+    return merged
+
+
+def _accepts_kwarg(func: Any, name: str) -> bool:
+    try:
+        sig = inspect.signature(func)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+        if param.name == name:
+            return True
+    return False
 
 
 def _hook_failed_outcome(

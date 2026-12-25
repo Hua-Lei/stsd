@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 import httpx
 
@@ -26,13 +27,18 @@ class HttpHookCaller:
         run_id: str,
         test_prefix: str,
         task_id: str,
+        auth_roles: Sequence[str] = (),
     ) -> None:
         method = hook.method.strip().upper()
-        payload = {
+        payload: dict[str, Any] = {
             'run_id': run_id,
             'test_prefix': test_prefix,
             'task_id': task_id,
         }
+        if hook.auth_role:
+            payload['auth_role'] = hook.auth_role
+        if auth_roles:
+            payload['auth_roles'] = list(auth_roles)
         try:
             with httpx.Client(
                 timeout=hook.timeout, trust_env=False
@@ -40,7 +46,9 @@ class HttpHookCaller:
                 response = client.request(
                     method,
                     hook.url,
-                    headers=_request_headers(hook.headers, payload),
+                    headers=_request_headers(
+                        hook.headers, payload, auth_role=hook.auth_role
+                    ),
                     json=payload if method in _JSON_METHODS else None,
                 )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
@@ -56,13 +64,18 @@ class HttpHookCaller:
 
 
 def _request_headers(
-    configured: Mapping[str, str], payload: Mapping[str, str]
+    configured: Mapping[str, str],
+    payload: Mapping[str, Any],
+    *,
+    auth_role: str = '',
 ) -> dict[str, str]:
     builtin = {
-        'X-STSD-Run-Id': payload['run_id'],
-        'X-STSD-Test-Prefix': payload['test_prefix'],
-        'X-STSD-Task-Id': payload['task_id'],
+        'X-STSD-Run-Id': str(payload['run_id']),
+        'X-STSD-Test-Prefix': str(payload['test_prefix']),
+        'X-STSD-Task-Id': str(payload['task_id']),
     }
+    if auth_role:
+        builtin['X-STSD-Auth-Role'] = auth_role
     configured_names = {name.lower() for name in configured}
     headers = {
         name: value

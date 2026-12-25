@@ -386,6 +386,46 @@ class AccessEnvironmentWriterTest(unittest.TestCase):
             )
         self.assertEqual(raised.exception.code, 'INVALID_ARGUMENT')
 
+    def test_register_headers_and_body_secrets_are_sanitized_and_reported(
+        self,
+    ) -> None:
+        result = self.writer.upsert_environment(
+            ACTOR,
+            self.project_id,
+            env_id='reg-env',
+            name='自动注册环境',
+            base_url='http://example.test',
+            auth_profiles={
+                'member': {
+                    'kind': 'http_login',
+                    'login_url': '/auth/login',
+                    'token_path': 'token',
+                    'body': {'username': 'u', 'password': 'secret-login-pw'},
+                    'register_url': '/auth/register',
+                    'register_headers': {
+                        'X-Register-Secret': 'secret-reg-hdr',
+                        'X-Trace': 'ok',
+                    },
+                    'register_body': {
+                        'username': 'u',
+                        'password': 'secret-reg-pw',
+                    },
+                }
+            },
+        )
+        raw = self.raw_environment('reg-env')
+        raw_text = json.dumps(raw, ensure_ascii=False)
+        for secret in ('secret-login-pw', 'secret-reg-hdr', 'secret-reg-pw'):
+            self.assertNotIn(secret, raw_text)
+        self.assertIn(
+            'auth_profiles.member.register_headers.X-Register-Secret',
+            result['unconfigured_secrets'],
+        )
+        self.assertIn(
+            'auth_profiles.member.register_body.password',
+            result['unconfigured_secrets'],
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

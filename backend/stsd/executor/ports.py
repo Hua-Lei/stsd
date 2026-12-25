@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Protocol
 
 from stsd.shared.env_config import EnvironmentConfig, HookConfig
@@ -56,6 +57,9 @@ class ResolvedAuth:
 
     env_vars: Mapping[str, str]
     secret_values: tuple[str, ...]
+    role_headers: Mapping[str, Mapping[str, str]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 class AuthResolver(Protocol):
@@ -80,6 +84,7 @@ class HookCaller(Protocol):
         run_id: str,
         test_prefix: str,
         task_id: str,
+        auth_roles: Sequence[str] = (),
     ) -> None:
         '''调用钩子；网络异常、超时或非 2xx 响应时抛 HookFailed。'''
         ...

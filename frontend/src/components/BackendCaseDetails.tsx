@@ -772,43 +772,23 @@ export default function BackendCaseDetails({
                       ]}
                     />
                     {editEntries.length > 0 && (
-                      <div
-                        style={{
-                          marginTop: 10,
-                          paddingTop: 8,
-                          borderTop: '1px solid #f0f0f0',
-                        }}
-                      >
-                        <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
+                      <div className="backend-edit-history">
+                        <div className="backend-edit-history-title">
                           人工修改记录（{editEntries.length} 次）
                         </div>
-                        <div
-                          style={{
-                            maxHeight: 160,
-                            overflow: 'auto',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 6,
-                            fontSize: 12,
-                          }}
-                        >
+                        <div className="backend-edit-history-list">
                           {editEntries.map((entry, idx) => (
                             <div
                               key={`${entry.edited_at}-${idx}`}
-                              style={{
-                                padding: '4px 8px',
-                                background: '#fafafa',
-                                borderRadius: 4,
-                                border: '1px solid #f0f0f0',
-                              }}
+                              className="backend-edit-entry"
                             >
-                              <div style={{ color: 'rgba(0,0,0,0.85)' }}>
+                              <div className="backend-edit-entry-meta">
                                 {resolveActorLabel(entry.actor_id)} ·{' '}
-                                <span style={{ color: 'rgba(0,0,0,0.45)' }}>
+                                <span className="backend-edit-entry-time">
                                   {new Date(entry.edited_at).toLocaleString('zh-CN')}
                                 </span>
                               </div>
-                              <div style={{ color: 'rgba(0,0,0,0.65)', marginTop: 2 }}>
+                              <div className="backend-edit-entry-fields">
                                 修改项：{entry.fields.map(formatEditField).join('、')}
                               </div>
                             </div>

@@ -333,7 +333,7 @@ export default function RunCompareModal({
                 <Tag
                   key={entry.key}
                   color={entry.color}
-                  style={{ cursor: 'pointer', opacity: filter === entry.key ? 1 : 0.72 }}
+                  className={`run-compare-filter-pill ${filter === entry.key ? 'is-active' : ''}`}
                   onClick={() => setFilter(entry.key)}
                 >
                   {entry.label} {entry.count}
@@ -344,6 +344,7 @@ export default function RunCompareModal({
               rowKey="testpoint_id"
               size="small"
               pagination={false}
+              scroll={{ x: 'max-content' }}
               dataSource={items}
               expandable={{
                 expandedRowRender: (item) => {
@@ -362,6 +363,7 @@ export default function RunCompareModal({
                           rowKey="name"
                           size="small"
                           pagination={false}
+                          scroll={{ x: 'max-content' }}
                           dataSource={item.check_diffs}
                           rowClassName={(diff) => (diff.changed ? 'run-compare-changed-row' : '')}
                           columns={[
@@ -392,15 +394,17 @@ export default function RunCompareModal({
                       <div className="section-title">
                         <h4>HTTP 现场对照</h4>
                         <Space>
-                          <Button
-                            size="small"
-                            icon={<ReloadOutlined aria-hidden="true" />}
-                            loading={trace?.status === 'loading'}
-                            disabled={!item.base && !item.target}
-                            onClick={() => void loadItemTraces(item)}
-                          >
-                            加载 HTTP 现场
-                          </Button>
+                          {!(item.perf_diff && !item.base?.trace_count && !item.target?.trace_count) && (
+                            <Button
+                              size="small"
+                              icon={<ReloadOutlined aria-hidden="true" />}
+                              loading={trace?.status === 'loading'}
+                              disabled={!item.base && !item.target}
+                              onClick={() => void loadItemTraces(item)}
+                            >
+                              加载 HTTP 现场
+                            </Button>
+                          )}
                           {item.base && item.target && analysisId && (
                             <Button
                               size="small"
@@ -415,7 +419,9 @@ export default function RunCompareModal({
                           )}
                         </Space>
                       </div>
-                      {trace?.status === 'error' ? (
+                      {item.perf_diff && !item.base?.trace_count && !item.target?.trace_count ? (
+                        <span className="muted">性能压测用例仅汇总聚合指标，不记录逐条 HTTP 现场</span>
+                      ) : trace?.status === 'error' ? (
                         <Alert type="error" showIcon title="读取 HTTP 现场失败" description={trace.message} />
                       ) : trace?.status === 'ready' ? (
                         <div className="run-compare-traces-grid">

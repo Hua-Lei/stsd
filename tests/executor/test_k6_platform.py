@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sys
+import tarfile
+import tempfile
 import unittest
+import zipfile
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, text
@@ -313,6 +319,54 @@ class K6PlatformTests(unittest.TestCase):
             factory._image_for(EnvironmentSignature('k6', 'latest', ())),
             'grafana/k6:latest',
         )
+
+    def test_auto_download_caches_and_reuses_binary(self) -> None:
+        impl, _ = self._make_impl()
+        downloads: list[str] = []
+
+        def fake_downloader(url: str) -> bytes:
+            downloads.append(url)
+            buf = io.BytesIO()
+            if url.endswith('.zip'):
+                exe = 'k6.exe' if sys.platform.startswith('win') else 'k6'
+                with zipfile.ZipFile(buf, 'w') as zf:
+                    zf.writestr(f'k6-v0.54.0/{exe}', b'fake-k6-binary')
+            else:
+                with tarfile.open(fileobj=buf, mode='w:gz') as tf:
+                    payload = b'fake-k6-binary'
+                    info = tarfile.TarInfo(name='k6-v0.54.0/k6')
+                    info.size = len(payload)
+                    tf.addfile(info, io.BytesIO(payload))
+            return buf.getvalue()
+
+        class ConditionalSandbox(FakeSandbox):
+            def run(self, argv, *, env=None, timeout=None) -> CommandResult:
+                self.last_argv = list(argv)
+                if argv[0] == 'k6':
+                    return CommandResult(127, '', 'k6: not found')
+                if Path(argv[0]).is_file():
+                    return CommandResult(0, 'k6 v0.54.0', '')
+                return CommandResult(127, '', 'missing')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            platform = K6Platform(
+                k6_bin='k6',
+                auto_download=True,
+                cache_dir=Path(tmp) / 'k6-cache',
+                download_base_url='https://mirror.example/k6',
+                downloader=fake_downloader,
+            )
+            sandbox = ConditionalSandbox(CommandResult(0, '', ''))
+            platform.prepare(sandbox, impl)
+            self.assertEqual(len(downloads), 1)
+            self.assertTrue(downloads[0].startswith('https://mirror.example/k6/v0.54.0/k6-v0.54.0-'))
+            resolved_bin = platform._binary_for(impl)
+            self.assertTrue(Path(resolved_bin).is_file())
+            self.assertEqual(sandbox.last_argv[0], resolved_bin)
+
+            # 第二次 prepare 直接命中本地缓存，不再重复下载
+            platform.prepare(sandbox, impl)
+            self.assertEqual(len(downloads), 1)
 
 
 class ResultsPerfMetricsTests(unittest.TestCase):

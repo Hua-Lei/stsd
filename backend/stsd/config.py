@@ -90,6 +90,9 @@ class ExecutionSettings(BaseSettings):
     k6_docker_image: str = 'grafana/k6'
     k6_max_vus: int = 100
     k6_max_duration_seconds: float = 120.0
+    k6_auto_download: bool = True
+    k6_cache_dir: str = '.stsd/tools/k6'
+    k6_download_base_url: str = 'https://github.com/grafana/k6/releases/download'
 
 
 class LLMSettings(BaseSettings):

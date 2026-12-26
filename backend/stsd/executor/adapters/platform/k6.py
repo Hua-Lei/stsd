@@ -11,10 +11,22 @@
 
 from __future__ import annotations
 
+import io
 import json
+import logging
+import os
+import platform as std_platform
 import re
-from collections.abc import Mapping
+import stat
+import sys
+import tarfile
+import threading
+import zipfile
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
+
+import httpx
 
 from stsd.executor.errors import EnvironmentBuildFailed, ExecutionTimeout
 from stsd.executor.ports import Sandbox, Workspace
@@ -32,10 +44,15 @@ from stsd.shared.implementation import (
     parse_k6_duration_seconds,
 )
 
+logger = logging.getLogger(__name__)
+
 _OUTPUT_LIMIT = 20000
 _ERROR_LIMIT = 2000
 _SUMMARY_FILE = '_stsd_k6_summary.json'
 _TREND_STATS = 'avg,min,med,p(90),p(95),p(99),max'
+_DEFAULT_DOWNLOAD_VERSION = '0.54.0'
+_DEFAULT_DOWNLOAD_BASE_URL = 'https://github.com/grafana/k6/releases/download'
+_DOWNLOAD_LOCK = threading.Lock()
 
 # k6 退出码：0 全部通过，99 至少一条 threshold 未达标，其余非 0 均视作执行出错。
 _EXIT_STATUS: dict[int, PlatformStatus] = {
@@ -54,10 +71,19 @@ class K6Platform:
         k6_bin: str = 'k6',
         max_vus: int = 100,
         max_duration_seconds: float = 120.0,
+        auto_download: bool = False,
+        cache_dir: str | Path = '.stsd/tools/k6',
+        download_base_url: str = _DEFAULT_DOWNLOAD_BASE_URL,
+        downloader: Callable[[str], bytes] | None = None,
     ) -> None:
         self._k6_bin = k6_bin
         self._max_vus = max(1, max_vus)
         self._max_duration_seconds = max(1.0, max_duration_seconds)
+        self._auto_download = auto_download
+        self._cache_dir = Path(cache_dir)
+        self._download_base_url = download_base_url.rstrip('/')
+        self._downloader = downloader
+        self._resolved_bins: dict[str, str] = {}
 
     def environment_signature(
         self, implementation: Implementation
@@ -72,17 +98,27 @@ class K6Platform:
     def prepare(
         self, sandbox: Sandbox, implementation: Implementation
     ) -> None:
-        try:
-            result = sandbox.run([self._k6_bin, 'version'], timeout=30.0)
-        except Exception as exc:
+        version = _normalize_release_version(
+            getattr(implementation, 'k6_version', _DEFAULT_DOWNLOAD_VERSION)
+        )
+        candidate = self._binary_for(implementation)
+        if self._check_binary(sandbox, candidate):
+            self._resolved_bins[version] = candidate
+            return
+
+        if self._auto_download:
+            downloaded = self._ensure_downloaded(version)
+            if self._check_binary(sandbox, str(downloaded)):
+                self._resolved_bins[version] = str(downloaded)
+                return
             raise EnvironmentBuildFailed(
-                f'k6 runtime is not available ({self._k6_bin}): {exc}'
-            ) from exc
-        if result.timed_out or result.exit_code != 0:
-            raise EnvironmentBuildFailed(
-                f'k6 runtime check failed ({self._k6_bin})'
-                + _output_suffix(result)
+                f'auto-downloaded k6 at {downloaded} failed version check'
             )
+
+        raise EnvironmentBuildFailed(
+            f'k6 runtime is not available ({candidate}); install k6, set '
+            'STSD_K6_BIN, or enable STSD_K6_AUTO_DOWNLOAD=true'
+        )
 
     def run(
         self,
@@ -106,7 +142,7 @@ class K6Platform:
             **_binding_env(bindings),
         }
         command = [
-            self._k6_bin,
+            self._binary_for(implementation),
             'run',
             '--no-color',
             '--summary-export',
@@ -147,6 +183,70 @@ class K6Platform:
                     f'k6 duration ({implementation.duration}) exceeds platform limit '
                     f'({self._max_duration_seconds:g}s)'
                 )
+
+    def _binary_for(self, implementation: Implementation) -> str:
+        version = _normalize_release_version(
+            getattr(implementation, 'k6_version', _DEFAULT_DOWNLOAD_VERSION)
+        )
+        if version in self._resolved_bins:
+            return self._resolved_bins[version]
+        if self._auto_download:
+            cached = self._cached_binary_path(version)
+            if cached.is_file():
+                self._resolved_bins[version] = str(cached)
+                return str(cached)
+        return self._k6_bin
+
+    def _check_binary(self, sandbox: Sandbox, binary: str) -> bool:
+        try:
+            result = sandbox.run([binary, 'version'], timeout=30.0)
+        except Exception:  # noqa: BLE001 - 二进制不存在或不可执行时回落自动下载
+            return False
+        return not result.timed_out and result.exit_code == 0
+
+    def _cached_binary_path(self, version: str) -> Path:
+        exe_name = 'k6.exe' if sys.platform.startswith('win') else 'k6'
+        return (self._cache_dir / f'v{version}' / exe_name).resolve()
+
+    def _ensure_downloaded(self, version: str) -> Path:
+        target = self._cached_binary_path(version)
+        with _DOWNLOAD_LOCK:
+            if target.is_file():
+                return target
+            os_name, arch_name, archive_ext, exe_name = _detect_host_target()
+            url = (
+                f'{self._download_base_url}/v{version}/'
+                f'k6-v{version}-{os_name}-{arch_name}.{archive_ext}'
+            )
+            logger.info('auto-downloading k6 v%s from %s', version, url)
+            try:
+                archive_bytes = (
+                    self._downloader(url)
+                    if self._downloader is not None
+                    else _download_bytes(url)
+                )
+                binary_bytes = _extract_k6_binary(
+                    archive_bytes, archive_ext=archive_ext, exe_name=exe_name
+                )
+            except Exception as exc:
+                raise EnvironmentBuildFailed(
+                    f'failed to auto-download k6 v{version} from {url}: {exc}. '
+                    'You can install k6 manually, set STSD_K6_BIN, or configure '
+                    'a mirror via STSD_K6_DOWNLOAD_BASE_URL.'
+                ) from exc
+
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = target.with_name(f'.{target.name}.{os.getpid()}.tmp')
+            try:
+                tmp_path.write_bytes(binary_bytes)
+                if not sys.platform.startswith('win'):
+                    tmp_path.chmod(tmp_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                tmp_path.replace(target)
+            finally:
+                if tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
+            logger.info('cached k6 binary at %s', target)
+            return target
 
 
 def _read_summary(
@@ -366,3 +466,64 @@ def _binding_env(bindings: Mapping[str, str]) -> dict[str, str]:
             raise ValueError(f'invalid binding name {name!r}')
         environment[f'STSD_{key}'] = str(value)
     return environment
+
+
+def _normalize_release_version(raw: str | None) -> str:
+    cleaned = (raw or '').strip().lstrip('vV')
+    if not cleaned or cleaned in ('*', 'latest'):
+        return _DEFAULT_DOWNLOAD_VERSION
+    match = re.match(r'^(\d+)\.(\d+)(?:\.(\d+))?', cleaned)
+    if not match:
+        return _DEFAULT_DOWNLOAD_VERSION
+    major, minor, patch = match.groups()
+    return f'{major}.{minor}.{patch or "0"}'
+
+
+def _detect_host_target() -> tuple[str, str, str, str]:
+    if sys.platform.startswith('win'):
+        os_name, archive_ext, exe_name = 'windows', 'zip', 'k6.exe'
+    elif sys.platform == 'darwin':
+        os_name, archive_ext, exe_name = 'macos', 'zip', 'k6'
+    elif sys.platform.startswith('linux'):
+        os_name, archive_ext, exe_name = 'linux', 'tar.gz', 'k6'
+    else:
+        raise RuntimeError(f'unsupported OS for k6 auto-download: {sys.platform}')
+
+    machine = std_platform.machine().lower()
+    if machine in ('amd64', 'x86_64', 'x64'):
+        arch_name = 'amd64'
+    elif machine in ('arm64', 'aarch64'):
+        arch_name = 'arm64'
+    else:
+        raise RuntimeError(f'unsupported CPU architecture for k6 auto-download: {machine}')
+
+    return os_name, arch_name, archive_ext, exe_name
+
+
+def _download_bytes(url: str) -> bytes:
+    timeout = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
+    with httpx.Client(follow_redirects=True, timeout=timeout) as client:
+        response = client.get(url)
+        response.raise_for_status()
+        return response.content
+
+
+def _extract_k6_binary(
+    archive_bytes: bytes, *, archive_ext: str, exe_name: str
+) -> bytes:
+    target_lower = exe_name.lower()
+    if archive_ext == 'zip':
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
+            for info in zf.infolist():
+                if not info.is_dir() and Path(info.filename).name.lower() == target_lower:
+                    return zf.read(info)
+    elif archive_ext == 'tar.gz':
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode='r:gz') as tf:
+            for member in tf.getmembers():
+                if member.isfile() and Path(member.name).name.lower() == target_lower:
+                    extracted = tf.extractfile(member)
+                    if extracted is not None:
+                        return extracted.read()
+    else:
+        raise RuntimeError(f'unsupported k6 archive format: {archive_ext}')
+    raise RuntimeError(f'k6 executable {exe_name!r} not found in downloaded archive')

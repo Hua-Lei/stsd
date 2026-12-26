@@ -402,23 +402,95 @@
 .backend-revision-history {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
-.backend-revision-history > button {
+.backend-revision-entry {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  text-align: left;
-  border: 1px solid #d8dfeb;
-  border-radius: 10px;
-  background: #f7f9fd;
-  color: var(--text-body);
+  gap: 4px;
 }
-.backend-revision-history > button > span {
+.backend-revision-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  padding: 13px 15px;
+  text-align: left;
+  border: 1px solid #dce4f1;
+  border-radius: 12px;
+  background: #f5f8fd;
+  color: var(--text-body);
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.backend-revision-card:hover:not(:disabled) {
+  border-color: #b7cae9;
+  background: #eff4fc;
+  box-shadow: 0 4px 14px rgba(34, 60, 104, 0.08);
+}
+.backend-revision-card.is-current {
+  border-color: #9cb7e8;
+  background: #eaf0ff;
+}
+.backend-revision-card-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.backend-revision-card-title > strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.backend-revision-current-pill {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #c3d4f5;
+}
+.backend-revision-card-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.backend-revision-version-chip {
+  padding: 0 6px;
+  height: 18px;
+  line-height: 16px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #dce4f1;
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 500;
+}
+.backend-revision-card-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.backend-revision-entry-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-right: 4px;
 }
 .backend-library-detail-body > .ant-collapse {
   margin-bottom: 16px;

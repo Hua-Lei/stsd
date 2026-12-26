@@ -1044,47 +1044,55 @@ export default function BackendCaseDetails({
           />
         ) : (
           <div className="backend-revision-history">
-            {history.data.map((item) => (
-              <div
-                key={item.revision_ver}
-                style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
-              >
-                <button
-                  disabled={busy}
-                  onClick={() => showRevision(item.revision_ver)}
-                >
-                  <strong>
-                    r{item.revision_ver} · {item.name}
-                  </strong>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-                    {item.proj_ver} <RevisionBadge status={item.status} />
-                    <SourceBadge
-                      source={item.provenance?.source}
-                      model={item.provenance?.model}
-                      promptVersion={item.provenance?.prompt_version}
-                      compact
-                    />
-                    <RequirementIdTags
-                      requirementIds={item.requirements?.map((ref) => ref.req_id)}
-                      category={item.spec?.category}
-                    />
-                  </span>
-                  <span>{item.description || item.spec?.expected || '暂无描述'}</span>
-                </button>
-                {item.revision_ver !== version && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -2 }}>
-                    <Button
-                      type="link"
-                      size="small"
-                      icon={<DiffOutlined aria-hidden="true" />}
-                      onClick={() => void openRevisionCompare(item)}
-                    >
-                      与 r{version} 对比
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ))}
+            {history.data.map((item) => {
+              const isCurrent = item.revision_ver === version
+              return (
+                <div key={item.revision_ver} className="backend-revision-entry">
+                  <button
+                    type="button"
+                    className={`backend-revision-card ${isCurrent ? 'is-current' : ''}`}
+                    disabled={busy}
+                    onClick={() => showRevision(item.revision_ver)}
+                  >
+                    <div className="backend-revision-card-title">
+                      <strong>
+                        r{item.revision_ver} · {item.name}
+                      </strong>
+                      {isCurrent && <span className="backend-revision-current-pill">当前</span>}
+                    </div>
+                    <div className="backend-revision-card-meta">
+                      <span className="backend-revision-version-chip">{item.proj_ver}</span>
+                      <RevisionBadge status={item.status} />
+                      <SourceBadge
+                        source={item.provenance?.source}
+                        model={item.provenance?.model}
+                        promptVersion={item.provenance?.prompt_version}
+                        compact
+                      />
+                      <RequirementIdTags
+                        requirementIds={item.requirements?.map((ref) => ref.req_id)}
+                        category={item.spec?.category}
+                      />
+                    </div>
+                    <p className="backend-revision-card-desc">
+                      {item.description || item.spec?.expected || '暂无描述'}
+                    </p>
+                  </button>
+                  {!isCurrent && (
+                    <div className="backend-revision-entry-actions">
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<DiffOutlined aria-hidden="true" />}
+                        onClick={() => void openRevisionCompare(item)}
+                      >
+                        与 r{version} 对比
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </Drawer>

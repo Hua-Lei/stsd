@@ -4,7 +4,6 @@ import {
   App,
   Button,
   Checkbox,
-  Divider,
   Form,
   Input,
   Modal,
@@ -315,37 +314,41 @@ export default function EnvironmentManager({
               {load.data.environments.length === 0 && (
                 <Alert type="info" showIcon title="当前项目还没有环境配置" />
               )}
-              {load.data.environments.map((env, index) => {
+              {load.data.environments.map((env) => {
                 const isDefault = env.id === load.data.default_env_id
                 const hooks = configuredHooks(env.hooks)
                 const authRoles = Object.entries(env.auth_profiles ?? {})
                 return (
                   <Fragment key={env.id}>
-                    {index > 0 && <Divider style={{ margin: '12px 0' }} />}
-                    <div className="env-manager-item">
+                    <div className={`env-manager-item ${isDefault ? 'is-default' : ''}`}>
                       <div className="env-manager-main">
-                        <strong>{env.name || env.id}</strong>
-                        <code>{env.id}</code>
-                        {isDefault && <Tag color="blue">默认</Tag>}
-                        {env.target_version && <Tag>{env.target_version}</Tag>}
-                        {!env.allow_trial && <Tag color="orange">禁止试跑</Tag>}
-                        <div className="muted">
-                          地址：{env.base_url || '—'}
-                          {' · '}变量 {Object.keys(env.variables).length} 个
+                        <div className="env-manager-title-row">
+                          <strong>{env.name || env.id}</strong>
+                          <code className="env-manager-id">{env.id}</code>
+                          {isDefault && <Tag color="blue">默认</Tag>}
+                          {env.target_version && <Tag>{env.target_version}</Tag>}
+                          {!env.allow_trial && <Tag color="orange">禁止试跑</Tag>}
+                        </div>
+                        <div className="env-manager-meta">
+                          <span>地址：{env.base_url || '—'}</span>
+                          <span className="env-manager-dot">·</span>
+                          <span>变量 {Object.keys(env.variables).length} 个</span>
                         </div>
                         {hooks.length > 0 && (
-                          <div className="muted env-manager-hooks">
-                            钩子：
-                            {hooks.map((hook) => (
-                              <div key={hook.label}>
-                                {hook.label} {hook.method} {hook.url || '—'}
-                              </div>
-                            ))}
+                          <div className="env-manager-hooks">
+                            <span className="env-manager-sub-label">钩子</span>
+                            <div className="env-manager-hook-list">
+                              {hooks.map((hook) => (
+                                <div key={hook.label}>
+                                  <code>{hook.method}</code> {hook.label} · {hook.url || '—'}
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                         {authRoles.length > 0 && (
-                          <div className="muted env-manager-auth">
-                            鉴权角色：
+                          <div className="env-manager-auth">
+                            <span className="env-manager-sub-label">鉴权角色</span>
                             {authRoles.map(([role, profile]) => (
                               <Tag key={role} color="purple">
                                 {role} ({profile.kind})
@@ -354,7 +357,7 @@ export default function EnvironmentManager({
                           </div>
                         )}
                       </div>
-                      <Space>
+                      <Space className="env-manager-actions" size={6} wrap>
                         <Button
                           size="small"
                           icon={<EditOutlined aria-hidden="true" />}

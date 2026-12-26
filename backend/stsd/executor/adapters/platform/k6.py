@@ -409,7 +409,9 @@ def _metric_values(
 
 def _threshold_passed(outcome: object) -> bool:
     if isinstance(outcome, bool):
-        return outcome
+        # k6 --summary-export 输出的布尔值语义为「是否越界失败」：
+        # False 表示通过，True 表示阈值被突破。
+        return not outcome
     if isinstance(outcome, Mapping):
         if 'ok' in outcome:
             return bool(outcome['ok'])

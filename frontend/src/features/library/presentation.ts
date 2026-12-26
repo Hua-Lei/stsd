@@ -1,5 +1,5 @@
 import { getImplementationFiles, getLatestTestPointRevision } from './api'
-import { getRun, listRuns, listTasks } from '../task/api'
+import { getRun, listProjectRuns } from '../task/api'
 import type { RequestOptions } from '../../api/http'
 import type { RevisionTrialResult, TestPointTreeNode } from './types'
 
@@ -45,16 +45,19 @@ async function readLimited<T, R>(items: T[], read: (item: T) => Promise<R>) {
   return results
 }
 
-/** 每个任务的清单在锁定后不变，取其最新结果即可汇总用例的最近任务结果。 */
+/** 一次读取项目执行摘要，按任务去重只拉取每个任务最新一次执行的明细。 */
 export async function loadCaseRunRecords(projectId: string, options: RequestOptions) {
-  const tasks = (await listTasks(projectId, options)).filter(
-    (task) => task.project_id === projectId,
-  )
-  const reads = await readLimited(tasks, async (task) => {
-    const [latest] = await listRuns(task.task_id, 1, options)
-    if (!latest) return null
-    const run = await getRun(latest.run_id, options)
-    if (run.task_id !== task.task_id) throw new Error('执行结果与任务不一致')
+  const summaries = await listProjectRuns(projectId, 200, options)
+  const latestByTask = new Map<string, string>()
+  for (const summary of summaries) {
+    if (!latestByTask.has(summary.task_id)) {
+      latestByTask.set(summary.task_id, summary.run_id)
+    }
+  }
+  const latestEntries = [...latestByTask.entries()]
+  const reads = await readLimited(latestEntries, async ([taskId, runId]) => {
+    const run = await getRun(runId, options)
+    if (run.task_id !== taskId) throw new Error('执行结果与任务不一致')
     return run
   })
   const records: Record<string, CaseRunRecord> = {}

@@ -29,6 +29,7 @@ from stsd.library import (
     AuditAndFreeze,
     CreateSection,
     DeleteNode,
+    GetFullLibraryTree,
     GetImplementationFiles,
     GetSectionTree,
     GetTestPointDetail,
@@ -128,6 +129,21 @@ def get_section_tree(
     return context.library.get_section_tree(
         GetSectionTree(project_id=project_id, section_id=section_id)
     )
+
+
+@router.get('/projects/{project_id}/library/tree/full')
+def get_full_library_tree(
+    project_id: str,
+    context: ContextDep,
+    actor: ProjectMemberDep,
+) -> list[dict[str, Any]]:
+    '''一次返回项目完整目录与测试点树，避免前端逐目录串行请求。'''
+    return [
+        asdict(node)
+        for node in context.library.get_full_library_tree(
+            GetFullLibraryTree(project_id=project_id)
+        )
+    ]
 
 
 @router.post(

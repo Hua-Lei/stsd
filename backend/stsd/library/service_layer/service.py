@@ -27,6 +27,7 @@ from stsd.library.command import (
     AuditAndFreeze,
     CreateSection,
     DeleteNode,
+    GetFullLibraryTree,
     GetImplementationFiles,
     GetNodeProject,
     GetSectionTree,
@@ -61,6 +62,8 @@ from stsd.library.domain.model import (
 from stsd.library.ports import ProjectVersionLookup
 from stsd.library.service_layer.unit_of_work import AbstractUnitOfWork
 from stsd.library.service_layer.views import (
+    FullSectionTreeNode,
+    FullTreeNode,
     SectionTreeNode,
     TestPointDetail,
     TestPointTreeNode,
@@ -321,6 +324,44 @@ def get_section_tree(uow: AbstractUnitOfWork,
                 if testpoint_node is not None:
                     nodes.append(testpoint_node)
         return nodes
+
+
+def get_full_library_tree(
+    uow: AbstractUnitOfWork, command: GetFullLibraryTree
+) -> list[FullTreeNode]:
+    '''一次查询项目全部未删除节点并在内存中组装完整嵌套树，避免逐目录 N+1。'''
+    project_id = _require_text(command.project_id, 'project_id')
+
+    with uow:
+        all_nodes = uow.library.list_project_nodes(project_id)
+        by_parent: dict[str | None, list[LibNode]] = {}
+        for node in all_nodes:
+            if node.is_deleted:
+                continue
+            by_parent.setdefault(node.parent_id, []).append(node)
+
+        def build(parent_id: str | None) -> list[FullTreeNode]:
+            result: list[FullTreeNode] = []
+            for node in by_parent.get(parent_id, ()):
+                if isinstance(node, Section):
+                    result.append(
+                        FullSectionTreeNode(
+                            node_type='section',
+                            node_id=node.node_id,
+                            project_id=node.project_id,
+                            parent_id=node.parent_id,
+                            name=node.name,
+                            created_at=node.created_at,
+                            children=tuple(build(node.node_id)),
+                        )
+                    )
+                else:
+                    tp = _testpoint_node(node)
+                    if tp is not None:
+                        result.append(tp)
+            return result
+
+        return build(None)
 
 
 def get_testpoint_detail(uow: AbstractUnitOfWork,

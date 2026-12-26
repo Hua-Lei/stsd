@@ -368,6 +368,30 @@ class K6PlatformTests(unittest.TestCase):
             platform.prepare(sandbox, impl)
             self.assertEqual(len(downloads), 1)
 
+    def test_boolean_summary_export_thresholds(self) -> None:
+        # k6 --summary-export 中 bool 值为 True 表示越界失败、False 表示通过
+        data = {
+            'metrics': {
+                'http_req_failed': {
+                    'values': {'rate': 0.0, 'passes': 0, 'fails': 100},
+                    'thresholds': {'rate<0.02': False},
+                },
+                'http_req_duration{name:runs-list}': {
+                    'values': {'p(95)': 1300.97, 'avg': 367.2},
+                    'thresholds': {'p(95)<1000': True},
+                },
+            }
+        }
+        checks, perf = parse_k6_summary(data)
+        by_name = {c.name: c.status for c in checks}
+        self.assertEqual(by_name['threshold:http_req_failed [rate<0.02]'], 'passed')
+        self.assertEqual(
+            by_name['threshold:http_req_duration{name:runs-list} [p(95)<1000]'],
+            'failed',
+        )
+        self.assertEqual(perf.thresholds_total, 2)
+        self.assertEqual(perf.thresholds_failed, 1)
+
 
 class ResultsPerfMetricsTests(unittest.TestCase):
     def test_persist_and_compare_perf_metrics(self) -> None:

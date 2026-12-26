@@ -38,28 +38,18 @@ export function getSectionTree(
   )
 }
 
-// 从项目根开始逐层读取，为每个目录附上完整的 children。
-export async function getFullLibraryTree(
+// 一次请求读取项目完整目录与测试点树，避免逐目录串行 N+1。
+export function getFullLibraryTree(
   projectId: string,
   options: RequestOptions = {},
 ): Promise<FullLibraryTreeNode[]> {
-  async function readSection(sectionId: string | null): Promise<FullLibraryTreeNode[]> {
-    const nodes = await getSectionTree(projectId, sectionId, options)
-    const tree: FullLibraryTreeNode[] = []
-
-    for (const node of nodes) {
-      if (node.node_type === 'section') {
-        const children = await readSection(node.node_id)
-        tree.push({ ...node, children })
-      } else {
-        tree.push(node)
-      }
-    }
-
-    return tree
-  }
-
-  return readSection(null)
+  return request<FullLibraryTreeNode[]>(
+    `/projects/${encodeURIComponent(projectId)}/library/tree/full`,
+    {
+      ...options,
+      method: 'GET',
+    },
+  )
 }
 
 export function getLatestTestPointRevision(

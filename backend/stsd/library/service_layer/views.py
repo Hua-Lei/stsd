@@ -52,6 +52,20 @@ TreeNode = SectionTreeNode | TestPointTreeNode
 
 
 @dataclass(frozen=True)
+class FullSectionTreeNode:
+    node_type: Literal['section']
+    node_id: str
+    project_id: str
+    parent_id: str | None
+    name: str
+    created_at: datetime
+    children: tuple[FullTreeNode, ...] = ()
+
+
+FullTreeNode = FullSectionTreeNode | TestPointTreeNode
+
+
+@dataclass(frozen=True)
 class TestPointDetail:
     testpoint_id: str
     project_id: str

@@ -197,7 +197,8 @@ export default function BackendLibraryPage({
   const [runIncomplete, setRunIncomplete] = useState(false)
   const [runningIds, setRunningIds] = useState<string[]>([])
   const [paths, setPaths] = useState<Record<string, string[]>>({})
-  const [pathRead, setPathRead] = useState({ loading: true, incomplete: false })
+  const [pathRead, setPathRead] = useState({ loading: false, incomplete: false })
+  const [pathsLoadedFor, setPathsLoadedFor] = useState<LibrarySnapshot | null>(null)
   const [taskSelection, setTaskSelection] = useState<TestPointTreeNode[] | null>(null)
   const [revisionTarget, setRevisionTarget] = useState<TestPointTreeNode | null>(null)
   const [trialRequest, setTrialRequest] = useState<{ id: string; sequence: number } | null>(null)
@@ -219,19 +220,22 @@ export default function BackendLibraryPage({
     return () => controller.abort()
   }, [projectId, reload])
 
+  const hasSearchQuery = query.trim().length > 0
   useEffect(() => {
-    if (library.status !== 'ready') return
+    if (library.status !== 'ready' || !hasSearchQuery || pathsLoadedFor === library.data) return
     const controller = new AbortController()
+    setPathRead({ loading: true, incomplete: false })
     loadCasePaths(
       flatten(library.data.tree).filter((node) => node.node_type === 'testpoint'),
       { signal: controller.signal },
     ).then((result) => {
       if (controller.signal.aborted) return
       setPaths(result.paths)
+      setPathsLoadedFor(library.data)
       setPathRead({ loading: false, incomplete: result.incomplete })
     })
     return () => controller.abort()
-  }, [library])
+  }, [library, hasSearchQuery, pathsLoadedFor])
 
   const caseRunRecord = useCallback(
     (id: string) => newerRecord(taskRuns[id], trialRecords[id]),
@@ -551,13 +555,15 @@ export default function BackendLibraryPage({
   function refresh() {
     setLibrary({ status: 'loading' })
     setRunRead('loading')
-    setPathRead({ loading: true, incomplete: false })
+    setPathsLoadedFor(null)
+    setPathRead({ loading: false, incomplete: false })
     setReload((value) => value + 1)
   }
 
   async function refreshAfterRevisionWrite() {
     try {
-      setPathRead({ loading: true, incomplete: false })
+      setPathsLoadedFor(null)
+      setPathRead({ loading: false, incomplete: false })
       const tree = await getFullLibraryTree(projectId)
       setLibrary((current) =>
         current.status === 'ready' ? { status: 'ready', data: { ...current.data, tree } } : current,

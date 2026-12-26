@@ -1,6 +1,14 @@
 import type { LocalTask } from '../../types/library'
 import type { DemoRun, RunItem } from '../../types/platform'
-import { getLatestExecution, getRun, getTask, listRuns, listTasks, startTask } from './api'
+import {
+  getLatestExecution,
+  getRun,
+  getTask,
+  listProjectRuns,
+  listRuns,
+  listTasks,
+  startTask,
+} from './api'
 import type { ExecutionStatus, RunSummary, RunView, TaskSummary, TaskView } from './types'
 
 /**
@@ -33,6 +41,17 @@ function toLocalTask(summary: TaskSummary, detail: TaskView): LocalTask {
       json: {},
     })),
   }
+}
+
+/** 一次请求读取项目下全部任务的执行摘要；避免按任务逐个请求 N+1。 */
+export async function loadProjectRunsByProject(
+  projectId: string,
+  limit = 200,
+): Promise<DemoRun[]> {
+  const list = await listProjectRuns(projectId, limit)
+  return list
+    .map((summary) => toDemoRunSummary(summary))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 /** 读取项目下所有任务的执行摘要；任一读取失败都会抛出。 */

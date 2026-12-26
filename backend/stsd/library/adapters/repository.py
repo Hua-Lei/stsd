@@ -54,7 +54,7 @@ class SqlAlchemyLibraryRepository:
             select(LibNode)
             .where(
                 lib_nodes.c.project_id == project_id,
-                lib_nodes.c.deleted_at.is_(None),
+                lib_nodes.c.is_deleted.is_(False),
             )
             .order_by(lib_nodes.c.created_at, lib_nodes.c.node_id)
         )

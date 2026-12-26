@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, App, Button, Form, Input, Modal, Select } from 'antd'
+import { randomId } from '../utils/browser'
 import type { CaseAction, LibraryData, LibrarySetter, TestPoint } from '../types/library'
 import CaseTree from '../components/CaseTree'
 import CaseDetails from '../components/CaseDetails'
@@ -221,7 +222,7 @@ export default function LibraryPage({
       }))
       void message.success('用例信息已更新')
     } else if (dialog.kind === 'folder') {
-      const id = crypto.randomUUID()
+      const id = randomId()
       onChange((current) => ({
         ...current,
         tree: insertNode(current.tree, fields.parent, {

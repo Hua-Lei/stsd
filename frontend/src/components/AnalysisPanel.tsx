@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { copyText } from '../utils/browser'
 import {
   Alert,
   App,
@@ -538,9 +539,8 @@ export default function AnalysisPanel({
       '',
       `## 证据\n${report.evidence.map((item) => `- ${item.label || item.kind}${item.note ? `：${item.note}` : ''}`).join('\n') || '（无）'}`,
     ]
-    void navigator.clipboard.writeText(lines.join('\n')).then(
-      () => message.success('缺陷报告已复制'),
-      () => message.error('复制失败，请手动选择内容'),
+    void copyText(lines.join('\n')).then((ok) =>
+      ok ? message.success('缺陷报告已复制') : message.error('复制失败，请手动选择内容'),
     )
   }
 

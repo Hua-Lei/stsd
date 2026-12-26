@@ -1,5 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { App, Button, Dropdown, Empty, Spin, Tooltip } from 'antd'
+import { copyText } from '../utils/browser'
 import {
   AlignLeftOutlined,
   CheckOutlined,
@@ -74,10 +75,10 @@ export default function CaseDetails({ point, onSave, onAction, onUpdate }: Props
     })
   }
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    const ok = await copyText(value)
+    if (ok) {
       void message.success('JSON 已复制')
-    } catch {
+    } else {
       void message.warning('浏览器不允许剪贴板访问，可在编辑器中全选复制。')
     }
   }

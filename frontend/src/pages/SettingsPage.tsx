@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { randomId } from '../utils/browser'
 import {
   Alert,
   App,
@@ -287,7 +288,7 @@ export default function SettingsPage({
                     disabled={!(name ?? current?.name)?.trim() || !(text ?? current?.text)?.trim()}
                     onClick={() => {
                       const value = {
-                        id: prompt || crypto.randomUUID(),
+                        id: prompt || randomId(),
                         name: (name ?? current?.name ?? '').trim(),
                         text: (text ?? current?.text ?? '').trim(),
                       }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { copyText } from '../utils/browser'
 import {
   Alert,
   App,
@@ -294,10 +295,11 @@ export default function AIPage({
             size="small"
             icon={<CopyOutlined aria-hidden="true" />}
             onClick={() => {
-              void navigator.clipboard
-                .writeText(entry.content)
-                .then(() => message.success('已复制回复'))
-                .catch(() => message.error('浏览器不允许复制，请手动选择文本'))
+              void copyText(entry.content).then((ok) =>
+                ok
+                  ? message.success('已复制回复')
+                  : message.error('浏览器不允许复制，请手动选择文本'),
+              )
             }}
           >
             复制

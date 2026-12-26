@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { Alert, App, Button, Form, Input, Modal, Select, Tooltip } from 'antd'
+import { copyText } from '../utils/browser'
 import {
   CopyOutlined,
   FileTextOutlined,
@@ -53,10 +54,10 @@ export default function PytestImplementationEditor({
   const content = draft.files[active] ?? ''
   const configurationSummary = `Python ${draft.requirements.python_version || '未设置'} · 入口 ${draft.runtime_spec.main_file} · ${draft.requirements.pip.filter((item) => item.trim()).length} 项依赖`
   async function copyCode() {
-    try {
-      await navigator.clipboard.writeText(content)
+    const ok = await copyText(content)
+    if (ok) {
       void message.success('代码已复制')
-    } catch {
+    } else {
       void message.error('复制失败，请在编辑器中全选复制。')
     }
   }

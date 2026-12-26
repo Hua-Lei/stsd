@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { randomId } from '../utils/browser'
 import {
   Alert,
   App,
@@ -910,7 +911,7 @@ export default function ProjectPage({
                                   ? [
                                       ...version.requirements,
                                       {
-                                        id: crypto.randomUUID(),
+                                        id: randomId(),
                                         name: requirementsName?.trim() || `需求文档 ${version.id}`,
                                         text: requirementText,
                                       },
@@ -1117,7 +1118,7 @@ export default function ProjectPage({
             const nextRequirements = requirements?.trim()
               ? [
                   {
-                    id: crypto.randomUUID(),
+                    id: randomId(),
                     name: requirementsName?.trim() || `需求文档 ${nextName}`,
                     text: requirements.trim(),
                   },

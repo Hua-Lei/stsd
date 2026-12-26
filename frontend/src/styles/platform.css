@@ -1185,6 +1185,50 @@
   max-height: 240px;
   overflow: auto;
 }
+.analysis-markdown {
+  max-height: 300px;
+  overflow: auto;
+  padding: 2px 2px 2px 0;
+  font-size: 13px;
+  line-height: 1.72;
+  color: var(--text-body);
+}
+.analysis-markdown > :first-child {
+  margin-top: 0;
+}
+.analysis-markdown > :last-child {
+  margin-bottom: 0;
+}
+.analysis-markdown p {
+  margin: 0 0 8px;
+}
+.analysis-markdown strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.analysis-markdown ul,
+.analysis-markdown ol {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+}
+.analysis-markdown li {
+  margin: 3px 0;
+}
+.analysis-markdown code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(49, 95, 196, 0.08);
+  color: #223b6b;
+  font-size: 12px;
+}
+.analysis-markdown blockquote {
+  margin: 6px 0 10px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: #eaf0ff;
+  color: var(--text-strong);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .tasks-split,
@@ -2063,17 +2107,157 @@
   border: 0;
   border-top: 1px solid #e2e8f3;
 }
+.run-report-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.run-report-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f5f8fd;
+  border: 1px solid #dce4f1;
+}
+.run-report-kpi-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.run-report-kpi strong {
+  font-size: 19px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
+}
+.run-report-kpi.is-ok {
+  background: rgba(24, 115, 79, 0.06);
+  border-color: rgba(24, 115, 79, 0.2);
+}
+.run-report-kpi.is-ok strong {
+  color: var(--state-passed);
+}
+.run-report-kpi.is-bad {
+  background: rgba(179, 62, 80, 0.06);
+  border-color: rgba(179, 62, 80, 0.22);
+}
+.run-report-kpi.is-bad strong {
+  color: var(--state-failed);
+}
 .run-report-meta {
   margin-bottom: 10px;
   font-size: 12px;
+  color: var(--text-muted);
 }
 .run-report .ant-alert {
   margin-bottom: 12px;
 }
 .run-report-body {
-  max-height: 60vh;
-  padding-right: 4px;
+  max-height: 66vh;
+  padding: 18px 22px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e4eaf4;
   overflow: auto;
+}
+.run-report-markdown {
+  font-size: 13.5px;
+  line-height: 1.78;
+  color: var(--text-body);
+}
+.run-report-markdown > :first-child {
+  margin-top: 0;
+}
+.run-report-markdown h1 {
+  margin: 0 0 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e4eaf4;
+  font-size: 18px;
+  line-height: 1.35;
+  color: var(--text-strong);
+}
+.run-report-markdown h2 {
+  margin: 22px 0 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--text-strong);
+}
+.run-report-markdown h3 {
+  margin: 16px 0 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.run-report-markdown p {
+  margin: 0 0 10px;
+}
+.run-report-markdown strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.run-report-markdown blockquote {
+  margin: 12px 0 16px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  background: #eaf0ff;
+  color: var(--text-strong);
+}
+.run-report-markdown blockquote p {
+  margin: 0;
+}
+.run-report-markdown ul,
+.run-report-markdown ol {
+  margin: 6px 0 12px;
+  padding-left: 20px;
+}
+.run-report-markdown li {
+  margin: 4px 0;
+}
+.run-report-markdown code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f0f4fb;
+  color: #223b6b;
+  font-size: 12px;
+}
+.run-report-markdown table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 12px 0 16px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.run-report-markdown th,
+.run-report-markdown td {
+  padding: 8px 10px;
+  border: 1px solid #dce4f1;
+  text-align: left;
+  vertical-align: top;
+}
+.run-report-markdown th {
+  background: #eaf0ff;
+  color: var(--text-strong);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.run-report-markdown tbody tr:nth-child(even) {
+  background: #f8faff;
+}
+@media (max-width: 640px) {
+  .run-report-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .run-report-body {
+    padding: 14px;
+  }
 }
 .ai-message-markdown {
   font-size: 13px;

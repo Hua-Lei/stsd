@@ -1919,16 +1919,30 @@ export default function TasksPage({
         title="AI 分析报告"
         open={reportOpen}
         onCancel={() => setReportOpen(false)}
-        width={760}
+        width={980}
+        style={{ top: 28, maxWidth: 'calc(100vw - 32px)' }}
         destroyOnHidden
         footer={
-          <Space>
+          <Space wrap>
             <Button
               icon={<ReloadOutlined aria-hidden="true" />}
               loading={reportBusy}
               onClick={() => void regenerateReport()}
             >
               重新生成
+            </Button>
+            <Button
+              icon={<CopyOutlined aria-hidden="true" />}
+              disabled={!report}
+              onClick={() => {
+                if (!report) return
+                void navigator.clipboard.writeText(report.content).then(
+                  () => message.success('报告 Markdown 已复制'),
+                  () => message.error('复制失败，请手动选择复制'),
+                )
+              }}
+            >
+              复制 Markdown
             </Button>
             <Button
               icon={<DownloadOutlined aria-hidden="true" />}
@@ -1947,6 +1961,34 @@ export default function TasksPage({
       >
         {report && (
           <div className="run-report">
+            {run && (
+              <div className="run-report-kpis">
+                <div className="run-report-kpi">
+                  <span className="run-report-kpi-label">总用例</span>
+                  <strong>{run.counts.total}</strong>
+                </div>
+                <div className="run-report-kpi is-ok">
+                  <span className="run-report-kpi-label">通过</span>
+                  <strong>{run.counts.passed}</strong>
+                </div>
+                <div className={`run-report-kpi ${run.counts.failed > 0 ? 'is-bad' : ''}`}>
+                  <span className="run-report-kpi-label">失败</span>
+                  <strong>{run.counts.failed}</strong>
+                </div>
+                <div className={`run-report-kpi ${run.counts.error > 0 ? 'is-bad' : ''}`}>
+                  <span className="run-report-kpi-label">错误</span>
+                  <strong>{run.counts.error}</strong>
+                </div>
+                <div className="run-report-kpi">
+                  <span className="run-report-kpi-label">通过率</span>
+                  <strong>
+                    {run.counts.total > 0
+                      ? `${((run.counts.passed / run.counts.total) * 100).toFixed(1)}%`
+                      : '—'}
+                  </strong>
+                </div>
+              </div>
+            )}
             <div className="run-report-meta muted">
               生成于 {report.generated_at || '—'} · 操作者 {report.generated_by}
             </div>
@@ -1959,7 +2001,7 @@ export default function TasksPage({
               />
             )}
             <div className="run-report-body">
-              <MarkdownText text={report.content} />
+              <MarkdownText text={report.content} className="run-report-markdown" />
             </div>
           </div>
         )}

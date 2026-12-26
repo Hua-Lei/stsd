@@ -27,6 +27,7 @@ import type { DemoRun, RunItem } from '../types/platform'
 import type { HttpTraceView } from '../features/task/types'
 import { getRevisionTraces, listRuns } from '../features/task/api'
 import { getTestPointRevision } from '../features/library/api'
+import MarkdownText from './MarkdownText'
 import {
   addAnalysisVerification,
   assistAnalysis,
@@ -687,7 +688,7 @@ export default function AnalysisPanel({
                     </Tag>
                   ) : null}
                 </div>
-                <pre className="analysis-pre">{modelAnalysis}</pre>
+                <MarkdownText text={modelAnalysis} className="analysis-markdown" />
               </div>
             ) : null}
 

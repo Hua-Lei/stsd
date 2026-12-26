@@ -53,6 +53,7 @@ import {
 import { addTaskItems, createTask, getRevisionTraces, getRun } from '../features/task/api'
 import { toDemoRun } from '../features/task/sync'
 import { listProjectEnvironments, type ProjectEnvironmentView } from '../features/access/api'
+import { PerfMetricsPanel } from '../components/PerfMetricsPanel'
 import {
   generateRunReport,
   getRunReport,
@@ -1575,6 +1576,9 @@ export default function TasksPage({
                                 },
                               ]}
                             />
+                            {item.perfMetrics && (
+                              <PerfMetricsPanel metrics={item.perfMetrics} />
+                            )}
                             <div className="result-evidence">
                               <div className="section-title">
                                 <h3>子检查项</h3>

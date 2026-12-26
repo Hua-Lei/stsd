@@ -21,6 +21,7 @@ import type {
 } from '../features/task/types'
 import { compareRuns, getRevisionTraces } from '../features/task/api'
 import { addAnalysisVerification, listAnalyses } from '../features/analysis/api'
+import { PerfDiffPanel } from './PerfMetricsPanel'
 
 const changeLabels: Record<RunChangeKind, string> = {
   fixed: '已修复',
@@ -352,6 +353,7 @@ export default function RunCompareModal({
                     : undefined
                   return (
                     <div className="run-compare-evidence">
+                      {item.perf_diff && <PerfDiffPanel diff={item.perf_diff} />}
                       <div className="section-title">
                         <h4>Checks 断言对照</h4>
                       </div>

@@ -654,6 +654,7 @@ def _build_event(
                 http_traces=outcome.http_traces,
                 outcome_kind=outcome.outcome_kind,
                 outcome_reason=outcome.outcome_reason,
+                perf_metrics=outcome.perf_metrics,
             )
             for outcome in outcomes
         ),

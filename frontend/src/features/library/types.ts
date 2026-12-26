@@ -107,7 +107,9 @@ export interface UpdateDraftRevisionInput {
   ai_baseline?: RevisionBaseline | null
 }
 
-export interface ImplementationDraft {
+export type ImplementationKind = 'pytest' | 'k6'
+
+export interface PytestImplementationDraft {
   kind: 'pytest'
   requirements: { python_version: string; pip: string[] }
   runtime_spec: { main_file: string }
@@ -115,9 +117,28 @@ export interface ImplementationDraft {
   files: Record<string, string>
 }
 
-export interface TestImplementation extends Omit<ImplementationDraft, 'files'> {
-  source: { files: { path: string; content_hash: string }[] }
+export interface K6ImplementationDraft {
+  kind: 'k6'
+  requirements: { k6_version: string }
+  runtime_spec: {
+    main_file: string
+    vus?: number | null
+    duration?: string | null
+    iterations?: number | null
+  }
+  inputs: string[]
+  files: Record<string, string>
 }
+
+export type ImplementationDraft = PytestImplementationDraft | K6ImplementationDraft
+
+export type TestImplementation =
+  | (Omit<PytestImplementationDraft, 'files'> & {
+      source: { files: { path: string; content_hash: string }[] }
+    })
+  | (Omit<K6ImplementationDraft, 'files'> & {
+      source: { files: { path: string; content_hash: string }[] }
+    })
 
 export interface SaveImplementationInput {
   implementation: TestImplementation
@@ -139,6 +160,28 @@ export interface RevisionTrialResult {
     | 'execution_error'
     | 'not_run'
   outcome_reason?: string
+  perf_metrics?: {
+    tool: string
+    requests_total: number
+    rps: number
+    error_rate: number
+    failed_requests: number
+    avg_ms: number
+    min_ms: number
+    med_ms: number
+    p90_ms: number
+    p95_ms: number
+    p99_ms: number
+    max_ms: number
+    vus_max: number
+    iterations: number
+    data_received_bytes: number
+    data_sent_bytes: number
+    checks_passed: number
+    checks_failed: number
+    thresholds_total: number
+    thresholds_failed: number
+  } | null
 }
 
 export type FullLibraryTreeNode =

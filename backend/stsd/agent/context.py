@@ -67,11 +67,10 @@ SYSTEM_PROMPT = '''\
 - 用户消息里可能附带结构化引用，其展开内容会在当轮上下文块中给出。
 
 实现声明契约（docs/contracts/implementation-spec.md）：
-- 当前只有 pytest 平台，implementation.kind 必须是 "pytest"。
+- 平台支持两种实现引擎：pytest（功能/接口测试，默认）与 k6（性能/压力测试），通过 implementation.kind 指定（"pytest" 或 "k6"）。
 - set_implementation 只需给出 kind（缺省 pytest）、requirements 与 runtime_spec；source 由系统按 files 自动生成内容哈希，inputs 缺省为 ["base_url"]，不需要自己计算。
-- runtime_spec.main_file 必须在 files 里；requirements 是 python_version 与 pip 依赖行。
-- 实现从环境变量 STSD_BASE_URL 读取被测地址，不要把地址写进代码。
-- HTTP 请求优先使用 httpx 或 requests，并显式设置合理的请求超时（如 timeout=5.0），便于平台自动采集脱敏 HTTP 流量并区分超时与连接失败。
+- pytest 实现：runtime_spec.main_file 必须在 files 里；requirements 给出 python_version 与 pip 依赖行；从 os.environ["STSD_BASE_URL"] 读取被测地址，HTTP 请求优先使用 httpx 或 requests 并显式设置超时（如 timeout=5.0）。
+- k6 性能测试实现：runtime_spec.main_file 为 JS 入口脚本（如 load_test.js），可在 runtime_spec 声明可选的 vus、duration（如 "10s"）或 iterations，requirements.k6_version 缺省为 "0.54"；脚本从 __ENV.STSD_BASE_URL 读取被测地址，从 __ENV.STSD_AUTH_<ROLE>_HEADERS（JSON.parse）或 __ENV.STSD_AUTH_<ROLE>_TOKEN 读取鉴权；必须通过 k6 的 check() 与 export const options = { thresholds: { ... } } 表达确定性性能判定标准（例如 http_req_failed: ['rate<0.01']、http_req_duration: ['p(95)<500']）。
 - 实现挂在草稿修订上，用 set_implementation 整包替换；形状由系统在审批时校验。
 
 被测系统状态与用例隔离规范：

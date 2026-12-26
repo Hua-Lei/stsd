@@ -19,9 +19,15 @@ from typing import Any, ClassVar, Self
 
 PYTEST_KIND = 'pytest'
 PYTEST_BASE_URL = 'base_url'
+K6_KIND = 'k6'
+K6_BASE_URL = 'base_url'
+K6_DEFAULT_VERSION = '0.54'
 
 _HASH_RE = re.compile(r'^sha256:[0-9a-f]{64}$')
 _PYTHON_VERSION_RE = re.compile(r'^\d+\.\d+(?:\.\d+)?$')
+_K6_VERSION_RE = re.compile(r'^(?:\d+\.\d+(?:\.\d+)?|latest|\*)$')
+_K6_DURATION_PART_RE = re.compile(r'(\d+)(ms|s|m|h)')
+_K6_DURATION_RE = re.compile(r'^(?:\d+(?:ms|s|m|h))+$')
 _INPUT_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_]*$')
 
 
@@ -303,6 +309,152 @@ class PytestImplementation(Implementation):
             main_file=main_file,
             inputs=tuple(raw.get('inputs', (PYTEST_BASE_URL,))),
             pip=tuple(platform.get('pip', ())),
+        )
+
+
+def _validate_k6_version(value: object) -> str:
+    if not isinstance(value, str) or not _K6_VERSION_RE.fullmatch(
+        value.strip()
+    ):
+        raise InvalidImplementation(
+            'k6_version must look like "0.54", "latest" or "*"'
+        )
+    return value.strip()
+
+
+def _validate_optional_positive_int(value: object, field: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise InvalidImplementation(f'{field} must be a positive integer')
+    return value
+
+
+def parse_k6_duration_seconds(value: str) -> float:
+    '''把 k6 时长字符串（如 "10s"、"1m30s"、"500ms"）换算成秒。'''
+
+    cleaned = value.strip()
+    if not _K6_DURATION_RE.fullmatch(cleaned):
+        raise InvalidImplementation(
+            f'invalid k6 duration {value!r}; expected forms like "10s" or "1m30s"'
+        )
+    total = 0.0
+    for amount_text, unit in _K6_DURATION_PART_RE.findall(cleaned):
+        amount = int(amount_text)
+        if unit == 'ms':
+            total += amount / 1000.0
+        elif unit == 's':
+            total += amount
+        elif unit == 'm':
+            total += amount * 60.0
+        elif unit == 'h':
+            total += amount * 3600.0
+    if total <= 0:
+        raise InvalidImplementation('duration must be greater than zero')
+    return total
+
+
+def _validate_optional_k6_duration(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidImplementation(
+            'duration must be a non-empty k6 duration string (e.g. "10s")'
+        )
+    cleaned = value.strip()
+    parse_k6_duration_seconds(cleaned)
+    return cleaned
+
+
+@dataclass(frozen=True)
+class K6Implementation(Implementation):
+    '''k6 性能测试平台的实现声明。
+
+    ``main_file`` 为 k6 JS 入口脚本；``vus``、``duration`` 与 ``iterations``
+    为可选的运行时覆盖参数，省略时使用脚本内 ``export const options``。
+    '''
+
+    kind: ClassVar[str] = K6_KIND
+    source: Package
+    main_file: str
+    inputs: tuple[str, ...] = (K6_BASE_URL,)
+    k6_version: str = K6_DEFAULT_VERSION
+    vus: int | None = None
+    duration: str | None = None
+    iterations: int | None = None
+
+    def __post_init__(self) -> None:
+        self._validate_common()
+        object.__setattr__(
+            self, 'k6_version', _validate_k6_version(self.k6_version)
+        )
+        _validate_path(self.main_file, 'main_file')
+        if self.main_file not in self.source.paths():
+            raise InvalidImplementation(
+                'main_file must be one of the source files'
+            )
+        object.__setattr__(
+            self, 'vus', _validate_optional_positive_int(self.vus, 'vus')
+        )
+        object.__setattr__(
+            self, 'duration', _validate_optional_k6_duration(self.duration)
+        )
+        object.__setattr__(
+            self,
+            'iterations',
+            _validate_optional_positive_int(self.iterations, 'iterations'),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        runtime_spec: dict[str, Any] = {'main_file': self.main_file}
+        if self.vus is not None:
+            runtime_spec['vus'] = self.vus
+        if self.duration is not None:
+            runtime_spec['duration'] = self.duration
+        if self.iterations is not None:
+            runtime_spec['iterations'] = self.iterations
+        return {
+            'kind': self.kind,
+            'source': self.source.to_dict(),
+            'requirements': {'k6_version': self.k6_version},
+            'runtime_spec': runtime_spec,
+            'inputs': list(self.inputs),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
+        raw = _as_mapping(data, 'implementation')
+        if 'source' not in raw:
+            raise InvalidImplementation('implementation is missing "source"')
+        source = Package.from_dict(raw['source'])
+
+        if 'spec' in raw:
+            platform = _as_mapping(raw['spec'], 'spec')
+        elif 'requirements' in raw or 'runtime_spec' in raw:
+            requirements = _as_mapping(
+                raw.get('requirements', {}), 'requirements'
+            )
+            runtime_spec = _as_mapping(
+                raw.get('runtime_spec', {}), 'runtime_spec'
+            )
+            platform = {**requirements, **runtime_spec}
+        else:
+            platform = raw
+        try:
+            main_file = platform['main_file']
+        except KeyError as exc:
+            raise InvalidImplementation(
+                f'implementation is missing {exc.args[0]!r}'
+            ) from exc
+
+        return cls(
+            source=source,
+            main_file=main_file,
+            inputs=tuple(raw.get('inputs', (K6_BASE_URL,))),
+            k6_version=platform.get('k6_version', K6_DEFAULT_VERSION),
+            vus=platform.get('vus'),
+            duration=platform.get('duration'),
+            iterations=platform.get('iterations'),
         )
 
 

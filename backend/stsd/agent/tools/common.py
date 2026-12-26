@@ -156,29 +156,36 @@ def _implementation_schema() -> dict[str, Any]:
     return {
         'type': 'object',
         'description': (
-            '实现声明：requirements 给出 python_version 与 pip，'
-            'runtime_spec.main_file 必须是 files 里的路径；'
+            '实现声明：支持 pytest（功能/接口测试）与 k6（性能/压力测试）。'
+            'pytest 需在 requirements 提供 python_version（及可选 pip）；'
+            'k6 可在 requirements 提供 k6_version，并在 runtime_spec 提供可选 '
+            'vus、duration、iterations。runtime_spec.main_file 必须是 files 里的路径；'
             'source 可选，不传时由 files 生成。'
         ),
         'properties': {
-            'kind': {'type': 'string', 'enum': ['pytest']},
+            'kind': {'type': 'string', 'enum': ['pytest', 'k6']},
             'requirements': {
                 'type': 'object',
                 'properties': {
                     'python_version': {'type': 'string'},
                     'pip': {'type': 'array', 'items': {'type': 'string'}},
+                    'k6_version': {'type': 'string'},
                 },
-                'required': ['python_version'],
             },
             'runtime_spec': {
                 'type': 'object',
-                'properties': {'main_file': {'type': 'string'}},
+                'properties': {
+                    'main_file': {'type': 'string'},
+                    'vus': {'type': 'integer', 'minimum': 1},
+                    'duration': {'type': 'string'},
+                    'iterations': {'type': 'integer', 'minimum': 1},
+                },
                 'required': ['main_file'],
             },
             'inputs': {'type': 'array', 'items': {'type': 'string'}},
             'source': {'type': 'object'},
         },
-        'required': ['requirements', 'runtime_spec'],
+        'required': ['runtime_spec'],
     }
 
 

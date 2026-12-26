@@ -100,6 +100,7 @@ export function toDemoRun(view: RunView): DemoRun {
         message: check.message,
       })),
       traceCount: result.trace_count ?? 0,
+      perfMetrics: result.perf_metrics ?? null,
     })),
   }
 }

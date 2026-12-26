@@ -16,6 +16,7 @@ from enum import StrEnum
 from stsd.shared.execution import (
     OUTCOME_KINDS,
     CheckResult,
+    PerformanceMetrics,
     classify_revision_outcome,
     summarize_outcome_reason,
 )
@@ -46,6 +47,7 @@ class RevisionResultRecord:
     trace_count: int = 0
     outcome_kind: str = ""
     outcome_reason: str = ""
+    perf_metrics: PerformanceMetrics | None = None
 
     @property
     def key(self) -> tuple[str, int]:
@@ -65,6 +67,7 @@ class RevisionResultRecord:
         trace_count: int = 0,
         outcome_kind: str = "",
         outcome_reason: str = "",
+        perf_metrics: PerformanceMetrics | None = None,
     ) -> RevisionResultRecord:
         if not isinstance(position, int) or position < 0:
             raise InvalidEvent("result position must be a non-negative integer")
@@ -125,6 +128,12 @@ class RevisionResultRecord:
                 checks=tuple(checks),
             )
         )
+        if perf_metrics is not None and not isinstance(
+            perf_metrics, PerformanceMetrics
+        ):
+            raise InvalidEvent(
+                "perf_metrics must be a PerformanceMetrics object or None"
+            )
         return cls(
             position=position,
             testpoint_id=testpoint_id,
@@ -137,6 +146,7 @@ class RevisionResultRecord:
             trace_count=trace_count,
             outcome_kind=resolved_outcome,
             outcome_reason=resolved_reason,
+            perf_metrics=perf_metrics,
         )
 
 

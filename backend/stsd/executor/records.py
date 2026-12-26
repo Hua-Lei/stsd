@@ -16,6 +16,7 @@ from stsd.shared.execution import (
     CheckResult,
     HttpTrace,
     OutcomeKind,
+    PerformanceMetrics,
     classify_revision_outcome,
     summarize_outcome_reason,
 )
@@ -110,6 +111,7 @@ class PlatformResult:
     output: str = ''
     checks: tuple[CheckResult, ...] = ()
     http_traces: tuple[HttpTrace, ...] = ()
+    perf_metrics: PerformanceMetrics | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,7 @@ class RevisionOutcome:
     http_traces: tuple[HttpTrace, ...] = ()
     outcome_kind: OutcomeKind | None = None
     outcome_reason: str = ''
+    perf_metrics: PerformanceMetrics | None = None
 
     def __post_init__(self) -> None:
         resolved_kind = self.outcome_kind

@@ -86,6 +86,10 @@ class ExecutionSettings(BaseSettings):
     runtime: str = 'local'
     docker_image: str = 'python'
     docker_network: str | None = None
+    k6_bin: str = 'k6'
+    k6_docker_image: str = 'grafana/k6'
+    k6_max_vus: int = 100
+    k6_max_duration_seconds: float = 120.0
 
 
 class LLMSettings(BaseSettings):

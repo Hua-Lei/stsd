@@ -11,9 +11,12 @@ services:
       STSD_FILE_ROOT: "/data/files"
       STSD_WORK_ROOT: "/data/exec"
       STSD_LLM_CONFIG_PATH: "/data/llm.json"
-      # 如需改用 Docker 沙箱执行测试，取消下面两行注释并挂载 docker.sock
+      STSD_K6_MAX_VUS: "100"
+      STSD_K6_MAX_DURATION_SECONDS: "120"
+      # 如需改用 Docker 沙箱执行测试，取消下面三行注释并挂载 docker.sock
       # STSD_RUNTIME: "docker"
-      # STSD_DOCKER_IMAGE: "python:3.14-slim"
+      # STSD_DOCKER_IMAGE: "python"
+      # STSD_K6_DOCKER_IMAGE: "grafana/k6"
     volumes:
       - ./data:/data
       # - /var/run/docker.sock:/var/run/docker.sock

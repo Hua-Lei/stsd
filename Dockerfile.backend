@@ -1,12 +1,13 @@
 FROM python:3.14-slim
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=grafana/k6:0.54.0 /usr/bin/k6 /usr/local/bin/k6
 
 WORKDIR /app
 # 先拷贝依赖清单，利用 Docker 缓存加速后续构建
 COPY pyproject.toml uv.lock README.md ./
 COPY backend ./backend
 
-# 保留 pytest 以便 STSD_RUNTIME=local 可直接运行测试
+# 保留 pytest 与 k6 以便 STSD_RUNTIME=local 可直接运行功能与性能测试
 RUN uv sync --frozen
 
 ENV STSD_API_HOST=0.0.0.0 \

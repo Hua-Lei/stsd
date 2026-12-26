@@ -505,12 +505,87 @@ class HttpTrace:
 
 
 @dataclass(frozen=True)
+class PerformanceMetrics:
+    """性能测试聚合指标快照（例如 k6 summary-export）。"""
+
+    tool: str = 'k6'
+    requests_total: int = 0
+    rps: float = 0.0
+    error_rate: float = 0.0
+    failed_requests: int = 0
+    avg_ms: float = 0.0
+    min_ms: float = 0.0
+    med_ms: float = 0.0
+    p90_ms: float = 0.0
+    p95_ms: float = 0.0
+    p99_ms: float = 0.0
+    max_ms: float = 0.0
+    vus_max: int = 0
+    iterations: int = 0
+    data_received_bytes: int = 0
+    data_sent_bytes: int = 0
+    checks_passed: int = 0
+    checks_failed: int = 0
+    thresholds_total: int = 0
+    thresholds_failed: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'tool': self.tool,
+            'requests_total': self.requests_total,
+            'rps': self.rps,
+            'error_rate': self.error_rate,
+            'failed_requests': self.failed_requests,
+            'avg_ms': self.avg_ms,
+            'min_ms': self.min_ms,
+            'med_ms': self.med_ms,
+            'p90_ms': self.p90_ms,
+            'p95_ms': self.p95_ms,
+            'p99_ms': self.p99_ms,
+            'max_ms': self.max_ms,
+            'vus_max': self.vus_max,
+            'iterations': self.iterations,
+            'data_received_bytes': self.data_received_bytes,
+            'data_sent_bytes': self.data_sent_bytes,
+            'checks_passed': self.checks_passed,
+            'checks_failed': self.checks_failed,
+            'thresholds_total': self.thresholds_total,
+            'thresholds_failed': self.thresholds_failed,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> PerformanceMetrics:
+        return cls(
+            tool=str(data.get('tool', 'k6')),
+            requests_total=int(data.get('requests_total', 0)),
+            rps=float(data.get('rps', 0.0)),
+            error_rate=float(data.get('error_rate', 0.0)),
+            failed_requests=int(data.get('failed_requests', 0)),
+            avg_ms=float(data.get('avg_ms', 0.0)),
+            min_ms=float(data.get('min_ms', 0.0)),
+            med_ms=float(data.get('med_ms', 0.0)),
+            p90_ms=float(data.get('p90_ms', 0.0)),
+            p95_ms=float(data.get('p95_ms', 0.0)),
+            p99_ms=float(data.get('p99_ms', 0.0)),
+            max_ms=float(data.get('max_ms', 0.0)),
+            vus_max=int(data.get('vus_max', 0)),
+            iterations=int(data.get('iterations', 0)),
+            data_received_bytes=int(data.get('data_received_bytes', 0)),
+            data_sent_bytes=int(data.get('data_sent_bytes', 0)),
+            checks_passed=int(data.get('checks_passed', 0)),
+            checks_failed=int(data.get('checks_failed', 0)),
+            thresholds_total=int(data.get('thresholds_total', 0)),
+            thresholds_failed=int(data.get('thresholds_failed', 0)),
+        )
+
+
+@dataclass(frozen=True)
 class RevisionResult:
     """一次任务里某条修订的结果。
 
     ``output`` 是平台进程的原始输出，``not_run`` 时是没跑起来的原因。
-    执行器不解析它，结果系统原样保存和展示；``checks`` 与 ``http_traces``
-    是平台适配器按需交付的结构化留证，没有平台提供它们时为空。
+    执行器不解析它，结果系统原样保存和展示；``checks``、``http_traces``
+    与 ``perf_metrics`` 是平台适配器按需交付的结构化留证。
     """
 
     testpoint_id: str
@@ -522,6 +597,7 @@ class RevisionResult:
     http_traces: tuple[HttpTrace, ...] = ()
     outcome_kind: OutcomeKind | None = None
     outcome_reason: str = ''
+    perf_metrics: PerformanceMetrics | None = None
 
     def __post_init__(self) -> None:
         resolved_kind = self.outcome_kind
@@ -557,10 +633,16 @@ class RevisionResult:
             'http_traces': [trace.to_dict() for trace in self.http_traces],
             'outcome_kind': self.outcome_kind,
             'outcome_reason': self.outcome_reason,
+            'perf_metrics': (
+                self.perf_metrics.to_dict()
+                if self.perf_metrics is not None
+                else None
+            ),
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> RevisionResult:
+        raw_perf = data.get('perf_metrics')
         return cls(
             testpoint_id=data['testpoint_id'],
             revision_ver=data['revision_ver'],
@@ -577,4 +659,9 @@ class RevisionResult:
             ),
             outcome_kind=data.get('outcome_kind'),
             outcome_reason=data.get('outcome_reason', ''),
+            perf_metrics=(
+                PerformanceMetrics.from_dict(raw_perf)
+                if isinstance(raw_perf, Mapping)
+                else None
+            ),
         )

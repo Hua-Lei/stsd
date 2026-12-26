@@ -33,7 +33,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import registry, relationship
 
-from stsd.shared.execution import CheckResult, HttpTrace
+from stsd.shared.execution import CheckResult, HttpTrace, PerformanceMetrics
 
 from ...orm_common import UTCDateTime, enum_values
 from ..domain.model import ResultStatus, RevisionResultRecord, RunRecord
@@ -84,6 +84,30 @@ class TracesJSON(TypeDecorator):
         return tuple(
             HttpTrace.from_dict(item) for item in json.loads(value)
         )
+
+
+class PerfMetricsJSON(TypeDecorator):
+    """把性能测试聚合指标序列化成 TEXT；未提供时为 NULL。"""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return json.dumps(
+            value.to_dict(),
+            ensure_ascii=False,
+            separators=(',', ':'),
+        )
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        parsed = json.loads(value)
+        if not isinstance(parsed, dict):
+            return None
+        return PerformanceMetrics.from_dict(parsed)
 
 
 runs = Table(
@@ -167,6 +191,12 @@ run_results = Table(
         default="",
         server_default=text("''"),
     ),
+    Column(
+        "perf_metrics_json",
+        PerfMetricsJSON,
+        nullable=True,
+        default=None,
+    ),
     PrimaryKeyConstraint(
         "run_id", "testpoint_id", "revision_ver", name="pk_run_results"
     ),
@@ -211,6 +241,7 @@ def start_mappers() -> None:
         properties={
             "checks": run_results.c.checks_json,
             "trace_count": run_results.c.trace_count,
+            "perf_metrics": run_results.c.perf_metrics_json,
         },
     )
     mapper_registry.map_imperatively(
@@ -284,6 +315,10 @@ def upgrade_schema(engine: Engine) -> None:
         statements.append(
             "ALTER TABLE run_results ADD COLUMN outcome_reason TEXT NOT NULL "
             "DEFAULT ''"
+        )
+    if 'perf_metrics_json' not in result_columns:
+        statements.append(
+            'ALTER TABLE run_results ADD COLUMN perf_metrics_json TEXT'
         )
     if not statements:
         return

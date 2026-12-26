@@ -16,11 +16,13 @@ import {
   AimOutlined,
   CheckCircleOutlined,
   DeleteOutlined,
+  DownOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
   SettingOutlined,
   StopOutlined,
+  UpOutlined,
 } from '@ant-design/icons'
 import {
   getProjectVersionCoverage,
@@ -171,6 +173,7 @@ export default function VersionScopePanel({
   const { message } = App.useApp()
   const [form] = Form.useForm<ScopeFormValues>()
   const [editOpen, setEditOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [coverageReload, setCoverageReload] = useState(0)
@@ -294,6 +297,19 @@ export default function VersionScopePanel({
           </h2>
         </div>
         <div className="version-scope-head-actions">
+          {(scope.in_scope.length > 0 || scope.exclusions.length > 0) && (
+            <Button
+              size="small"
+              icon={
+                detailsOpen ? <UpOutlined aria-hidden="true" /> : <DownOutlined aria-hidden="true" />
+              }
+              onClick={() => setDetailsOpen((open) => !open)}
+            >
+              {detailsOpen
+                ? '收起范围明细'
+                : `展开范围明细（${scope.in_scope.length} 纳入 · ${scope.exclusions.length} 排除）`}
+            </Button>
+          )}
           {backend && (
             <Button
               size="small"
@@ -406,73 +422,75 @@ export default function VersionScopePanel({
 
       {scope.summary && <p className="version-scope-summary">{scope.summary}</p>}
 
-      <div className="version-scope-grid">
-        <div className="version-scope-box">
-          <h3>
-            纳入本轮范围
-            <Tag variant="filled">{scope.in_scope.length} 项</Tag>
-          </h3>
-          {scope.in_scope.length ? (
-            <ul className="version-scope-list">
-              {scope.in_scope.map((item) => {
-                const cov =
-                  item.kind === 'requirement'
-                    ? coverageByReq.get(item.ref.trim().toUpperCase())
-                    : undefined
-                return (
-                  <li key={`${item.kind}:${item.ref}`} className="version-scope-item">
-                    <div className="version-scope-item-main">
-                      <Tag color={KIND_COLORS[item.kind]}>{KIND_LABELS[item.kind]}</Tag>
-                      <code>{item.ref}</code>
-                      {item.title && <span className="version-scope-item-title">{item.title}</span>}
-                      {cov &&
-                        (cov.covered ? (
-                          <Tooltip
-                            title={`已由 ${cov.frozen_cases
-                              .map((c) => `${c.name}(r${c.revision_ver})`)
-                              .join('、')} 覆盖`}
-                          >
-                            <Tag color="success" icon={<CheckCircleOutlined aria-hidden="true" />}>
-                              已覆盖（{cov.frozen_cases.length}）
-                            </Tag>
-                          </Tooltip>
-                        ) : (
-                          <Tag color="warning">未覆盖</Tag>
-                        ))}
-                    </div>
-                    {item.note && <p className="version-scope-item-note">{item.note}</p>}
-                  </li>
-                )
-              })}
-            </ul>
-          ) : (
-            <p className="muted">尚未登记纳入范围条目，点击右上角「编辑范围与排除项」添加。</p>
-          )}
-        </div>
+      {detailsOpen && (scope.in_scope.length > 0 || scope.exclusions.length > 0) && (
+        <div className="version-scope-grid">
+          <div className="version-scope-box">
+            <h3>
+              纳入本轮范围
+              <Tag variant="filled">{scope.in_scope.length} 项</Tag>
+            </h3>
+            {scope.in_scope.length ? (
+              <ul className="version-scope-list">
+                {scope.in_scope.map((item) => {
+                  const cov =
+                    item.kind === 'requirement'
+                      ? coverageByReq.get(item.ref.trim().toUpperCase())
+                      : undefined
+                  return (
+                    <li key={`${item.kind}:${item.ref}`} className="version-scope-item">
+                      <div className="version-scope-item-main">
+                        <Tag color={KIND_COLORS[item.kind]}>{KIND_LABELS[item.kind]}</Tag>
+                        <code>{item.ref}</code>
+                        {item.title && <span className="version-scope-item-title">{item.title}</span>}
+                        {cov &&
+                          (cov.covered ? (
+                            <Tooltip
+                              title={`已由 ${cov.frozen_cases
+                                .map((c) => `${c.name}(r${c.revision_ver})`)
+                                .join('、')} 覆盖`}
+                            >
+                              <Tag color="success" icon={<CheckCircleOutlined aria-hidden="true" />}>
+                                已覆盖（{cov.frozen_cases.length}）
+                              </Tag>
+                            </Tooltip>
+                          ) : (
+                            <Tag color="warning">未覆盖</Tag>
+                          ))}
+                      </div>
+                      {item.note && <p className="version-scope-item-note">{item.note}</p>}
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : (
+              <p className="muted">尚未登记纳入范围条目。</p>
+            )}
+          </div>
 
-        <div className="version-scope-box">
-          <h3>
-            <StopOutlined aria-hidden="true" />
-            排除项与原因
-            <Tag variant="filled">{scope.exclusions.length} 项</Tag>
-          </h3>
-          {scope.exclusions.length ? (
-            <ul className="version-scope-list">
-              {scope.exclusions.map((excl) => (
-                <li key={excl.target} className="version-scope-item">
-                  <div className="version-scope-item-main">
-                    <Tag color="red">排除</Tag>
-                    <code>{excl.target}</code>
-                  </div>
-                  <p className="version-scope-item-note">{excl.reason || '未填写排除原因'}</p>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">暂无排除项。</p>
-          )}
+          <div className="version-scope-box">
+            <h3>
+              <StopOutlined aria-hidden="true" />
+              排除项与原因
+              <Tag variant="filled">{scope.exclusions.length} 项</Tag>
+            </h3>
+            {scope.exclusions.length ? (
+              <ul className="version-scope-list">
+                {scope.exclusions.map((excl) => (
+                  <li key={excl.target} className="version-scope-item">
+                    <div className="version-scope-item-main">
+                      <Tag color="red">排除</Tag>
+                      <code>{excl.target}</code>
+                    </div>
+                    <p className="version-scope-item-note">{excl.reason || '未填写排除原因'}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">暂无排除项。</p>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <Modal
         title={`编辑本轮测试范围与排除项（${version.id}）`}

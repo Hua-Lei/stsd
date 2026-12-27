@@ -148,6 +148,47 @@ export interface HttpTraceView {
   phase?: HttpPhase
 }
 
+export interface PerformanceMetricsView {
+  tool: string
+  requests_total: number
+  rps: number
+  error_rate: number
+  failed_requests: number
+  avg_ms: number
+  min_ms: number
+  med_ms: number
+  p90_ms: number
+  p95_ms: number
+  p99_ms: number
+  max_ms: number
+  vus_max: number
+  iterations: number
+  data_received_bytes: number
+  data_sent_bytes: number
+  checks_passed: number
+  checks_failed: number
+  thresholds_total: number
+  thresholds_failed: number
+}
+
+export interface PerfDiffView {
+  base_rps: number
+  target_rps: number
+  rps_delta_pct: number | null
+  base_avg_ms: number
+  target_avg_ms: number
+  avg_ms_delta_pct: number | null
+  base_p95_ms: number
+  target_p95_ms: number
+  p95_ms_delta_pct: number | null
+  base_p99_ms: number
+  target_p99_ms: number
+  p99_ms_delta_pct: number | null
+  base_error_rate: number
+  target_error_rate: number
+  error_rate_delta: number
+}
+
 export interface RevisionResultView {
   position: number
   testpoint_id: string
@@ -160,6 +201,7 @@ export interface RevisionResultView {
   trace_count?: number
   outcome_kind?: OutcomeKind
   outcome_reason?: string
+  perf_metrics?: PerformanceMetricsView | null
 }
 
 export interface RunView extends RunSummary {
@@ -192,6 +234,7 @@ export interface RunComparisonItemView {
   base: RevisionResultView | null
   target: RevisionResultView | null
   check_diffs: CheckDiffView[]
+  perf_diff?: PerfDiffView | null
 }
 
 export interface RunComparisonSummary {

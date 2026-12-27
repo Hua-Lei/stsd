@@ -53,7 +53,7 @@ import {
   setTaskEnvironment,
 } from './features/task/api'
 import {
-  loadProjectRuns,
+  loadProjectRunsByProject,
   loadProjectTasks,
   startTaskAndWait,
   toDemoRun,
@@ -271,33 +271,35 @@ export default function App() {
         item.id === taskProjectId ? { ...item, runs: [] } : item,
       ),
     }))
-    void (async () => {
-      try {
-        const tasks = await loadProjectTasks(taskProjectId)
+    void loadProjectTasks(taskProjectId).then(
+      (tasks) => {
         if (cancelled) return
         setLibrary((current) => ({ ...current, tasks }))
         setTaskLoad({ status: 'ready' })
-        try {
-          const runs = await loadProjectRuns(tasks.map((task) => task.id))
-          if (cancelled) return
-          setState((current) => ({
-            ...current,
-            projects: current.projects.map((item) =>
-              item.id === taskProjectId ? { ...item, runs } : item,
-            ),
-          }))
-        } catch (error) {
-          if (cancelled) return
-          setRunsError(error instanceof Error ? error.message : '执行记录加载失败')
-        }
-      } catch (error) {
+      },
+      (error: unknown) => {
         if (cancelled) return
         setTaskLoad({
           status: 'error',
           message: error instanceof Error ? error.message : '任务加载失败',
         })
-      }
-    })()
+      },
+    )
+    void loadProjectRunsByProject(taskProjectId).then(
+      (runs) => {
+        if (cancelled) return
+        setState((current) => ({
+          ...current,
+          projects: current.projects.map((item) =>
+            item.id === taskProjectId ? { ...item, runs } : item,
+          ),
+        }))
+      },
+      (error: unknown) => {
+        if (cancelled) return
+        setRunsError(error instanceof Error ? error.message : '执行记录加载失败')
+      },
+    )
     return () => {
       cancelled = true
     }

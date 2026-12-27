@@ -22,6 +22,10 @@ class LibraryRepository(Protocol):
         '''直接子节点，包含已删除的，按创建时间排序。'''
         ...
 
+    def list_project_nodes(self, project_id: str) -> list[LibNode]:
+        '''项目下全部未删除节点，按创建时间排序。'''
+        ...
+
     def save(self, *nodes: LibNode) -> None:
         '''保存节点并 flush，让唯一约束冲突在服务层可被捕获。'''
         ...
@@ -40,6 +44,17 @@ class SqlAlchemyLibraryRepository:
             .where(
                 lib_nodes.c.project_id == project_id,
                 lib_nodes.c.parent_id == parent_id,
+            )
+            .order_by(lib_nodes.c.created_at, lib_nodes.c.node_id)
+        )
+        return list(self._session.scalars(stmt))
+
+    def list_project_nodes(self, project_id: str) -> list[LibNode]:
+        stmt = (
+            select(LibNode)
+            .where(
+                lib_nodes.c.project_id == project_id,
+                lib_nodes.c.is_deleted.is_(False),
             )
             .order_by(lib_nodes.c.created_at, lib_nodes.c.node_id)
         )

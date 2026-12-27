@@ -180,6 +180,18 @@ export function listRuns(
   })
 }
 
+export function listProjectRuns(
+  projectId: string,
+  limit = 200,
+  options: RequestOptions = {},
+): Promise<RunSummary[]> {
+  const query = new URLSearchParams({ project_id: projectId, limit: String(limit) })
+  return request<RunSummary[]>(`/results/runs?${query}`, {
+    ...options,
+    method: 'GET',
+  })
+}
+
 export function getRun(runId: string, options: RequestOptions = {}): Promise<RunView> {
   return request<RunView>(`/results/runs/${encodeURIComponent(runId)}`, {
     ...options,

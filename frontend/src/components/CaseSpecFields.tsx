@@ -205,25 +205,10 @@ export function CaseSpecCard({
 
   return (
     <section
-      className="case-spec-card"
+      className={`case-spec-card ${compact ? 'is-compact' : ''}`}
       aria-label="用例结构化要素与需求关联"
-      style={{
-        marginBottom: 12,
-        padding: compact ? '8px 10px' : '10px 12px',
-        borderRadius: 10,
-        border: '1px solid rgba(0, 0, 0, 0.08)',
-        background: 'rgba(255, 255, 255, 0.6)',
-      }}
     >
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 6,
-          marginBottom: hasSpec ? 8 : 0,
-        }}
-      >
+      <div className={`case-spec-tags ${hasSpec || reqs.some((ref) => ref.excerpt) ? 'has-body' : ''}`}>
         {spec?.category && (
           <Tag color={categoryColors[spec.category] ?? 'default'}>
             {categoryLabels[spec.category] ?? spec.category}
@@ -241,7 +226,7 @@ export function CaseSpecCard({
         ))}
       </div>
       {reqs.some((ref) => ref.excerpt) && (
-        <div style={{ marginBottom: 8, fontSize: 12, color: 'rgba(0,0,0,0.68)' }}>
+        <div className="case-spec-excerpts">
           {reqs
             .filter((ref) => ref.excerpt)
             .map((ref) => (
@@ -259,8 +244,8 @@ export function CaseSpecCard({
             column={1}
             bordered={false}
             styles={{
-              label: { width: 88, color: 'rgba(0,0,0,0.58)', padding: '2px 8px 2px 0' },
-              content: { padding: '2px 0', whiteSpace: 'pre-wrap' },
+              label: { width: 88, color: 'var(--text-secondary)', padding: '2px 8px 2px 0' },
+              content: { padding: '2px 0', whiteSpace: 'pre-wrap', color: 'var(--text-body)' },
             }}
           >
             {spec.preconditions && (

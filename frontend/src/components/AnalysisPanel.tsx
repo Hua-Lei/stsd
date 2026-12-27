@@ -28,6 +28,7 @@ import type { DemoRun, RunItem } from '../types/platform'
 import type { HttpTraceView } from '../features/task/types'
 import { getRevisionTraces, listRuns } from '../features/task/api'
 import { getTestPointRevision } from '../features/library/api'
+import MarkdownText from './MarkdownText'
 import {
   addAnalysisVerification,
   assistAnalysis,
@@ -635,16 +636,33 @@ export default function AnalysisPanel({
         ) : (
           <Form form={form} layout="vertical" disabled={confirmed}>
             {loadError ? <Alert type="error" showIcon title="读取研判失败" description={loadError} /> : null}
-            <Descriptions size="small" column={2} className="analysis-run-summary">
-              <Descriptions.Item label="运行">{run.id}</Descriptions.Item>
-              <Descriptions.Item label="任务">{run.taskName}</Descriptions.Item>
-              <Descriptions.Item label="测试点">
-                {item.name} <code>{item.id} · r{item.revision}</code>
-              </Descriptions.Item>
-              <Descriptions.Item label="执行结果">{item.status}</Descriptions.Item>
-              <Descriptions.Item label="项目版本">{run.projectVersion || '—'}</Descriptions.Item>
-              <Descriptions.Item label="执行目标">{run.targetBaseUrl || '—'}</Descriptions.Item>
-            </Descriptions>
+            <div className="analysis-run-summary">
+              <Descriptions size="small" column={2}>
+                <Descriptions.Item label="任务" span={2}>
+                  <strong>{run.taskName || run.taskId}</strong>
+                </Descriptions.Item>
+                <Descriptions.Item label="测试点" span={2}>
+                  <div className="analysis-testpoint-cell">
+                    <span>{item.name}</span>
+                    <code className="analysis-code-pill">
+                      {item.id} · r{item.revision}
+                    </code>
+                  </div>
+                </Descriptions.Item>
+                <Descriptions.Item label="运行">
+                  <code className="analysis-code-inline">{run.id}</code>
+                </Descriptions.Item>
+                <Descriptions.Item label="执行结果">
+                  <Tag color={item.status === 'failed' || item.status === 'error' ? 'error' : 'default'}>
+                    {item.status}
+                  </Tag>
+                </Descriptions.Item>
+                <Descriptions.Item label="项目版本">{run.projectVersion || '—'}</Descriptions.Item>
+                <Descriptions.Item label="执行目标">
+                  <span className="analysis-code-inline">{run.targetBaseUrl || '—'}</span>
+                </Descriptions.Item>
+              </Descriptions>
+            </div>
 
             <div className="analysis-assist">
               <Button
@@ -670,7 +688,7 @@ export default function AnalysisPanel({
                     </Tag>
                   ) : null}
                 </div>
-                <pre className="analysis-pre">{modelAnalysis}</pre>
+                <MarkdownText text={modelAnalysis} className="analysis-markdown" />
               </div>
             ) : null}
 

@@ -1,4 +1,9 @@
-import type { HttpOutcome, HttpPhase, OutcomeKind } from '../features/task/types'
+import type {
+  HttpOutcome,
+  HttpPhase,
+  OutcomeKind,
+  PerformanceMetricsView,
+} from '../features/task/types'
 import type { JsonObject, LibraryData } from './library'
 export type PageId =
   'welcome' | 'start' | 'auth' | 'help' | 'project' | 'library' | 'tasks' | 'ai' | 'settings'
@@ -71,6 +76,7 @@ export interface RunItem {
   traceCount?: number
   outcomeKind?: OutcomeKind
   outcomeReason?: string
+  perfMetrics?: PerformanceMetricsView | null
 }
 export interface RunCheck {
   name: string
@@ -101,7 +107,7 @@ export interface DemoRun {
   analysis?: string
 }
 
-export type { HttpOutcome, HttpPhase, OutcomeKind }
+export type { HttpOutcome, HttpPhase, OutcomeKind, PerformanceMetricsView }
 export interface ProjectWorkspace {
   id: string
   source: ProjectSource

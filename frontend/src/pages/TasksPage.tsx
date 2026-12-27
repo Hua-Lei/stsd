@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { copyText } from '../utils/browser'
 import {
   Alert,
   App,
@@ -53,6 +54,7 @@ import {
 import { addTaskItems, createTask, getRevisionTraces, getRun } from '../features/task/api'
 import { toDemoRun } from '../features/task/sync'
 import { listProjectEnvironments, type ProjectEnvironmentView } from '../features/access/api'
+import { PerfMetricsPanel } from '../components/PerfMetricsPanel'
 import {
   generateRunReport,
   getRunReport,
@@ -1575,6 +1577,9 @@ export default function TasksPage({
                                 },
                               ]}
                             />
+                            {item.perfMetrics && (
+                              <PerfMetricsPanel metrics={item.perfMetrics} />
+                            )}
                             <div className="result-evidence">
                               <div className="section-title">
                                 <h3>子检查项</h3>
@@ -1915,16 +1920,31 @@ export default function TasksPage({
         title="AI 分析报告"
         open={reportOpen}
         onCancel={() => setReportOpen(false)}
-        width={760}
+        width={980}
+        style={{ top: 28, maxWidth: 'calc(100vw - 32px)' }}
         destroyOnHidden
         footer={
-          <Space>
+          <Space wrap>
             <Button
               icon={<ReloadOutlined aria-hidden="true" />}
               loading={reportBusy}
               onClick={() => void regenerateReport()}
             >
               重新生成
+            </Button>
+            <Button
+              icon={<CopyOutlined aria-hidden="true" />}
+              disabled={!report}
+              onClick={() => {
+                if (!report) return
+                void copyText(report.content).then((ok) =>
+                  ok
+                    ? message.success('报告 Markdown 已复制')
+                    : message.error('复制失败，请手动选择复制'),
+                )
+              }}
+            >
+              复制 Markdown
             </Button>
             <Button
               icon={<DownloadOutlined aria-hidden="true" />}
@@ -1943,6 +1963,39 @@ export default function TasksPage({
       >
         {report && (
           <div className="run-report">
+            {run?.counts &&
+              (() => {
+                const total = run.counts.total ?? 0
+                const passed = run.counts.passed ?? 0
+                const failed = run.counts.failed ?? 0
+                const errorCount = run.counts.error ?? 0
+                return (
+                  <div className="run-report-kpis">
+                    <div className="run-report-kpi">
+                      <span className="run-report-kpi-label">总用例</span>
+                      <strong>{total}</strong>
+                    </div>
+                    <div className="run-report-kpi is-ok">
+                      <span className="run-report-kpi-label">通过</span>
+                      <strong>{passed}</strong>
+                    </div>
+                    <div className={`run-report-kpi ${failed > 0 ? 'is-bad' : ''}`}>
+                      <span className="run-report-kpi-label">失败</span>
+                      <strong>{failed}</strong>
+                    </div>
+                    <div className={`run-report-kpi ${errorCount > 0 ? 'is-bad' : ''}`}>
+                      <span className="run-report-kpi-label">错误</span>
+                      <strong>{errorCount}</strong>
+                    </div>
+                    <div className="run-report-kpi">
+                      <span className="run-report-kpi-label">通过率</span>
+                      <strong>
+                        {total > 0 ? `${((passed / total) * 100).toFixed(1)}%` : '—'}
+                      </strong>
+                    </div>
+                  </div>
+                )
+              })()}
             <div className="run-report-meta muted">
               生成于 {report.generated_at || '—'} · 操作者 {report.generated_by}
             </div>
@@ -1955,7 +2008,7 @@ export default function TasksPage({
               />
             )}
             <div className="run-report-body">
-              <MarkdownText text={report.content} />
+              <MarkdownText text={report.content} className="run-report-markdown" />
             </div>
           </div>
         )}

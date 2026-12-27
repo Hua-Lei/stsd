@@ -21,6 +21,7 @@ from stsd.library.command import (
     AuditAndFreeze,
     CreateSection,
     DeleteNode,
+    GetFullLibraryTree,
     GetImplementationFiles,
     GetNodeProject,
     GetSectionTree,
@@ -37,6 +38,7 @@ from stsd.library.service_layer.service import (
     audit_and_freeze,
     create_section,
     delete_node,
+    get_full_library_tree,
     get_implementation_files,
     get_node_project,
     get_section_tree,
@@ -52,6 +54,7 @@ from stsd.library.service_layer.unit_of_work import (
     SqlAlchemyUnitOfWork,
 )
 from stsd.library.service_layer.views import (
+    FullTreeNode,
     SectionTreeNode,
     TestPointDetail,
     TestPointTreeNode,
@@ -75,6 +78,7 @@ class LibraryApp:
     set_implementation: Callable[[SetImplementation], TestPointDetail]
     audit_and_freeze: Callable[[AuditAndFreeze], TestPointDetail]
     get_section_tree: Callable[[GetSectionTree], list[TreeNode]]
+    get_full_library_tree: Callable[[GetFullLibraryTree], list[FullTreeNode]]
     get_testpoint_detail: Callable[[GetTestPointDetail], TestPointDetail]
     get_testpoint_latest_revision: Callable[
         [GetTestPointLatestRevision], TestPointDetail
@@ -138,6 +142,7 @@ def build_library_app(
         set_implementation=bind(set_implementation),
         audit_and_freeze=bind(audit_and_freeze),
         get_section_tree=bind(get_section_tree),
+        get_full_library_tree=bind(get_full_library_tree),
         get_testpoint_detail=bind(get_testpoint_detail),
         get_testpoint_latest_revision=bind(get_testpoint_latest_revision),
         list_testpoint_revisions=bind(list_testpoint_revisions),

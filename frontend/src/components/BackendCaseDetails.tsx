@@ -37,17 +37,20 @@ import {
   updateDraftRevision,
 } from '../features/library/api'
 import {
+  createK6Draft,
   createPytestDraft,
   implementationText,
   isPytestDraftText,
   prepareImplementation,
 } from '../features/library/implementation'
 import type {
+  ImplementationKind,
   TestPointRevision,
   TestPointTreeNode,
   RevisionTrialResult,
   UpdateDraftRevisionInput,
 } from '../features/library/types'
+import { PerfMetricsPanel } from './PerfMetricsPanel'
 import { RevisionBadge } from './StatusMark'
 import {
   listProjectEnvironments,
@@ -353,9 +356,13 @@ export default function BackendCaseDetails({
     persistText(value)
   }
 
-  function addImplementation() {
+  function addImplementation(kind: ImplementationKind = 'pytest') {
     if (loaded.status !== 'ready' || readOnly || revision?.implementation) return
-    const value = JSON.stringify(createPytestDraft(), null, 2)
+    const value = JSON.stringify(
+      kind === 'k6' ? createK6Draft() : createPytestDraft(),
+      null,
+      2,
+    )
     setEditorOpen(true)
     setText(value)
     setActionError('')
@@ -401,7 +408,7 @@ export default function BackendCaseDetails({
       setLoaded({ status: 'ready', data: { revision: result, baseline: confirmed, files } })
       setText(confirmed)
       clearDraft()
-      void message.success('pytest 草稿已保存到后端并回读')
+      void message.success('实现草稿已保存到后端并回读')
       await onChanged()
     } catch (error: unknown) {
       setActionError(`${saved ? '后端已接受保存，但后续回读未完成：' : ''}${errorText(error)}`)
@@ -765,43 +772,23 @@ export default function BackendCaseDetails({
                       ]}
                     />
                     {editEntries.length > 0 && (
-                      <div
-                        style={{
-                          marginTop: 10,
-                          paddingTop: 8,
-                          borderTop: '1px solid #f0f0f0',
-                        }}
-                      >
-                        <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
+                      <div className="backend-edit-history">
+                        <div className="backend-edit-history-title">
                           人工修改记录（{editEntries.length} 次）
                         </div>
-                        <div
-                          style={{
-                            maxHeight: 160,
-                            overflow: 'auto',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 6,
-                            fontSize: 12,
-                          }}
-                        >
+                        <div className="backend-edit-history-list">
                           {editEntries.map((entry, idx) => (
                             <div
                               key={`${entry.edited_at}-${idx}`}
-                              style={{
-                                padding: '4px 8px',
-                                background: '#fafafa',
-                                borderRadius: 4,
-                                border: '1px solid #f0f0f0',
-                              }}
+                              className="backend-edit-entry"
                             >
-                              <div style={{ color: 'rgba(0,0,0,0.85)' }}>
+                              <div className="backend-edit-entry-meta">
                                 {resolveActorLabel(entry.actor_id)} ·{' '}
-                                <span style={{ color: 'rgba(0,0,0,0.45)' }}>
+                                <span className="backend-edit-entry-time">
                                   {new Date(entry.edited_at).toLocaleString('zh-CN')}
                                 </span>
                               </div>
-                              <div style={{ color: 'rgba(0,0,0,0.65)', marginTop: 2 }}>
+                              <div className="backend-edit-entry-fields">
                                 修改项：{entry.fields.map(formatEditField).join('、')}
                               </div>
                             </div>
@@ -994,9 +981,14 @@ export default function BackendCaseDetails({
           </Suspense>
         ) : (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此修订尚未保存测试实现">
-            <Button disabled={readOnly || busy} onClick={addImplementation}>
-              添加实现
-            </Button>
+            <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <Button disabled={readOnly || busy} onClick={() => addImplementation('pytest')}>
+                添加 pytest 实现
+              </Button>
+              <Button disabled={readOnly || busy} onClick={() => addImplementation('k6')}>
+                添加 k6 性能实现
+              </Button>
+            </div>
           </Empty>
         )}
         {trial && (
@@ -1024,6 +1016,7 @@ export default function BackendCaseDetails({
                 return `交互分类：${kindLabel}${reason} · 耗时 ${trial.duration_ms.toFixed(1)} ms`
               })()}
             />
+            {trial.perf_metrics && <PerfMetricsPanel metrics={trial.perf_metrics} />}
             <pre>{trial.output || '暂无输出'}</pre>
           </section>
         )}
@@ -1051,47 +1044,55 @@ export default function BackendCaseDetails({
           />
         ) : (
           <div className="backend-revision-history">
-            {history.data.map((item) => (
-              <div
-                key={item.revision_ver}
-                style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
-              >
-                <button
-                  disabled={busy}
-                  onClick={() => showRevision(item.revision_ver)}
-                >
-                  <strong>
-                    r{item.revision_ver} · {item.name}
-                  </strong>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-                    {item.proj_ver} <RevisionBadge status={item.status} />
-                    <SourceBadge
-                      source={item.provenance?.source}
-                      model={item.provenance?.model}
-                      promptVersion={item.provenance?.prompt_version}
-                      compact
-                    />
-                    <RequirementIdTags
-                      requirementIds={item.requirements?.map((ref) => ref.req_id)}
-                      category={item.spec?.category}
-                    />
-                  </span>
-                  <span>{item.description || item.spec?.expected || '暂无描述'}</span>
-                </button>
-                {item.revision_ver !== version && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -2 }}>
-                    <Button
-                      type="link"
-                      size="small"
-                      icon={<DiffOutlined aria-hidden="true" />}
-                      onClick={() => void openRevisionCompare(item)}
-                    >
-                      与 r{version} 对比
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ))}
+            {history.data.map((item) => {
+              const isCurrent = item.revision_ver === version
+              return (
+                <div key={item.revision_ver} className="backend-revision-entry">
+                  <button
+                    type="button"
+                    className={`backend-revision-card ${isCurrent ? 'is-current' : ''}`}
+                    disabled={busy}
+                    onClick={() => showRevision(item.revision_ver)}
+                  >
+                    <div className="backend-revision-card-title">
+                      <strong>
+                        r{item.revision_ver} · {item.name}
+                      </strong>
+                      {isCurrent && <span className="backend-revision-current-pill">当前</span>}
+                    </div>
+                    <div className="backend-revision-card-meta">
+                      <span className="backend-revision-version-chip">{item.proj_ver}</span>
+                      <RevisionBadge status={item.status} />
+                      <SourceBadge
+                        source={item.provenance?.source}
+                        model={item.provenance?.model}
+                        promptVersion={item.provenance?.prompt_version}
+                        compact
+                      />
+                      <RequirementIdTags
+                        requirementIds={item.requirements?.map((ref) => ref.req_id)}
+                        category={item.spec?.category}
+                      />
+                    </div>
+                    <p className="backend-revision-card-desc">
+                      {item.description || item.spec?.expected || '暂无描述'}
+                    </p>
+                  </button>
+                  {!isCurrent && (
+                    <div className="backend-revision-entry-actions">
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<DiffOutlined aria-hidden="true" />}
+                        onClick={() => void openRevisionCompare(item)}
+                      >
+                        与 r{version} 对比
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </Drawer>

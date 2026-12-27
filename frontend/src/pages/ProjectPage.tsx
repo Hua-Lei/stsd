@@ -10,9 +10,11 @@ import {
   Form,
   Input,
   Modal,
+  Popconfirm,
   Segmented,
   Select,
   Spin,
+  Tabs,
   Tag,
   Typography,
   Upload,
@@ -21,16 +23,15 @@ import {
   ApiOutlined,
   DeleteOutlined,
   DownOutlined,
-  EditOutlined,
   FileTextOutlined,
   PlusOutlined,
+  SaveOutlined,
   SearchOutlined,
   SettingOutlined,
   TeamOutlined,
   UpOutlined,
   UploadOutlined,
   UserAddOutlined,
-  UserDeleteOutlined,
 } from '@ant-design/icons'
 import DocumentReader from '../components/DocumentReader'
 import EnvironmentManager from '../components/EnvironmentManager'
@@ -145,16 +146,17 @@ export default function ProjectPage({
     [view, setView] = useState('接口列表'),
     [query, setQuery] = useState(''),
     [method, setMethod] = useState('全部方法'),
-    [edit, setEdit] = useState(false),
-    [envManagerOpen, setEnvManagerOpen] = useState(false),
+    [settingsTab, setSettingsTab] = useState<
+      'general' | 'environments' | 'members' | 'documents' | null
+    >(null),
     [newVersion, setNewVersion] = useState(false),
     [docBusy, setDocBusy] = useState(false),
     [deleteBusy, setDeleteBusy] = useState(false),
+    [addingMember, setAddingMember] = useState(false),
+    [removingMemberId, setRemovingMemberId] = useState(''),
     [selectedDocs, setSelectedDocs] = useState<string[]>([]),
     [docMode, setDocMode] = useState<'documents' | 'outline'>('outline'),
     [documentId, setDocumentId] = useState(''),
-    [memberDialog, setMemberDialog] = useState<'add' | 'remove' | null>(null),
-    [removeMemberId, setRemoveMemberId] = useState(''),
     [form] = Form.useForm(),
     [versionForm] = Form.useForm<{
       name: string
@@ -364,6 +366,17 @@ export default function ProjectPage({
       webConfig: { default_env_id: view.default_env_id, environments },
     })
   }
+  function openProjectSettings(
+    tab: 'general' | 'environments' | 'members' | 'documents' = 'general',
+  ) {
+    form.resetFields()
+    form.setFieldsValue(
+      backend ? { name: project.name } : { name: project.name, baseUrl: project.baseUrl },
+    )
+    memberForm.resetFields()
+    setSelectedDocs([])
+    setSettingsTab(tab)
+  }
   function confirmDeleteProject() {
     modal.confirm({
       title: `删除项目「${project.name}」？`,
@@ -374,7 +387,7 @@ export default function ProjectPage({
         setDeleteBusy(true)
         try {
           await onDeleteProject()
-          setEdit(false)
+          setSettingsTab(null)
         } catch (error) {
           void message.error(error instanceof Error ? error.message : '项目删除失败')
         } finally {
@@ -382,10 +395,6 @@ export default function ProjectPage({
         }
       },
     })
-  }
-  function openAddMember() {
-    memberForm.resetFields()
-    setMemberDialog('add')
   }
   function openNewVersion() {
     versionForm.resetFields()
@@ -410,17 +419,18 @@ export default function ProjectPage({
         ...project,
         members: [...project.members, { id, name: id, email: '' }],
       })
-      setMemberDialog(null)
+      memberForm.resetFields()
       void message.success('成员已添加')
       return
     }
+    setAddingMember(true)
     try {
       const member = memberFromView(await addProjectMember(project.id, id, actorId))
       onChange({
         ...project,
         members: [...project.members.filter((entry) => entry.id !== member.id), member],
       })
-      setMemberDialog(null)
+      memberForm.resetFields()
       void message.success('成员已添加')
     } catch (error) {
       if (error instanceof ApiError && error.code === 'USER_NOT_FOUND') {
@@ -428,29 +438,32 @@ export default function ProjectPage({
         return
       }
       void message.error(error instanceof Error ? error.message : '添加成员失败')
+    } finally {
+      setAddingMember(false)
     }
   }
-  async function removeMember() {
-    if (!removeMemberId) return
-    const member = project.members.find((entry) => entry.id === removeMemberId)
+  async function removeMemberById(memberId: string) {
+    if (!memberId) return
+    const member = project.members.find((entry) => entry.id === memberId)
     const settle = (text: string) => {
       onChange({
         ...project,
-        members: project.members.filter((entry) => entry.id !== removeMemberId),
+        members: project.members.filter((entry) => entry.id !== memberId),
       })
-      setMemberDialog(null)
-      setRemoveMemberId('')
       void message.success(text)
     }
     if (!backend) {
       settle('成员已移除')
       return
     }
+    setRemovingMemberId(memberId)
     try {
-      const result = await removeProjectMember(project.id, member?.id ?? removeMemberId, actorId)
+      const result = await removeProjectMember(project.id, member?.id ?? memberId, actorId)
       settle(result.removed ? '成员已移除' : '成员已不在项目中')
     } catch (error) {
       void message.error(error instanceof Error ? error.message : '移除成员失败')
+    } finally {
+      setRemovingMemberId('')
     }
   }
   return (
@@ -467,6 +480,26 @@ export default function ProjectPage({
             </span>
           </div>
           <div className="overview-actions">
+            <Select
+              aria-label="项目版本"
+              value={currentVersion}
+              options={versions}
+              onChange={selectCurrentVersion}
+            />
+            <Button icon={<PlusOutlined aria-hidden="true" />} onClick={openNewVersion}>
+              新建版本
+            </Button>
+            <Button
+              type="primary"
+              ghost
+              icon={<SettingOutlined aria-hidden="true" />}
+              onClick={() => openProjectSettings('general')}
+            >
+              项目设置
+            </Button>
+            <Button icon={<PlusOutlined aria-hidden="true" />} onClick={onCreateProject}>
+              新建项目
+            </Button>
             <Button
               icon={
                 collapsed ? <DownOutlined aria-hidden="true" /> : <UpOutlined aria-hidden="true" />
@@ -475,53 +508,6 @@ export default function ProjectPage({
             >
               {collapsed ? '展开概览' : '收起概览'}
             </Button>
-            <Button icon={<PlusOutlined aria-hidden="true" />} onClick={onCreateProject}>
-              新建项目
-            </Button>
-            <Button
-              icon={<EditOutlined aria-hidden="true" />}
-              onClick={() => {
-                form.resetFields()
-                form.setFieldsValue(
-                  backend
-                    ? { name: project.name }
-                    : { name: project.name, baseUrl: project.baseUrl },
-                )
-                setSelectedDocs([])
-                setEdit(true)
-              }}
-            >
-              修改项目
-            </Button>
-            {backend && (
-              <Button
-                icon={<SettingOutlined aria-hidden="true" />}
-                onClick={() => setEnvManagerOpen(true)}
-              >
-                环境配置
-              </Button>
-            )}
-            <Button icon={<UserAddOutlined aria-hidden="true" />} onClick={openAddMember}>
-              添加成员
-            </Button>
-            <Button
-              icon={<UserDeleteOutlined aria-hidden="true" />}
-              onClick={() => {
-                setRemoveMemberId('')
-                setMemberDialog('remove')
-              }}
-            >
-              移除成员
-            </Button>
-            <Button icon={<PlusOutlined aria-hidden="true" />} onClick={openNewVersion}>
-              新建版本
-            </Button>
-            <Select
-              aria-label="项目版本"
-              value={currentVersion}
-              options={versions}
-              onChange={selectCurrentVersion}
-            />
           </div>
         </div>
         <div
@@ -696,7 +682,7 @@ export default function ProjectPage({
             backend={backend}
             actorId={actorId}
             onChange={onChange}
-            onOpenEnvironments={backend ? () => setEnvManagerOpen(true) : undefined}
+            onOpenEnvironments={backend ? () => openProjectSettings('environments') : undefined}
           />
           <div className="project-assets">
           <section className="glass-card asset-panel">
@@ -842,222 +828,355 @@ export default function ProjectPage({
           </Empty>
         </section>
       )}
-      {backend && (
-        <EnvironmentManager
-          open={envManagerOpen}
-          projectId={project.id}
-          projectName={project.name}
-          actorId={actorId}
-          onClose={() => setEnvManagerOpen(false)}
-          onChanged={applyEnvironments}
-        />
-      )}
       <Modal
-        title="修改项目"
-        open={edit}
-        okText="保存"
-        confirmLoading={docBusy || deleteBusy}
-        onCancel={() => setEdit(false)}
-        onOk={() => form.submit()}
+        className="project-settings-modal"
+        title={`项目设置 · ${project.name}`}
+        open={settingsTab !== null}
+        width={920}
+        style={{ top: 32, maxWidth: 'calc(100vw - 32px)' }}
+        footer={null}
+        onCancel={() => setSettingsTab(null)}
+        destroyOnHidden
       >
-        <Form
-          name="edit-project"
-          form={form}
-          layout="vertical"
-          onFinish={async ({
-            name,
-            baseUrl,
-            requirements,
-            requirementsName,
-            openapi,
-          }: {
-            name: string
-            baseUrl?: string
-            requirements?: string
-            requirementsName?: string
-            openapi?: string
-          }) => {
-            const nextName = name.trim()
-            const requirementText = requirements?.trim()
-            const openapiText = openapi?.trim()
-            let parsedOpenapi: JsonObject | null = null
-            if (!backend && openapiText) {
-              try {
-                parsedOpenapi = parseOpenapiText(openapiText)
-              } catch (error) {
-                void message.error(error instanceof Error ? error.message : '接口文档无效')
-                return
-              }
-            }
-            setDocBusy(true)
-            try {
-              if (backend) {
-                // 后端版本的文档由 VersionDocumentsManager 按 doc_id 独立管理，
-                // 环境地址与钩子统一在“环境配置”里维护，这里只保存项目名称。
-                onChange(await updateBackendProject(project, nextName, undefined, actorId))
-              } else {
-                onChange({
-                  ...project,
-                  name: nextName,
-                  baseUrl: baseUrl ?? project.baseUrl,
-                  versions:
-                    modalVersion && (requirementText || parsedOpenapi)
-                      ? project.versions.map((version) =>
-                          version.id !== modalVersion.id
-                            ? version
-                            : {
-                                ...version,
-                                requirements: requirementText
-                                  ? [
-                                      ...version.requirements,
-                                      {
-                                        id: randomId(),
-                                        name: requirementsName?.trim() || `需求文档 ${version.id}`,
-                                        text: requirementText,
-                                      },
-                                    ]
-                                  : version.requirements,
-                                openapi: parsedOpenapi ?? version.openapi,
+        <Tabs
+          className="project-settings-tabs"
+          tabPosition="left"
+          activeKey={settingsTab ?? 'general'}
+          onChange={(key) =>
+            setSettingsTab(key as 'general' | 'environments' | 'members' | 'documents')
+          }
+          items={[
+            {
+              key: 'general',
+              label: '基本信息',
+              children: (
+                <div className="project-settings-pane">
+                  <div className="project-settings-section">
+                    <h3>项目基本信息</h3>
+                    <Form
+                      name="edit-project"
+                      form={form}
+                      layout="vertical"
+                      onFinish={async ({
+                        name,
+                        baseUrl,
+                        requirements,
+                        requirementsName,
+                        openapi,
+                      }: {
+                        name: string
+                        baseUrl?: string
+                        requirements?: string
+                        requirementsName?: string
+                        openapi?: string
+                      }) => {
+                        const nextName = name.trim()
+                        const requirementText = requirements?.trim()
+                        const openapiText = openapi?.trim()
+                        let parsedOpenapi: JsonObject | null = null
+                        if (!backend && openapiText) {
+                          try {
+                            parsedOpenapi = parseOpenapiText(openapiText)
+                          } catch (error) {
+                            void message.error(
+                              error instanceof Error ? error.message : '接口文档无效',
+                            )
+                            return
+                          }
+                        }
+                        setDocBusy(true)
+                        try {
+                          if (backend) {
+                            onChange(await updateBackendProject(project, nextName, undefined, actorId))
+                          } else {
+                            onChange({
+                              ...project,
+                              name: nextName,
+                              baseUrl: baseUrl ?? project.baseUrl,
+                              versions:
+                                modalVersion && (requirementText || parsedOpenapi)
+                                  ? project.versions.map((version) =>
+                                      version.id !== modalVersion.id
+                                        ? version
+                                        : {
+                                            ...version,
+                                            requirements: requirementText
+                                              ? [
+                                                  ...version.requirements,
+                                                  {
+                                                    id: randomId(),
+                                                    name:
+                                                      requirementsName?.trim() ||
+                                                      `需求文档 ${version.id}`,
+                                                    text: requirementText,
+                                                  },
+                                                ]
+                                              : version.requirements,
+                                            openapi: parsedOpenapi ?? version.openapi,
+                                          },
+                                    )
+                                  : project.versions,
+                              library: {
+                                ...project.library,
+                                project: { ...project.library.project, name: nextName },
                               },
-                        )
-                      : project.versions,
-                  library: {
-                    ...project.library,
-                    project: { ...project.library.project, name: nextName },
+                            })
+                          }
+                          setSelectedDocs([])
+                          void message.success('项目设置已保存')
+                        } catch (error) {
+                          void message.error(error instanceof Error ? error.message : '项目保存失败')
+                        } finally {
+                          setDocBusy(false)
+                        }
+                      }}
+                    >
+                      <Form.Item
+                        name="name"
+                        label="项目名称"
+                        rules={[{ required: true, whitespace: true, message: '请输入项目名称' }]}
+                      >
+                        <Input maxLength={60} />
+                      </Form.Item>
+                      {!backend && (
+                        <Form.Item
+                          name="baseUrl"
+                          label="被测服务地址"
+                          rules={[
+                            { required: true, message: '请输入地址' },
+                            { type: 'url', message: '请输入完整的 http 或 https 地址' },
+                          ]}
+                        >
+                          <Input />
+                        </Form.Item>
+                      )}
+                      <Form.Item label="项目 ID">
+                        <Typography.Text copyable={{ text: project.id }} code>
+                          {project.id}
+                        </Typography.Text>
+                      </Form.Item>
+                      <Button
+                        type="primary"
+                        icon={<SaveOutlined aria-hidden="true" />}
+                        loading={docBusy}
+                        onClick={() => form.submit()}
+                      >
+                        保存基本信息
+                      </Button>
+                    </Form>
+                  </div>
+                  <div className="project-danger">
+                    <h4>危险操作区 · 删除项目</h4>
+                    <p className="muted">
+                      删除后，该项目及其版本、文档、用例、任务和会话记录将不可恢复。
+                    </p>
+                    <Button
+                      danger
+                      icon={<DeleteOutlined aria-hidden="true" />}
+                      loading={deleteBusy}
+                      disabled={docBusy}
+                      onClick={confirmDeleteProject}
+                    >
+                      删除项目
+                    </Button>
+                  </div>
+                </div>
+              ),
+            },
+            ...(backend
+              ? [
+                  {
+                    key: 'environments',
+                    label: '环境配置',
+                    children: (
+                      <div className="project-settings-pane">
+                        <EnvironmentManager
+                          embedded
+                          open={settingsTab === 'environments'}
+                          projectId={project.id}
+                          projectName={project.name}
+                          actorId={actorId}
+                          onChanged={applyEnvironments}
+                        />
+                      </div>
+                    ),
                   },
-                })
-              }
-              setEdit(false)
-              setSelectedDocs([])
-              void message.success('项目已保存')
-            } catch (error) {
-              void message.error(error instanceof Error ? error.message : '项目保存失败')
-            } finally {
-              setDocBusy(false)
-            }
-          }}
-        >
-          <Form.Item
-            name="name"
-            label="项目名称"
-            rules={[{ required: true, whitespace: true, message: '请输入项目名称' }]}
-          >
-            <Input maxLength={60} />
-          </Form.Item>
-          {!backend && (
-            <Form.Item
-              name="baseUrl"
-              label="被测服务地址"
-              rules={[
-                { required: true, message: '请输入地址' },
-                { type: 'url', message: '请输入完整的 http 或 https 地址' },
-              ]}
-            >
-              <Input />
-            </Form.Item>
-          )}
-          {backend && (
-            <p className="muted">
-              被测地址、身份变量与执行钩子请在“环境配置”中按环境维护。
-            </p>
-          )}
-          {modalVersion && backend && (
-            <VersionDocumentsManager
-              project={project}
-              version={modalVersion}
-              actorId={actorId}
-              onChange={onChange}
-            />
-          )}
-          {modalVersion && !backend && (
-            <div className="document-manage">
-              <h4>文档管理（当前版本 {modalVersion.id}）</h4>
-              <p className="muted">
-                勾选要删除的文档后点击“确认删除”；下方上传需求文档会追加到当前版本，上传接口文档会替换现有接口文档。
-              </p>
-              <div className="document-manage-row">
-                <Select
-                  mode="multiple"
-                  aria-label="选择要删除的文档"
-                  placeholder="选择要删除的文档（可多选）"
-                  value={selectedDocs}
-                  onChange={setSelectedDocs}
-                  options={documentOptions}
-                  allowClear
-                  maxTagCount="responsive"
-                  disabled={!documentOptions.length || docBusy}
-                />
-                <Button
-                  danger
-                  icon={<DeleteOutlined aria-hidden="true" />}
-                  disabled={!selectedDocs.length || docBusy}
-                  onClick={deleteSelectedDocuments}
-                >
-                  确认删除
-                </Button>
-              </div>
-              <Upload
-                accept=".md,.txt"
-                showUploadList={false}
-                beforeUpload={async (file) => {
-                  form.setFieldsValue({
-                    requirements: await file.text(),
-                    requirementsName: file.name,
-                  })
-                  return false
-                }}
-              >
-                <Button
-                  size="small"
-                  icon={<UploadOutlined aria-hidden="true" />}
-                  disabled={docBusy}
-                >
-                  上传需求文档
-                </Button>
-              </Upload>
-              <Form.Item name="requirements" label="需求文档（可选）">
-                <Input.TextArea
-                  rows={4}
-                  showCount
-                  maxLength={REQUIREMENTS_MAX_CHARS}
-                  placeholder="粘贴 Markdown 或文本，保存后追加为当前版本的一份需求文档"
-                />
-              </Form.Item>
-              <Upload
-                accept=".json"
-                showUploadList={false}
-                beforeUpload={async (file) => {
-                  form.setFieldValue('openapi', await file.text())
-                  return false
-                }}
-              >
-                <Button
-                  size="small"
-                  icon={<UploadOutlined aria-hidden="true" />}
-                  disabled={docBusy}
-                >
-                  上传 OpenAPI JSON
-                </Button>
-              </Upload>
-              <Form.Item name="openapi" label="接口文档 OpenAPI JSON（可选）">
-                <Input.TextArea rows={4} placeholder='留空表示不修改；填写时需包含 "paths" 对象' />
-              </Form.Item>
-            </div>
-          )}
-          <div className="project-danger">
-            <h4>删除项目</h4>
-            <p className="muted">删除后，该项目及其版本、文档、用例、任务和会话记录将不可恢复。</p>
-            <Button
-              danger
-              icon={<DeleteOutlined aria-hidden="true" />}
-              loading={deleteBusy}
-              disabled={docBusy}
-              onClick={confirmDeleteProject}
-            >
-              删除项目
-            </Button>
-          </div>
-        </Form>
+                ]
+              : []),
+            {
+              key: 'members',
+              label: `成员管理 (${project.members.length})`,
+              children: (
+                <div className="project-settings-pane">
+                  <div className="project-settings-section">
+                    <h3>项目成员</h3>
+                    <p className="muted">输入已有用户的 ID 直接加入当前项目，或从列表中移除成员。</p>
+                    <Form
+                      name="add-project-member"
+                      form={memberForm}
+                      className="project-members-add-row"
+                      onFinish={addMember}
+                    >
+                      <Form.Item
+                        name="id"
+                        rules={[{ required: true, whitespace: true, message: '请输入成员 ID' }]}
+                      >
+                        <Input maxLength={64} placeholder="输入用户 ID，例如 u-1006" />
+                      </Form.Item>
+                      <Button
+                        type="primary"
+                        icon={<UserAddOutlined aria-hidden="true" />}
+                        loading={addingMember}
+                        htmlType="submit"
+                      >
+                        添加成员
+                      </Button>
+                    </Form>
+                    {project.members.length ? (
+                      <div className="project-members-list">
+                        {project.members.map((member) => (
+                          <div key={member.id} className="project-member-row">
+                            <Avatar size={30}>{member.name.slice(0, 1)}</Avatar>
+                            <div className="project-member-info">
+                              <strong>{member.name}</strong>
+                              <span className="muted">{member.email || '未提供邮箱'}</span>
+                            </div>
+                            <code className="project-member-id">{member.id}</code>
+                            <Popconfirm
+                              title={`将「${member.name}」移出项目？`}
+                              okText="移除"
+                              okButtonProps={{ danger: true }}
+                              onConfirm={() => void removeMemberById(member.id)}
+                            >
+                              <Button
+                                size="small"
+                                type="text"
+                                danger
+                                loading={removingMemberId === member.id}
+                                icon={<DeleteOutlined aria-hidden="true" />}
+                              >
+                                移除
+                              </Button>
+                            </Popconfirm>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="项目中暂无成员" />
+                    )}
+                  </div>
+                </div>
+              ),
+            },
+            ...(modalVersion
+              ? [
+                  {
+                    key: 'documents',
+                    label: `版本文档 (${modalVersion.id})`,
+                    children: (
+                      <div className="project-settings-pane">
+                        {backend ? (
+                          <VersionDocumentsManager
+                            project={project}
+                            version={modalVersion}
+                            actorId={actorId}
+                            onChange={onChange}
+                          />
+                        ) : (
+                          <Form form={form} layout="vertical">
+                            <div className="document-manage">
+                              <h4>文档管理（当前版本 {modalVersion.id}）</h4>
+                              <p className="muted">
+                                勾选要删除的文档后点击“确认删除”；下方上传需求文档会追加到当前版本，上传接口文档会替换现有接口文档。
+                              </p>
+                              <div className="document-manage-row">
+                                <Select
+                                  mode="multiple"
+                                  aria-label="选择要删除的文档"
+                                  placeholder="选择要删除的文档（可多选）"
+                                  value={selectedDocs}
+                                  onChange={setSelectedDocs}
+                                  options={documentOptions}
+                                  allowClear
+                                  maxTagCount="responsive"
+                                  disabled={!documentOptions.length || docBusy}
+                                />
+                                <Button
+                                  danger
+                                  icon={<DeleteOutlined aria-hidden="true" />}
+                                  disabled={!selectedDocs.length || docBusy}
+                                  onClick={deleteSelectedDocuments}
+                                >
+                                  确认删除
+                                </Button>
+                              </div>
+                              <Upload
+                                accept=".md,.txt"
+                                showUploadList={false}
+                                beforeUpload={async (file) => {
+                                  form.setFieldsValue({
+                                    requirements: await file.text(),
+                                    requirementsName: file.name,
+                                  })
+                                  return false
+                                }}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<UploadOutlined aria-hidden="true" />}
+                                  disabled={docBusy}
+                                >
+                                  上传需求文档
+                                </Button>
+                              </Upload>
+                              <Form.Item name="requirements" label="需求文档（可选）">
+                                <Input.TextArea
+                                  rows={4}
+                                  showCount
+                                  maxLength={REQUIREMENTS_MAX_CHARS}
+                                  placeholder="粘贴 Markdown 或文本，保存后追加为当前版本的一份需求文档"
+                                />
+                              </Form.Item>
+                              <Upload
+                                accept=".json"
+                                showUploadList={false}
+                                beforeUpload={async (file) => {
+                                  form.setFieldValue('openapi', await file.text())
+                                  return false
+                                }}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<UploadOutlined aria-hidden="true" />}
+                                  disabled={docBusy}
+                                >
+                                  上传 OpenAPI JSON
+                                </Button>
+                              </Upload>
+                              <Form.Item name="openapi" label="接口文档 OpenAPI JSON（可选）">
+                                <Input.TextArea
+                                  rows={4}
+                                  placeholder='留空表示不修改；填写时需包含 "paths" 对象'
+                                />
+                              </Form.Item>
+                              <Button
+                                type="primary"
+                                icon={<SaveOutlined aria-hidden="true" />}
+                                loading={docBusy}
+                                onClick={() => form.submit()}
+                              >
+                                保存文档变更
+                              </Button>
+                            </div>
+                          </Form>
+                        )}
+                      </div>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
       </Modal>
       <Modal
         title="新建项目版本"
@@ -1229,56 +1348,6 @@ export default function ProjectPage({
             />
           </Form.Item>
         </Form>
-      </Modal>
-      <Modal
-        title="添加成员"
-        open={memberDialog === 'add'}
-        onCancel={() => setMemberDialog(null)}
-        onOk={() => memberForm.submit()}
-      >
-        <p className="muted">输入已有成员的 ID，确认后加入当前项目。</p>
-        <Form name="add-project-member" form={memberForm} layout="vertical" onFinish={addMember}>
-          <Form.Item
-            name="id"
-            label="成员 ID"
-            rules={[{ required: true, whitespace: true, message: '请输入成员 ID' }]}
-          >
-            <Input maxLength={64} placeholder="例如 u-1006" />
-          </Form.Item>
-        </Form>
-      </Modal>
-      <Modal
-        title="移除成员"
-        open={memberDialog === 'remove'}
-        onCancel={() => setMemberDialog(null)}
-        okText="确认删除"
-        okButtonProps={{ danger: true, disabled: !removeMemberId }}
-        onOk={removeMember}
-      >
-        {project.members.length ? (
-          <>
-            <p className="muted">选择要移出项目的成员。</p>
-            <div className="member-pick-list">
-              {project.members.map((member) => (
-                <button
-                  key={member.id}
-                  type="button"
-                  className={`member-pick ${removeMemberId === member.id ? 'is-selected' : ''}`}
-                  onClick={() => setRemoveMemberId(member.id)}
-                >
-                  <span className="member-avatar">{member.name.slice(0, 1)}</span>
-                  <span className="member-text">
-                    <span className="member-name">{member.name}</span>
-                    <span className="member-email">{member.email || '未提供邮箱'}</span>
-                  </span>
-                  <span className="member-id">{member.id}</span>
-                </button>
-              ))}
-            </div>
-          </>
-        ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="项目中暂无成员" />
-        )}
       </Modal>
     </div>
   )

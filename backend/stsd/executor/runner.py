@@ -107,7 +107,11 @@ class RevisionRunner:
         try:
             platform = self._platforms.get(group[0].implementation.kind)
             fallback: list[RevisionInput] = []
-            if len(group) > 1 and hasattr(platform, 'run_batch'):
+            if (
+                len(group) > 1
+                and hasattr(platform, 'run_batch')
+                and not getattr(platform, 'exclusive', False)
+            ):
                 chunks: list[list[RevisionInput]] = []
                 by_bindings: dict[tuple[tuple[str, str], ...], list[RevisionInput]] = {}
                 for item in group:
@@ -203,6 +207,7 @@ class RevisionRunner:
                         duration_ms=duration_ms or per_item_fallback,
                         checks=result.checks,
                         http_traces=result.http_traces,
+                        perf_metrics=result.perf_metrics,
                     )
         return fallback
 
@@ -249,6 +254,7 @@ class RevisionRunner:
                 duration_ms=_elapsed_ms(started),
                 checks=result.checks,
                 http_traces=result.http_traces,
+                perf_metrics=result.perf_metrics,
             )
         except SandboxBroken as exc:
             outcomes[item.key] = _error_outcome(item, exc, started)

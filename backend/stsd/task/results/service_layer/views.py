@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from stsd.shared.execution import (
     OUTCOME_KINDS,
     CheckResult,
+    PerformanceMetrics,
     classify_revision_outcome,
     summarize_outcome_reason,
 )
@@ -28,6 +29,7 @@ class RevisionResultView:
     trace_count: int = 0
     outcome_kind: str = ""
     outcome_reason: str = ""
+    perf_metrics: PerformanceMetrics | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,25 @@ class CheckDiffView:
 
 
 @dataclass(frozen=True)
+class PerfDiffView:
+    base_rps: float
+    target_rps: float
+    rps_delta_pct: float | None = None
+    base_avg_ms: float = 0.0
+    target_avg_ms: float = 0.0
+    avg_ms_delta_pct: float | None = None
+    base_p95_ms: float = 0.0
+    target_p95_ms: float = 0.0
+    p95_ms_delta_pct: float | None = None
+    base_p99_ms: float = 0.0
+    target_p99_ms: float = 0.0
+    p99_ms_delta_pct: float | None = None
+    base_error_rate: float = 0.0
+    target_error_rate: float = 0.0
+    error_rate_delta: float = 0.0
+
+
+@dataclass(frozen=True)
 class RunComparisonItemView:
     testpoint_id: str
     testpoint_name: str
@@ -68,6 +89,7 @@ class RunComparisonItemView:
     base: RevisionResultView | None = None
     target: RevisionResultView | None = None
     check_diffs: tuple[CheckDiffView, ...] = ()
+    perf_diff: PerfDiffView | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +165,7 @@ def revision_view(result) -> RevisionResultView:
         trace_count=result.trace_count,
         outcome_kind=outcome_kind,
         outcome_reason=outcome_reason,
+        perf_metrics=getattr(result, "perf_metrics", None),
     )
 
 

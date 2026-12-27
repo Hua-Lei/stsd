@@ -75,11 +75,14 @@ function HookBlock({
   ]
   const dependency = [['hooks', name, 'enabled']]
   return (
-    <div className="hook-block">
-      <Form.Item name={['hooks', name, 'enabled']} valuePropName="checked" noStyle>
-        <Checkbox>{title}</Checkbox>
-      </Form.Item>
-      <div className="hook-fields">
+    <div className={`hook-block ${enabled ? 'is-enabled' : 'is-disabled'}`}>
+      <div className="hook-block-head">
+        <Form.Item name={['hooks', name, 'enabled']} valuePropName="checked" noStyle>
+          <Checkbox>{title}</Checkbox>
+        </Form.Item>
+        {!enabled && <span className="muted hook-disabled-hint">未启用</span>}
+      </div>
+      <div className="hook-fields" hidden={!enabled}>
         <Form.Item
           name={['hooks', name, 'url']}
           label="地址"

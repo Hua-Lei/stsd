@@ -388,11 +388,13 @@ class DockerSandboxFactory:
         client: DockerClient | None = None,
         network: str | None = None,
         image_prefix: str = 'python',
+        k6_image: str = 'grafana/k6',
         image_resolver: Callable[[EnvironmentSignature], str] | None = None,
     ) -> None:
         self._client = client or SdkDockerClient()
         self._network = network
         self._image_prefix = image_prefix
+        self._k6_image = k6_image
         self._image_resolver = image_resolver
 
     def create(self, environment: EnvironmentSignature) -> DockerSandbox:
@@ -422,6 +424,13 @@ class DockerSandboxFactory:
             return self._image_resolver(environment)
         if environment.kind == 'pytest':
             return f'{self._image_prefix}:{environment.runtime_version}-slim'
+        if environment.kind == 'k6':
+            if ':' in self._k6_image:
+                return self._k6_image
+            tag = environment.runtime_version
+            if not tag or tag in ('*', 'latest'):
+                return f'{self._k6_image}:latest'
+            return f'{self._k6_image}:{tag}'
         raise EnvironmentBuildFailed(
             f'no docker image mapping for environment kind '
             f'{environment.kind!r}'

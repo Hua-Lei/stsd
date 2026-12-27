@@ -1,6 +1,15 @@
-import type { ImplementationDraft, SaveImplementationInput, TestImplementation } from './types'
+import type {
+  ImplementationDraft,
+  K6ImplementationDraft,
+  PytestImplementationDraft,
+  SaveImplementationInput,
+  TestImplementation,
+} from './types'
 
-export function createPytestDraft(): ImplementationDraft {
+const K6_VERSION_RE = /^(?:\d+\.\d+(?:\.\d+)?|latest|\*)$/
+const K6_DURATION_RE = /^(?:\d+(?:ms|s|m|h))+$/
+
+export function createPytestDraft(): PytestImplementationDraft {
   return {
     kind: 'pytest',
     requirements: { python_version: '3.14', pip: ['pytest'] },
@@ -28,6 +37,38 @@ export function createPytestDraft(): ImplementationDraft {
   }
 }
 
+export function createK6Draft(): K6ImplementationDraft {
+  return {
+    kind: 'k6',
+    requirements: { k6_version: '0.54' },
+    runtime_spec: { main_file: 'load_test.js', vus: 10, duration: '10s' },
+    inputs: ['base_url'],
+    files: {
+      'load_test.js': [
+        "import http from 'k6/http';",
+        "import { check, sleep } from 'k6';",
+        '',
+        'export const options = {',
+        '  thresholds: {',
+        "    http_req_failed: ['rate<0.01'],",
+        "    http_req_duration: ['p(95)<500'],",
+        '  },',
+        '};',
+        '',
+        'export default function () {',
+        "  const baseUrl = (__ENV.STSD_BASE_URL || '').replace(/\\/+$/, '');",
+        '  const res = http.get(`${baseUrl}/api/health`);',
+        '  check(res, {',
+        "    'status is 200': (r) => r.status === 200,",
+        '  });',
+        '  sleep(0.2);',
+        '}',
+        '',
+      ].join('\n'),
+    },
+  }
+}
+
 export function validImplementationPath(path: string): boolean {
   return (
     !!path &&
@@ -42,17 +83,27 @@ export function validImplementationPath(path: string): boolean {
 export function isPytestDraftText(text: string): boolean {
   try {
     const value = JSON.parse(text)
-    return (
-      value?.kind === 'pytest' &&
-      !!value.files &&
-      typeof value.files === 'object' &&
-      !Array.isArray(value.files) &&
-      Object.values(value.files).every((item) => typeof item === 'string') &&
-      typeof value.requirements?.python_version === 'string' &&
-      Array.isArray(value.requirements?.pip) &&
-      typeof value.runtime_spec?.main_file === 'string' &&
-      Array.isArray(value.inputs)
-    )
+    if (
+      !value ||
+      !value.files ||
+      typeof value.files !== 'object' ||
+      Array.isArray(value.files) ||
+      !Object.values(value.files).every((item) => typeof item === 'string') ||
+      typeof value.runtime_spec?.main_file !== 'string' ||
+      !Array.isArray(value.inputs)
+    ) {
+      return false
+    }
+    if (value.kind === 'pytest') {
+      return (
+        typeof value.requirements?.python_version === 'string' &&
+        Array.isArray(value.requirements?.pip)
+      )
+    }
+    if (value.kind === 'k6') {
+      return typeof value.requirements?.k6_version === 'string'
+    }
+    return false
   } catch {
     return false
   }
@@ -85,23 +136,14 @@ export async function prepareImplementation(text: string): Promise<SaveImplement
   }
   if (
     !draft ||
-    draft.kind !== 'pytest' ||
+    (draft.kind !== 'pytest' && draft.kind !== 'k6') ||
     !draft.files ||
     typeof draft.files !== 'object' ||
     Array.isArray(draft.files)
   )
-    throw new Error('实现需要 kind 为 pytest，并提供 files 文件内容。')
+    throw new Error('实现需要 kind 为 pytest 或 k6，并提供 files 文件内容。')
   const paths = Object.keys(draft.files).sort()
   if (!paths.length) throw new Error('请至少提供一个实现文件。')
-  if (!/^\d+\.\d+(?:\.\d+)?$/.test(draft.requirements?.python_version ?? ''))
-    throw new Error('Python 版本请填写为 3.14 或 3.14.10。')
-  if (
-    !Array.isArray(draft.requirements.pip) ||
-    draft.requirements.pip.some(
-      (line) => typeof line !== 'string' || /[\r\n]/.test(line) || line.trim().startsWith('-'),
-    )
-  )
-    throw new Error('pip 依赖每行填写一个包，不能以 - 开头。')
   if (!draft.runtime_spec || !Object.hasOwn(draft.files, draft.runtime_spec.main_file))
     throw new Error('入口文件必须属于当前实现文件。')
   if (!Array.isArray(draft.inputs) || !draft.inputs.length)
@@ -111,6 +153,30 @@ export async function prepareImplementation(text: string): Promise<SaveImplement
   )
     throw new Error('绑定名只能包含字母、数字和下划线，且以字母开头。')
   if (new Set(draft.inputs).size !== draft.inputs.length) throw new Error('绑定名不能重复。')
+
+  if (draft.kind === 'pytest') {
+    if (!/^\d+\.\d+(?:\.\d+)?$/.test(draft.requirements?.python_version ?? ''))
+      throw new Error('Python 版本请填写为 3.14 或 3.14.10。')
+    if (
+      !Array.isArray(draft.requirements.pip) ||
+      draft.requirements.pip.some(
+        (line) => typeof line !== 'string' || /[\r\n]/.test(line) || line.trim().startsWith('-'),
+      )
+    )
+      throw new Error('pip 依赖每行填写一个包，不能以 - 开头。')
+  } else {
+    const version = (draft.requirements?.k6_version ?? '').trim()
+    if (!K6_VERSION_RE.test(version))
+      throw new Error('k6 版本请填写如 0.54、latest 或 *。')
+    const { vus, duration, iterations } = draft.runtime_spec
+    if (vus != null && (!Number.isInteger(vus) || vus < 1))
+      throw new Error('并发数（VUs）必须是正整数。')
+    if (duration != null && duration !== '' && !K6_DURATION_RE.test(duration.trim()))
+      throw new Error('持续时间格式如 10s、1m30s 或 500ms。')
+    if (iterations != null && (!Number.isInteger(iterations) || iterations < 1))
+      throw new Error('迭代次数（iterations）必须是正整数。')
+  }
+
   const files: Record<string, string> = {}
   const sourceFiles = []
   for (const path of paths) {
@@ -124,9 +190,33 @@ export async function prepareImplementation(text: string): Promise<SaveImplement
     ).join('')
     sourceFiles.push({ path, content_hash: `sha256:${hex}` })
   }
+
+  if (draft.kind === 'k6') {
+    const runtimeSpec: K6ImplementationDraft['runtime_spec'] = {
+      main_file: draft.runtime_spec.main_file,
+    }
+    if (draft.runtime_spec.vus != null) runtimeSpec.vus = draft.runtime_spec.vus
+    if (draft.runtime_spec.duration && draft.runtime_spec.duration.trim()) {
+      runtimeSpec.duration = draft.runtime_spec.duration.trim()
+    }
+    if (draft.runtime_spec.iterations != null) {
+      runtimeSpec.iterations = draft.runtime_spec.iterations
+    }
+    return {
+      implementation: {
+        kind: 'k6',
+        requirements: { k6_version: draft.requirements.k6_version.trim() },
+        runtime_spec: runtimeSpec,
+        inputs: draft.inputs,
+        source: { files: sourceFiles },
+      },
+      files,
+    }
+  }
+
   return {
     implementation: {
-      kind: draft.kind,
+      kind: 'pytest',
       requirements: draft.requirements,
       runtime_spec: draft.runtime_spec,
       inputs: draft.inputs,

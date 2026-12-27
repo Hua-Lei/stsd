@@ -92,9 +92,9 @@ def tool_specs() -> tuple[ToolSpec, ...]:
         ToolSpec(
             name='set_implementation',
             description=(
-                '为草稿修订整包设置实现。kind 缺省 pytest、inputs 缺省 '
-                '["base_url"]，source 会按 files 自动生成内容哈希；该调用需要'
-                '人工审批。'
+                '为草稿修订整包设置实现。kind 支持 pytest（缺省，接口功能测试）'
+                '与 k6（性能/压力测试），inputs 缺省 ["base_url"]，source 会按 '
+                'files 自动生成内容哈希；该调用需要人工审批。'
             ),
             parameters_schema=_parameters(
                 {

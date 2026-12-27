@@ -219,7 +219,15 @@ def bootstrap(
             runtime, settings, work_root
         )
     platform = _build_platform_registry(
-        platform, runtime, http_timeout=settings.http_timeout
+        platform,
+        runtime,
+        http_timeout=settings.http_timeout,
+        k6_bin=settings.k6_bin,
+        k6_max_vus=settings.k6_max_vus,
+        k6_max_duration_seconds=settings.k6_max_duration_seconds,
+        k6_auto_download=settings.k6_auto_download,
+        k6_cache_dir=settings.k6_cache_dir,
+        k6_download_base_url=settings.k6_download_base_url,
     )
     runner = RevisionRunner(
         sandbox_factory,
@@ -389,6 +397,7 @@ def _build_sandbox_factory(
         return DockerSandboxFactory(
             network=settings.docker_network,
             image_prefix=settings.docker_image,
+            k6_image=settings.k6_docker_image,
         )
     return LocalSandboxFactory(
         work_root if work_root is not None else settings.work_root
@@ -400,10 +409,25 @@ def _build_platform_registry(
     runtime: str,
     *,
     http_timeout: float | None = 4.0,
+    k6_bin: str = 'k6',
+    k6_max_vus: int = 100,
+    k6_max_duration_seconds: float = 120.0,
+    k6_auto_download: bool = True,
+    k6_cache_dir: str = '.stsd/tools/k6',
+    k6_download_base_url: str = 'https://github.com/grafana/k6/releases/download',
 ) -> PlatformRegistry:
     if platform is None:
         return PlatformRegistry(
-            default_platforms(runtime=runtime, http_timeout=http_timeout)
+            default_platforms(
+                runtime=runtime,
+                http_timeout=http_timeout,
+                k6_bin=k6_bin,
+                k6_max_vus=k6_max_vus,
+                k6_max_duration_seconds=k6_max_duration_seconds,
+                k6_auto_download=k6_auto_download,
+                k6_cache_dir=k6_cache_dir,
+                k6_download_base_url=k6_download_base_url,
+            )
         )
     if isinstance(platform, PlatformRegistry):
         return platform

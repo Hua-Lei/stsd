@@ -39,6 +39,7 @@ class GetRun:
 class ListRuns:
     task_id: str | None = None
     limit: int = 50
+    task_ids: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)

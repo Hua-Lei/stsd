@@ -75,6 +75,7 @@ def record_task_results(
                     trace_count=len(traces),
                     outcome_kind=outcome_kind,
                     outcome_reason=outcome_reason,
+                    perf_metrics=result.perf_metrics,
                 )
             )
             if traces:
@@ -119,9 +120,25 @@ def list_runs(
 ) -> list[views.RunSummary]:
     limit = _normalize_limit(command.limit)
     task_id = _normalize_task_id(command.task_id)
+    task_ids = (
+        tuple(tid.strip() for tid in command.task_ids if tid and tid.strip())
+        if command.task_ids is not None
+        else None
+    )
+    if task_id is None and task_ids is not None and not task_ids:
+        return []
     with uow:
         if hasattr(uow.runs, "list_run_summaries"):
-            return uow.runs.list_run_summaries(task_id, limit)
+            return uow.runs.list_run_summaries(
+                task_id, limit, task_ids=task_ids
+            )
+        if task_ids is not None:
+            return [
+                views.summary(run)
+                for run in uow.runs.list_runs(
+                    task_id, limit, task_ids=task_ids
+                )
+            ]
         return [
             views.summary(run)
             for run in uow.runs.list_runs(task_id, limit)
@@ -215,6 +232,10 @@ def compare_runs(
                         base_item.checks if base_item else (),
                         target_item.checks if target_item else (),
                     ),
+                    perf_diff=_perf_diff(
+                        base_item.perf_metrics if base_item else None,
+                        target_item.perf_metrics if target_item else None,
+                    ),
                 )
             )
         return views.RunComparisonView(
@@ -278,6 +299,36 @@ def _check_diffs(base_checks: Sequence, target_checks: Sequence):
             )
         )
     return tuple(diffs)
+
+
+def _pct_delta(base_value: float, target_value: float) -> float | None:
+    if base_value <= 0:
+        return None
+    return round((target_value - base_value) / base_value * 100.0, 2)
+
+
+def _perf_diff(base_perf, target_perf) -> views.PerfDiffView | None:
+    if base_perf is None or target_perf is None:
+        return None
+    return views.PerfDiffView(
+        base_rps=base_perf.rps,
+        target_rps=target_perf.rps,
+        rps_delta_pct=_pct_delta(base_perf.rps, target_perf.rps),
+        base_avg_ms=base_perf.avg_ms,
+        target_avg_ms=target_perf.avg_ms,
+        avg_ms_delta_pct=_pct_delta(base_perf.avg_ms, target_perf.avg_ms),
+        base_p95_ms=base_perf.p95_ms,
+        target_p95_ms=target_perf.p95_ms,
+        p95_ms_delta_pct=_pct_delta(base_perf.p95_ms, target_perf.p95_ms),
+        base_p99_ms=base_perf.p99_ms,
+        target_p99_ms=target_perf.p99_ms,
+        p99_ms_delta_pct=_pct_delta(base_perf.p99_ms, target_perf.p99_ms),
+        base_error_rate=base_perf.error_rate,
+        target_error_rate=target_perf.error_rate,
+        error_rate_delta=round(
+            target_perf.error_rate - base_perf.error_rate, 6
+        ),
+    )
 
 
 def _require_text(value: object, field_name: str) -> str:

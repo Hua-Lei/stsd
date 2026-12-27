@@ -11,10 +11,12 @@ from stsd.api.deps import (
     ContextDep,
     RunMemberDep,
     accessible_project_ids,
+    ensure_project_member,
     ensure_run_member,
     ensure_task_member,
 )
 from stsd.api.schemas import ERROR_RESPONSES
+from stsd.task.planning import ListTasks
 from stsd.task.results import (
     CompareRuns,
     GetRevisionTraces,
@@ -35,24 +37,30 @@ def list_runs(
     context: ContextDep,
     actor: ActorDep,
     task_id: str | None = Query(default=None),
+    project_id: str | None = Query(default=None),
     limit: int = Query(default=50),
 ) -> list[RunSummary]:
-    if task_id is None:
-        allowed = accessible_project_ids(context, actor)
-        return [
-            run
-            for run in context.task.results.list_runs(
-                ListRuns(task_id=None, limit=limit)
-            )
-            if (
-                (task := context.task.planning.get_task_detail(run.task_id))
-                is not None
-                and task.project_id in allowed
-            )
-        ]
-    ensure_task_member(context, task_id, actor)
+    if task_id is not None:
+        ensure_task_member(context, task_id, actor)
+        return context.task.results.list_runs(
+            ListRuns(task_id=task_id, limit=limit)
+        )
+    if project_id is not None:
+        ensure_project_member(context, project_id, actor)
+        project_ids: set[str] = {project_id}
+    else:
+        project_ids = accessible_project_ids(context, actor)
+    if not project_ids:
+        return []
+    allowed_task_ids = tuple(
+        task.task_id
+        for pid in sorted(project_ids)
+        for task in context.task.planning.list_tasks(ListTasks(project_id=pid))
+    )
+    if not allowed_task_ids:
+        return []
     return context.task.results.list_runs(
-        ListRuns(task_id=task_id, limit=limit)
+        ListRuns(task_id=None, limit=limit, task_ids=allowed_task_ids)
     )
 
 

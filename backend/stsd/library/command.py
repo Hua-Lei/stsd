@@ -106,6 +106,13 @@ class GetSectionTree:
 
 
 @dataclass(frozen=True)
+class GetFullLibraryTree:
+    '''一次读取项目下的整棵未删除目录与测试点树。'''
+
+    project_id: str
+
+
+@dataclass(frozen=True)
 class GetTestPointDetail:
     testpoint_id: str
     revision_ver: int | None = None

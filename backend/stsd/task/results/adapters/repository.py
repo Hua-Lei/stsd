@@ -26,7 +26,10 @@ class RunRepository(Protocol):
     def add(self, run: RunRecord) -> None: ...
 
     def list_runs(
-        self, task_id: str | None, limit: int
+        self,
+        task_id: str | None,
+        limit: int,
+        task_ids: Sequence[str] | None = None,
     ) -> list[RunRecord]: ...
 
     def add_traces(
@@ -54,8 +57,13 @@ class SqlAlchemyRunRepository:
         self._session.flush()
 
     def list_runs(
-        self, task_id: str | None, limit: int
+        self,
+        task_id: str | None,
+        limit: int,
+        task_ids: Sequence[str] | None = None,
     ) -> list[RunRecord]:
+        if task_ids is not None and not task_ids:
+            return []
         stmt = (
             select(RunRecord)
             .order_by(runs.c.received_at.desc(), runs.c.run_id)
@@ -63,13 +71,20 @@ class SqlAlchemyRunRepository:
         )
         if task_id is not None:
             stmt = stmt.where(runs.c.task_id == task_id)
+        elif task_ids is not None:
+            stmt = stmt.where(runs.c.task_id.in_(task_ids))
         return list(self._session.scalars(stmt))
 
     def list_run_summaries(
-        self, task_id: str | None, limit: int
+        self,
+        task_id: str | None,
+        limit: int,
+        task_ids: Sequence[str] | None = None,
     ) -> list[RunSummary]:
         '''仅查 runs 主表并按状态聚合计数，避免列表查询拉取大文本 output/checks。'''
 
+        if task_ids is not None and not task_ids:
+            return []
         stmt = (
             select(
                 runs.c.run_id,
@@ -86,6 +101,8 @@ class SqlAlchemyRunRepository:
         )
         if task_id is not None:
             stmt = stmt.where(runs.c.task_id == task_id)
+        elif task_ids is not None:
+            stmt = stmt.where(runs.c.task_id.in_(task_ids))
         run_rows = list(self._session.execute(stmt))
         if not run_rows:
             return []

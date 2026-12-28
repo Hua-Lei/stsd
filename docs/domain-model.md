@@ -23,7 +23,7 @@
 | 用例库 | 唯一管理用例树和测试点的修订历史，并决定一条修订何时成为可被引用的正式资产 | [library/](modules/library/) |
 | Task | 把已冻结的修订组装成可以启动的任务清单 | [task/](modules/task/) |
 | 执行器 | 领取已启动的任务，运行修订的实现，产出执行结果 | [exec/](modules/exec/) |
-| 结果系统 | 保存执行结果并提供读取 | [result.md](modules/result.md) |
+| 结果系统 | 保存执行结果并提供读取 | [results.md](modules/task/results.md) |
 | 失败研判 | 人工依据执行证据把失败结果归因为产品缺陷、用例错误或环境问题，并保存缺陷报告 | [analysis/](modules/analysis/) |
 | Agent | 管理项目内 AI 会话，工具调用产生对用例库的写意图经人工审批后才写入 | [agent/](modules/agent/) |
 

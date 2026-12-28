@@ -1006,6 +1006,13 @@
   margin: 0;
   font-size: 18px;
 }
+.task-list-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .table-tools {
   display: flex;
   gap: 8px;
@@ -1023,6 +1030,80 @@
   overflow: auto;
   flex: 1;
   min-height: 0;
+}
+.task-list-panel > .grouped-list-scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 12px;
+}
+.grouped-collapse {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+}
+.grouped-collapse > .ant-collapse-item {
+  border: 1px solid #e4eaf5;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, 0.72);
+  overflow: hidden;
+}
+.grouped-collapse > .ant-collapse-item > .ant-collapse-header {
+  align-items: center !important;
+  padding: 8px 12px !important;
+  background: rgba(245, 248, 253, 0.85);
+}
+.grouped-collapse > .ant-collapse-item > .ant-collapse-header:hover {
+  background: rgba(235, 242, 255, 0.92);
+}
+.grouped-collapse > .ant-collapse-item-active > .ant-collapse-header {
+  border-bottom: 1px solid #e4eaf5;
+}
+.grouped-collapse .ant-collapse-content {
+  border-top: 0;
+  background: transparent;
+}
+.grouped-collapse .ant-collapse-content > .ant-collapse-content-box,
+.grouped-collapse .ant-collapse-body {
+  padding: 0 !important;
+}
+.grouped-collapse .ant-table-wrapper {
+  overflow-x: auto;
+}
+.group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.group-header-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.group-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.group-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grouped-results-collapse {
+  margin-bottom: 14px;
 }
 .task-list-panel .ant-table {
   background: transparent;

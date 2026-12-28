@@ -30,6 +30,7 @@ import {
   DownloadOutlined,
   EditOutlined,
   FileTextOutlined,
+  FolderOpenOutlined,
   FolderOutlined,
   LockOutlined,
   PlayCircleOutlined,
@@ -73,6 +74,13 @@ import {
   localFrozenCandidates,
   type FrozenCandidate,
 } from '../features/library/candidates'
+import {
+  defaultExpandedResultGroups,
+  groupRunResultsFailureFirst,
+  groupRunsByTask,
+  groupTasksByVersion,
+  orderRunResultsFailureFirst,
+} from '../features/task/grouping'
 import RevisionPinPicker from '../components/RevisionPinPicker'
 type ResultStatus = RunItem['status'] | RunCheck['status']
 const resultLabels: Record<ResultStatus, string> = {
@@ -200,6 +208,11 @@ export default function TasksPage({
     [query, setQuery] = useState(''),
     [status, setStatus] = useState('all'),
     [taskFilter, setTaskFilter] = useState('all'),
+    [listMode, setListMode] = useState<'grouped' | 'flat'>('grouped'),
+    [resultViewMode, setResultViewMode] = useState<'grouped' | 'flat'>('grouped'),
+    [collapsedTaskGroups, setCollapsedTaskGroups] = useState<string[]>([]),
+    [collapsedRunGroups, setCollapsedRunGroups] = useState<string[]>([]),
+    [expandedResultGroups, setExpandedResultGroups] = useState<string[]>([]),
     [selected, setSelected] = useState<React.Key[]>([]),
     [itemId, setItemId] = useState(''),
     [detailView, setDetailView] = useState<'parsed' | 'raw'>('parsed'),
@@ -245,7 +258,15 @@ export default function TasksPage({
       ? project.library.tasks.find((item) => item.id === run.taskId)
       : undefined,
     detail = tab === '任务' ? !!task : !!run,
-    item = run?.results.find((r) => r.id === itemId) ?? run?.results[0],
+    runResultGroups = useMemo(
+      () => groupRunResultsFailureFirst(run?.results ?? []),
+      [run?.results],
+    ),
+    orderedRunResults = useMemo(
+      () => orderRunResultsFailureFirst(run?.results ?? []),
+      [run?.results],
+    ),
+    item = run?.results.find((r) => r.id === itemId) ?? orderedRunResults[0],
     triageable = run?.results.filter((result) => result.status !== 'passed') ?? [],
     triaged = triageable.filter((result) => analysisFor(result)).length
   useEffect(() => {
@@ -294,6 +315,11 @@ export default function TasksPage({
     setReportOpen(false)
     setReport(null)
   }, [run?.id, taskId, tab])
+  useEffect(() => {
+    setExpandedResultGroups(
+      defaultExpandedResultGroups(groupRunResultsFailureFirst(run?.results ?? [])),
+    )
+  }, [run?.id, run?.results.length])
   function analysisFor(row: RunItem) {
     return analyses.find(
       (item) =>
@@ -688,6 +714,46 @@ export default function TasksPage({
     setTraceState({ status: 'idle', items: [] })
     setTab('执行记录')
   }
+  const normalizedQuery = query.trim().toLowerCase()
+  const filteredTasks = useMemo(
+    () =>
+      project.library.tasks.filter((t) => {
+        const matchQuery =
+          !normalizedQuery ||
+          `${t.name} ${t.projectVersion ?? ''}`.toLowerCase().includes(normalizedQuery)
+        return matchQuery && (status === 'all' || t.status === status)
+      }),
+    [project.library.tasks, normalizedQuery, status],
+  )
+  const taskGroups = useMemo(() => groupTasksByVersion(filteredTasks), [filteredTasks])
+  const taskNameById = useMemo(
+    () => new Map(project.library.tasks.map((t) => [t.id, t.name])),
+    [project.library.tasks],
+  )
+  const filteredRuns = useMemo(
+    () =>
+      project.runs.filter((r) => {
+        const matchQuery =
+          !normalizedQuery ||
+          `${r.taskName} ${r.id} ${r.projectVersion ?? ''}`.toLowerCase().includes(normalizedQuery)
+        return matchQuery && (taskFilter === 'all' || r.taskId === taskFilter)
+      }),
+    [project.runs, normalizedQuery, taskFilter],
+  )
+  const runGroups = useMemo(
+    () => groupRunsByTask(filteredRuns, taskNameById),
+    [filteredRuns, taskNameById],
+  )
+  const activeTaskGroupKeys = taskGroups
+    .map((group) => group.key)
+    .filter((key) => !collapsedTaskGroups.includes(key))
+  const activeRunGroupKeys = runGroups
+    .map((group) => group.key)
+    .filter((key) => !collapsedRunGroups.includes(key))
+  const allTaskGroupsCollapsed =
+    taskGroups.length > 0 && activeTaskGroupKeys.length === 0
+  const allRunGroupsCollapsed =
+    runGroups.length > 0 && activeRunGroupKeys.length === 0
   const taskColumns = [
     {
       title: '编号',
@@ -717,6 +783,7 @@ export default function TasksPage({
       },
     },
   ]
+  const groupedTaskColumns = taskColumns.filter((col) => col.dataIndex !== 'projectVersion')
   const runColumns = [
     {
       title: '执行编号',
@@ -742,6 +809,92 @@ export default function TasksPage({
       render: (_: unknown, r: DemoRun) => runCounts(r)[s],
     })),
   ]
+  const groupedRunColumns = runColumns.filter((col) => col.dataIndex !== 'taskName')
+  const runResultColumns = [
+    {
+      title: '编号',
+      dataIndex: 'id',
+      width: 95,
+      render: (id: string) => (
+        <code title={id}>{id.length > 15 ? id.slice(0, 8) : id}</code>
+      ),
+    },
+    { title: '名称', dataIndex: 'name' },
+    {
+      title: '修订',
+      dataIndex: 'revision',
+      width: 55,
+      render: (r: number) => `r${r}`,
+    },
+    {
+      title: '结果',
+      dataIndex: 'status',
+      width: 75,
+      render: (s: RunItem['status']) => <ResultTag status={s} />,
+    },
+    {
+      title: '交互分类',
+      width: 90,
+      render: (_: unknown, row: RunItem) => {
+        const kind = resolveOutcomeKind(row)
+        const meta = outcomeKindMeta[kind]
+        return (
+          <Tooltip title={row.outcomeReason || meta.description}>
+            <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>
+              {meta.label}
+            </Tag>
+          </Tooltip>
+        )
+      },
+    },
+    {
+      title: '检查项',
+      dataIndex: 'checks',
+      width: 80,
+      render: (_: unknown, row: RunItem) =>
+        row.checks?.length ? checkSummary(row.checks) : '—',
+    },
+    {
+      title: '流量',
+      dataIndex: 'traceCount',
+      width: 70,
+      render: (_: unknown, row: RunItem) =>
+        row.traceCount ? `${row.traceCount} 条` : '—',
+    },
+    {
+      title: '研判',
+      width: 120,
+      render: (_: unknown, row: RunItem) => {
+        if (row.status === 'passed') {
+          return <span className="muted">无需研判</span>
+        }
+        const analysis = analysisFor(row)
+        return (
+          <Button
+            size="small"
+            type="text"
+            onClick={(event) => {
+              event.stopPropagation()
+              openTriage(row)
+            }}
+          >
+            {analysis ? (
+              <>
+                <CategoryTag category={analysis.category} />
+                <span className="muted">{statusLabel(analysis.status)}</span>
+              </>
+            ) : (
+              <Tag>未研判</Tag>
+            )}
+          </Button>
+        )
+      },
+    },
+  ]
+  const groupedRunResultColumns = runResultColumns.filter((col) => col.dataIndex !== 'status')
+  const defaultResultKeys = defaultExpandedResultGroups(runResultGroups)
+  const allResultGroupsExpanded =
+    runResultGroups.length > 0 && expandedResultGroups.length === runResultGroups.length
   if (backend && loadState.status !== 'ready')
     return (
       <div className="tasks-page">
@@ -789,12 +942,47 @@ export default function TasksPage({
           aria-hidden={triageVisible && !listOpen}
         >
           <header className="task-list-heading">
-            <h2>
-              {tab === '任务' ? '任务' : '执行记录'}{' '}
-              <span className="count-pill">
-                {tab === '任务' ? project.library.tasks.length : project.runs.length}
-              </span>
-            </h2>
+            <div className="task-list-title-row">
+              <h2>
+                {tab === '任务' ? '任务' : '执行记录'}{' '}
+                <span className="count-pill">
+                  {tab === '任务' ? project.library.tasks.length : project.runs.length}
+                </span>
+              </h2>
+              <Space size={6} wrap>
+                {listMode === 'grouped' &&
+                  (tab === '任务' ? taskGroups.length > 1 : runGroups.length > 1) && (
+                    <Button
+                      size="small"
+                      type="text"
+                      onClick={() => {
+                        if (tab === '任务') {
+                          setCollapsedTaskGroups(
+                            allTaskGroupsCollapsed ? [] : taskGroups.map((g) => g.key),
+                          )
+                        } else {
+                          setCollapsedRunGroups(
+                            allRunGroupsCollapsed ? [] : runGroups.map((g) => g.key),
+                          )
+                        }
+                      }}
+                    >
+                      {(tab === '任务' ? allTaskGroupsCollapsed : allRunGroupsCollapsed)
+                        ? '全部展开'
+                        : '全部折叠'}
+                    </Button>
+                  )}
+                <Segmented
+                  size="small"
+                  value={listMode}
+                  onChange={(value) => setListMode(value as 'grouped' | 'flat')}
+                  options={[
+                    { value: 'grouped', label: '分组' },
+                    { value: 'flat', label: '列表' },
+                  ]}
+                />
+              </Space>
+            </div>
             <div className="table-tools">
               <Input
                 aria-label="搜索任务或执行"
@@ -855,41 +1043,197 @@ export default function TasksPage({
             </div>
           </header>
           {tab === '任务' ? (
-            <Table<LocalTask>
-              rowKey="id"
-              size="middle"
-              columns={taskColumns}
-              dataSource={project.library.tasks.filter(
-                (t) => t.name.includes(query) && (status === 'all' || t.status === status),
-              )}
-              rowSelection={{ selectedRowKeys: selected, onChange: setSelected }}
-              pagination={false}
-              scroll={{ x: 680 }}
-              rowClassName={(t) => (t.id === taskId ? 'selected-table-row' : '')}
-              onRow={(t) => ({
-                onClick: (e) => {
-                  if (!(e.target as HTMLElement).closest('.ant-checkbox-wrapper')) {
+            listMode === 'grouped' ? (
+              <div className="grouped-list-scroll">
+                {taskGroups.length === 0 ? (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无符合条件的任务" />
+                ) : (
+                  <Collapse
+                    className="grouped-collapse"
+                    activeKey={activeTaskGroupKeys}
+                    onChange={(keys) => {
+                      const open = new Set((Array.isArray(keys) ? keys : [keys]).map(String))
+                      setCollapsedTaskGroups(
+                        taskGroups.map((g) => g.key).filter((key) => !open.has(key)),
+                      )
+                    }}
+                    items={taskGroups.map((group) => {
+                      const isOpen = activeTaskGroupKeys.includes(group.key)
+                      const groupIds = new Set(group.items.map((t) => t.id))
+                      return {
+                        key: group.key,
+                        label: (
+                          <div className="group-header">
+                            <span className="group-header-main">
+                              {isOpen ? (
+                                <FolderOpenOutlined aria-hidden="true" />
+                              ) : (
+                                <FolderOutlined aria-hidden="true" />
+                              )}
+                              <span className="group-title" title={group.label}>
+                                {group.label}
+                              </span>
+                              <span className="count-pill">{group.items.length}</span>
+                            </span>
+                            <span className="group-header-meta">
+                              {group.lockedCount > 0 && (
+                                <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                                  已冻结 {group.lockedCount}
+                                </Tag>
+                              )}
+                              {group.draftCount > 0 && (
+                                <Tag style={{ marginInlineEnd: 0 }}>
+                                  可编辑 {group.draftCount}
+                                </Tag>
+                              )}
+                            </span>
+                          </div>
+                        ),
+                        children: (
+                          <Table<LocalTask>
+                            rowKey="id"
+                            size="small"
+                            columns={groupedTaskColumns}
+                            dataSource={group.items}
+                            rowSelection={{
+                              selectedRowKeys: selected.filter((key) => groupIds.has(String(key))),
+                              onChange: (keys) =>
+                                setSelected((prev) => [
+                                  ...prev.filter((key) => !groupIds.has(String(key))),
+                                  ...keys,
+                                ]),
+                            }}
+                            pagination={false}
+                            scroll={{ x: 560 }}
+                            rowClassName={(t) => (t.id === taskId ? 'selected-table-row' : '')}
+                            onRow={(t) => ({
+                              onClick: (e) => {
+                                if (!(e.target as HTMLElement).closest('.ant-checkbox-wrapper')) {
+                                  setTaskId(t.id)
+                                  setRemoveIds([])
+                                }
+                              },
+                              onContextMenu: (e) => {
+                                e.preventDefault()
+                                setTaskId(t.id)
+                              },
+                            })}
+                            components={{ body: { row: TaskRow } }}
+                          />
+                        ),
+                      }
+                    })}
+                  />
+                )}
+              </div>
+            ) : (
+              <Table<LocalTask>
+                rowKey="id"
+                size="middle"
+                columns={taskColumns}
+                dataSource={filteredTasks}
+                rowSelection={{ selectedRowKeys: selected, onChange: setSelected }}
+                pagination={false}
+                scroll={{ x: 680 }}
+                rowClassName={(t) => (t.id === taskId ? 'selected-table-row' : '')}
+                onRow={(t) => ({
+                  onClick: (e) => {
+                    if (!(e.target as HTMLElement).closest('.ant-checkbox-wrapper')) {
+                      setTaskId(t.id)
+                      setRemoveIds([])
+                    }
+                  },
+                  onContextMenu: (e) => {
+                    e.preventDefault()
                     setTaskId(t.id)
-                    setRemoveIds([])
-                  }
-                },
-                onContextMenu: (e) => {
-                  e.preventDefault()
-                  setTaskId(t.id)
-                },
-              })}
-              components={{ body: { row: TaskRow } }}
-            />
+                  },
+                })}
+                components={{ body: { row: TaskRow } }}
+              />
+            )
+          ) : listMode === 'grouped' ? (
+            <div className="grouped-list-scroll">
+              {runGroups.length === 0 ? (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无符合条件的执行记录" />
+              ) : (
+                <Collapse
+                  className="grouped-collapse"
+                  activeKey={activeRunGroupKeys}
+                  onChange={(keys) => {
+                    const open = new Set((Array.isArray(keys) ? keys : [keys]).map(String))
+                    setCollapsedRunGroups(
+                      runGroups.map((g) => g.key).filter((key) => !open.has(key)),
+                    )
+                  }}
+                  items={runGroups.map((group) => {
+                    const isOpen = activeRunGroupKeys.includes(group.key)
+                    const latestCounts = runCounts(group.latest)
+                    const latestTotal = group.latest.counts?.total ?? group.latest.results.length
+                    const latestFailed = latestCounts.failed + latestCounts.error
+                    return {
+                      key: group.key,
+                      label: (
+                        <div className="group-header">
+                          <span className="group-header-main">
+                            {isOpen ? (
+                              <FolderOpenOutlined aria-hidden="true" />
+                            ) : (
+                              <FolderOutlined aria-hidden="true" />
+                            )}
+                            <span className="group-title" title={group.taskName}>
+                              {group.taskName}
+                            </span>
+                            {group.projectVersion && (
+                              <Tag style={{ marginInlineEnd: 0 }}>{group.projectVersion}</Tag>
+                            )}
+                            <span className="count-pill">{group.items.length} 次</span>
+                          </span>
+                          <span className="group-header-meta">
+                            {group.latest.status === 'running' ? (
+                              <Tag color="processing" style={{ marginInlineEnd: 0 }}>
+                                {group.latest.executionStatus === 'pending' ? '排队中' : '执行中'}
+                              </Tag>
+                            ) : (
+                              <Tag
+                                color={latestFailed === 0 && latestTotal > 0 ? 'success' : 'warning'}
+                                style={{ marginInlineEnd: 0 }}
+                              >
+                                最近 {latestCounts.passed}/{latestTotal} 通过
+                              </Tag>
+                            )}
+                          </span>
+                        </div>
+                      ),
+                      children: (
+                        <Table<DemoRun>
+                          rowKey="id"
+                          size="small"
+                          columns={groupedRunColumns}
+                          dataSource={group.items}
+                          pagination={false}
+                          scroll={{ x: 600 }}
+                          rowClassName={(r) => (r.id === runId ? 'selected-table-row' : '')}
+                          onRow={(r) => ({
+                            onClick: () => showRun(r.id),
+                            onContextMenu: (e) => {
+                              e.preventDefault()
+                              showRun(r.id)
+                            },
+                          })}
+                          components={{ body: { row: TaskRow } }}
+                        />
+                      ),
+                    }
+                  })}
+                />
+              )}
+            </div>
           ) : (
             <Table<DemoRun>
               rowKey="id"
               size="middle"
               columns={runColumns}
-              dataSource={project.runs.filter(
-                (r) =>
-                  (r.taskName + r.id).includes(query) &&
-                  (taskFilter === 'all' || r.taskId === taskFilter),
-              )}
+              dataSource={filteredRuns}
               pagination={false}
               scroll={{ x: 780 }}
               rowClassName={(r) => (r.id === runId ? 'selected-table-row' : '')}
@@ -1411,96 +1755,105 @@ export default function TasksPage({
                       <span>已研判</span>
                     </div>
                   </div>
-                  <h3>本次执行的用例</h3>
-                  <Table<RunItem>
-                    rowKey="id"
-                    size="small"
-                    pagination={false}
-                    dataSource={run.results}
-                    rowClassName={(r) => (r.id === item?.id ? 'selected-table-row' : '')}
-                    onRow={(r) => ({ onClick: () => selectItem(r) })}
-                    columns={[
-                      {
-                        title: '编号',
-                        dataIndex: 'id',
-                        width: 95,
-                        render: (id: string) => (
-                          <code title={id}>{id.length > 15 ? id.slice(0, 8) : id}</code>
-                        ),
-                      },
-                      { title: '名称', dataIndex: 'name' },
-                      {
-                        title: '修订',
-                        dataIndex: 'revision',
-                        width: 55,
-                        render: (r: number) => `r${r}`,
-                      },
-                      {
-                        title: '结果',
-                        dataIndex: 'status',
-                        width: 75,
-                        render: (s: RunItem['status']) => <ResultTag status={s} />,
-                      },
-                      {
-                        title: '交互分类',
-                        width: 90,
-                        render: (_: unknown, row: RunItem) => {
-                          const kind = resolveOutcomeKind(row)
-                          const meta = outcomeKindMeta[kind]
-                          return (
-                            <Tooltip title={row.outcomeReason || meta.description}>
-                              <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>
-                                {meta.label}
-                              </Tag>
-                            </Tooltip>
-                          )
-                        },
-                      },
-                      {
-                        title: '检查项',
-                        dataIndex: 'checks',
-                        width: 80,
-                        render: (_: unknown, row: RunItem) =>
-                          row.checks?.length ? checkSummary(row.checks) : '—',
-                      },
-                      {
-                        title: '流量',
-                        dataIndex: 'traceCount',
-                        width: 70,
-                        render: (_: unknown, row: RunItem) =>
-                          row.traceCount ? `${row.traceCount} 条` : '—',
-                      },
-                      {
-                        title: '研判',
-                        width: 120,
-                        render: (_: unknown, row: RunItem) => {
-                          if (row.status === 'passed') {
-                            return <span className="muted">无需研判</span>
+                  <div className="section-title">
+                    <h3>
+                      本次执行的用例 <span className="count-pill">{run.results.length}</span>
+                    </h3>
+                    <Space size={6} wrap>
+                      {resultViewMode === 'grouped' && runResultGroups.length > 1 && (
+                        <Button
+                          size="small"
+                          type="text"
+                          onClick={() =>
+                            setExpandedResultGroups(
+                              allResultGroupsExpanded
+                                ? defaultResultKeys
+                                : runResultGroups.map((group) => group.status),
+                            )
                           }
-                          const analysis = analysisFor(row)
-                          return (
-                            <Button
+                        >
+                          {allResultGroupsExpanded ? '仅看异常' : '全部展开'}
+                        </Button>
+                      )}
+                      <Segmented
+                        size="small"
+                        value={resultViewMode}
+                        onChange={(value) => setResultViewMode(value as 'grouped' | 'flat')}
+                        options={[
+                          { value: 'grouped', label: '失败优先' },
+                          { value: 'flat', label: '全部列表' },
+                        ]}
+                      />
+                    </Space>
+                  </div>
+                  {resultViewMode === 'grouped' && runResultGroups.length > 0 ? (
+                    <Collapse
+                      className="grouped-collapse grouped-results-collapse"
+                      size="small"
+                      activeKey={expandedResultGroups}
+                      onChange={(keys) =>
+                        setExpandedResultGroups((Array.isArray(keys) ? keys : [keys]).map(String))
+                      }
+                      items={runResultGroups.map((group) => {
+                        const isOpen = expandedResultGroups.includes(group.status)
+                        const pending =
+                          group.status === 'passed'
+                            ? 0
+                            : group.items.filter((row) => !analysisFor(row)).length
+                        return {
+                          key: group.status,
+                          label: (
+                            <div className="group-header">
+                              <span className="group-header-main">
+                                {isOpen ? (
+                                  <FolderOpenOutlined aria-hidden="true" />
+                                ) : (
+                                  <FolderOutlined aria-hidden="true" />
+                                )}
+                                <ResultTag status={group.status} />
+                                <span className="count-pill">{group.items.length} 条</span>
+                              </span>
+                              <span className="group-header-meta">
+                                {group.status === 'passed' ? (
+                                  <span className="muted">
+                                    {isOpen ? '已展开' : '点击展开查看'}
+                                  </span>
+                                ) : (
+                                  <Tag
+                                    color={pending ? 'warning' : 'success'}
+                                    style={{ marginInlineEnd: 0 }}
+                                  >
+                                    {pending ? `待研判 ${pending}` : '已全部研判'}
+                                  </Tag>
+                                )}
+                              </span>
+                            </div>
+                          ),
+                          children: (
+                            <Table<RunItem>
+                              rowKey="id"
                               size="small"
-                              type="text"
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                openTriage(row)
-                              }}
-                            >
-                              {analysis ? (
-                                <>
-                                  <CategoryTag category={analysis.category} />
-                                  <span className="muted">{statusLabel(analysis.status)}</span>
-                                </>
-                              ) : (
-                                <Tag>未研判</Tag>
-                              )}
-                            </Button>
-                          )
-                        },
-                      },
-                    ]}
-                  />
+                              pagination={false}
+                              dataSource={group.items}
+                              rowClassName={(r) => (r.id === item?.id ? 'selected-table-row' : '')}
+                              onRow={(r) => ({ onClick: () => selectItem(r) })}
+                              columns={groupedRunResultColumns}
+                            />
+                          ),
+                        }
+                      })}
+                    />
+                  ) : (
+                    <Table<RunItem>
+                      rowKey="id"
+                      size="small"
+                      pagination={false}
+                      dataSource={orderedRunResults}
+                      rowClassName={(r) => (r.id === item?.id ? 'selected-table-row' : '')}
+                      onRow={(r) => ({ onClick: () => selectItem(r) })}
+                      columns={runResultColumns}
+                    />
+                  )}
                   <div className="result-details">
                     <div className="section-title">
                       <h3>结果明细</h3>

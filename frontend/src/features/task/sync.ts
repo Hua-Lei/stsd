@@ -143,6 +143,8 @@ export async function startTaskAndWait(
 ): Promise<TaskExecutionWait | null> {
   await startTask(projectId, taskId, actorId)
   const known = new Set(knownRunIds)
+  let lastRunId = ''
+  let lastStatus = ''
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     await sleep(1_000)
@@ -153,7 +155,11 @@ export async function startTaskAndWait(
       continue
     }
     if (known.has(status.task_run_id)) continue
-    onStatus?.(status)
+    if (status.task_run_id !== lastRunId || status.status !== lastStatus) {
+      lastRunId = status.task_run_id
+      lastStatus = status.status
+      onStatus?.(status)
+    }
     if (status.status === 'failed') {
       return { status, run: null }
     }

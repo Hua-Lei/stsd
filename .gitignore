@@ -30,3 +30,12 @@ htmlcov/
 *.db
 *.db-shm
 *.db-wal
+
+# Docker 数据卷、环境密钥与系统临时文件（不忽略 *.md）
+data/
+.env
+.env.*
+!.env.example
+.tmp.driveupload/
+.DS_Store
+Thumbs.db

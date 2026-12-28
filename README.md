@@ -14,7 +14,7 @@ STSD 面向 HTTP Web API 测试全流程，提供“需求与接口文档录入 
 | --- | --- |
 | 课程 / 赛道 | 《软件开发过程与技术》 / **B 赛道（大模型辅助 Web API 测试平台）** |
 | 小组编号 | **第 3 组** |
-| 当前主干基线 | commit `7458ee7`（2026-12-27） |
+| 当前主干基线 | commit `c28c31c`（2026-12-28） |
 | 正式冻结 Tag | `[待 W16 按公告冻结后回填，例如 v1.0-freeze]` |
 | 正式冻结 Commit | `[待冻结后回填]` |
 | 制品 SHA-256 | `[待冻结后回填]` |
@@ -31,7 +31,20 @@ STSD 面向 HTTP Web API 测试全流程，提供“需求与接口文档录入 
 | 李瑞修 | AI 运行时调研与评审成员 | 早期文档契约设计、AI 运行时与开源测试平台调研、全链路评审试用、A 组配对共测 |
 | 王翔 | 文档与测试成员 | 测试平台调研、多环境/任务执行/回归手工测试与边界异常记录、A 组配对共测 |
 
-> 学号、邮箱或个人贡献索引页链接：`[待 W16 补充：≤1 页个人贡献索引]`。
+> 学号、邮箱或个人贡献索引页链接：何炎见 [delivery-doc/个人贡献索引-何炎.md](delivery-doc/个人贡献索引-何炎.md)（≤1 页）；其余 4 位成员待 W16 补齐。
+
+---
+
+## 当前验收状态与已知限制
+
+> **核心结论**：B01–B08 平台代码链路与本地自动化测试已就绪，但**尚缺冻结版本在教师标准对象（≥12 条获批用例、正确基线 + 4 个缺陷变体）上的同版实测证据与正式《测试报告》，当前暂不能判定课程验收通过**。冻结前以 **B08 标准对象同版验证与《测试报告》** 为唯一主线，不再新增非阻塞扩展功能。
+
+- **版本冻结与测试对齐规则**：正式冻结采用 **annotated tag**（拟命名 `final-v1.0`），测试记录、路演演示与现场验收严格对应同一 tag；冻结前旧提交上的自测“通过”**不自动延续**到新版本。若冻结 tag 之后 `main` 仅合入文档微调，验收一律以冻结 tag 指向的 commit 为准。
+- **已知限制**：
+  1. B08 五项评价指标中“需求覆盖率”已由 `GET .../coverage` 自动计算，其余 4 项（候选可用率、缺陷检出率、报告准确率、正确基线误报数）暂未提供自动汇总接口，在《测试报告》中按原始分子/分母复算。
+  2. `k6` 性能/压测引擎与任务/结果分组视图属于扩展与体验优化，**不替代** B01–B08 核心评价及 B-P01–B-P05（衡量 B 平台自身性能）。
+  3. 干净容器部署/恢复演练、`STSD_RUNTIME=docker` 真实沙箱执行及 4 vCPU / 8 GiB 统一规格全量性能计时待冻结版同版补录。
+  4. 开发机若开启 Windows 全局系统代理可能拦截测试子进程访问 `127.0.0.1` 的回环请求（如 `tests/executor/test_pytest_evidence.py`），复验请在无代理或干净容器环境运行。
 
 ---
 
@@ -171,7 +184,7 @@ npm run dev
 1. **项目、版本与本轮范围（B01）**：创建项目 → 新建项目版本并上传需求文档（`requirements`）与接口说明（`openapi`）→ 配置本轮测试范围与排除项（`VersionScope`）→ 在「项目设置」配置目标环境（`target_version`、`base_url`、`auth_profiles` 多角色动态鉴权、`before_run`/`after_run` 清理钩子）。
 2. **模型生成计划/用例与人工审改（B02）**：进入 Agent 会话，让模型读取版本文档与 OpenAPI 生成测试点及 `pytest` 实现草稿 → 在待审批操作列表中勾选批准写入 → 核对需求关联、来源（`manual`/`ai`/`ai_edited`）、模型/提示版本与人工改动留痕，试跑草稿并按需修改。
 3. **人工审核冻结与锁定任务（B03）**：将审核通过的修订冻结（`frozen`，不可撤销）→ 新建任务清单、选择目标环境、加入已冻结修订并点击「锁定」（固化 `(testpoint_id, revision_ver)` 与环境配置快照）。
-4. **真实执行与证据复核（B04、B05）**：启动已锁定任务 → 在任务结果页查看逐项判定 `checks`、脱敏 `HttpTrace`、四分类归因（业务成功/业务拒绝/超时/连接失败）及 `after_run` 清理结果；可选补充演示 `k6` 压测及 `PerfMetricsPanel` 指标展示。
+4. **真实执行与证据复核（B04、B05）**：启动已锁定任务 → 在「任务与结果」页（任务按项目版本分组、执行记录按所属任务分组、单次执行结果按失败优先分组折叠，支持切换平铺列表）查看逐项判定 `checks`、脱敏 `HttpTrace`、四分类归因（业务成功/业务拒绝/超时/连接失败）及 `after_run` 清理结果；可选补充演示 `k6` 压测及 `PerfMetricsPanel` 指标展示。
 5. **失败研判、缺陷确认与导出（B06）**：在失败结果明细中按需调用「模型辅助分析」（建议与分析独立保存，不改变原始判定）→ 人工选择三分类（产品缺陷/用例错误/环境问题），填齐判定依据、预期、实际、重现步骤、环境与引用证据 → 确认研判（自动导出 Markdown）→ 全部失败确认后可生成运行级 AI 分析报告。
 6. **同用例回归复测与对比（B07）**：切换至修复版或正确基线环境，复用同一获批冻结修订发起回归任务 → 在「运行对比」中查看 `fixed`/`regressed`/`still_failing` 及检查项/性能差异 → 在已确认产品缺陷下登记回归验证记录（由服务端自动计算结论）→ 可选演示 Agent 跨版本差异影响分析。
 7. **独立复现与效果核对（B08）**：查看项目版本需求覆盖统计（`/coverage`），验证服务重启或干净容器部署后历史运行与原始证据持续可查。
@@ -190,16 +203,16 @@ npm run dev
 
 | 序号 | 交付制品 | 仓库位置 / 占位符 | 状态 |
 | --- | --- | --- | --- |
-| 1 | 项目计划书 | [delivery-doc/项目计划书.md](delivery-doc/项目计划书.md) | 已更新至 v2.1（保留 v1 原计划与变更记录） |
-| 2 | 需求规格说明书 | [delivery-doc/需求规格说明书.md](delivery-doc/需求规格说明书.md)（配套 [openapi.json](delivery-doc/openapi.json)） | 已更新至 v2.1 |
+| 1 | 项目计划书 | [delivery-doc/项目计划书.md](delivery-doc/项目计划书.md) | 已更新至 v2.2（保留 v1 原计划与变更记录） |
+| 2 | 需求规格说明书 | [delivery-doc/需求规格说明书.md](delivery-doc/需求规格说明书.md)（配套 [openapi.json](delivery-doc/openapi.json)） | 已更新至 v2.2 |
 | 3 | 系统设计文档 | [docs/domain-model.md](docs/domain-model.md)、[docs/api.md](docs/api.md)、[docs/contracts/](docs/contracts/README.md)、[docs/modules/](docs/README.md) | 已具备（按模块拆分维护） |
 | 4 | 测试计划 | `[待补：delivery-doc/测试计划.md]` | 待 W16 补充独立文档 |
-| 5 | 测试报告（含 12 例、基线+4 变体、共测、性能、UAT） | `[待补：delivery-doc/测试报告.md]`（性能脚本位于工作区 `performance_test/`） | 待 W16 汇总归档 |
-| 6 | 源代码 | 仓库根目录（当前基线 `7458ee7`，锁定文件见上方） | 已具备（待打冻结 Tag） |
+| 5 | 测试报告（含 12 例、基线+4 变体、共测、性能、UAT） | `[待补：delivery-doc/测试报告.md]`（将按 B01–B08 编号组织并直链原始请求/响应/判定/回归证据；性能脚本位于工作区 `performance_test/`） | 冻结前唯一主线（待补） |
+| 6 | 源代码 | 仓库根目录（当前基线 `c28c31c`，锁定文件见上方） | 已具备（待打冻结 Tag） |
 | 7 | 完整可运行的系统软件（发布版） | [docker-compose.yml](docker-compose.yml)、[Dockerfile.backend](Dockerfile.backend)、[frontend/Dockerfile](frontend/Dockerfile) | 已具备（待冻结版干净环境核验） |
 | 8 | 部署与恢复说明及验证记录 | 本文「快速启动」；`[待补：delivery-doc/部署与恢复验证记录.md]` | 待补至少一次真实部署/恢复演练记录 |
 | 9 | 项目结项报告 | [delivery-doc/项目结项报告.md](delivery-doc/项目结项报告.md) | 冻结候选版（待回填实测数据与 Tag） |
-| 10 | 过程记录、个人贡献索引与 AI 使用声明 | [weekly-report/](weekly-report/)（7 期周报）、[docs/issue.md](docs/issue.md)；`[待补：个人贡献索引（≤1 页）与 AI 使用声明]` | 周报与 Issue 完备，索引与声明待补 |
+| 10 | 过程记录、个人贡献索引与 AI 使用声明 | [weekly-report/](weekly-report/)（8 期周报，最新 [项目周报-20261228.md](weekly-report/项目周报-20261228.md)）、[docs/issue.md](docs/issue.md)、[delivery-doc/个人贡献索引-何炎.md](delivery-doc/个人贡献索引-何炎.md)、[delivery-doc/AI使用声明-何炎.md](delivery-doc/AI使用声明-何炎.md) | 周报与何炎个人材料已完成；其余 4 位成员贡献索引及全组汇总 AI 声明待补 |
 | 11 | 团队汇报 PPT 与演示清单 | `[待补：delivery-doc/汇报PPT与演示清单]` | 待 W16 补交 |
 
 ### 设计与过程文档导航
@@ -210,3 +223,18 @@ npm run dev
 - [docs/contracts/README.md](docs/contracts/README.md) —— 跨模块实现声明与事件载荷契约
 - [docs/modules/task/tasklist.md](docs/modules/task/tasklist.md) / [docs/modules/task/results.md](docs/modules/task/results.md) / [docs/modules/analysis/analysis.md](docs/modules/analysis/analysis.md) —— 任务规划、执行结果与失败研判模块规格
 - [delivery-doc/业务范围.md](delivery-doc/业务范围.md) —— 业务边界说明
+
+---
+
+## 12 月 31 日前收口自查清单（对照教师 2026-12-27 反馈）
+
+- [ ] 根 README 已包含组号、成员、当前 commit/tag、启动、重置、演示账号和材料索引（*结构与索引已补全，正式 tag 与演示账号待回填*）
+- [ ] 已打冻结 annotated tag（如 `final-v1.0`），测试、演示、验收都指向同一版本
+- [ ] 计划、需求、设计、测试计划、测试报告可在仓库中打开（*计划、需求、设计已就绪；独立测试计划与测试报告待补*）
+- [x] B 组已核对 B01–B08，未完成项已写明限制（*见上方「当前验收状态与已知限制」与 [delivery-doc/项目结项报告.md](delivery-doc/项目结项报告.md)*）
+- [ ] 已完成一次干净环境启动、健康检查、数据重置和恢复/回滚，并留下记录
+- [ ] 已完成配对共测记录（*实测已开展，待整理归档*）
+- [ ] 每人已提交不超过 1 页的贡献索引（*已完成何炎 [个人贡献索引-何炎.md](delivery-doc/个人贡献索引-何炎.md)，其余 4 人待补*）
+- [ ] 已提交 AI 使用声明（*已完成何炎 [AI使用声明-何炎.md](delivery-doc/AI使用声明-何炎.md)，全组汇总待补*）
+- [x] 缺失周报已补齐（*已补交 [项目周报-20261228.md](weekly-report/项目周报-20261228.md)，W9–W16 共 8 期不断档*）
+- [ ] 已准备路演 PPT 和演示账号

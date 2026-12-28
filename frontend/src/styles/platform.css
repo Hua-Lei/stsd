@@ -1070,7 +1070,7 @@
   padding: 0 !important;
 }
 .grouped-collapse .ant-table-wrapper {
-  overflow-x: auto;
+  overflow: visible;
 }
 .group-header {
   display: flex;
@@ -1384,11 +1384,11 @@
 .task-detail-scroll .ant-table {
   font-size: 11px;
 }
-.task-detail-scroll .ant-collapse:not(.trace-collapse) .ant-collapse-header {
+.task-detail-scroll .ant-collapse:not(.trace-collapse):not(.grouped-collapse) .ant-collapse-header {
   padding-left: 0 !important;
   font-weight: 600;
 }
-.task-detail-scroll .ant-collapse:not(.trace-collapse) .ant-collapse-body {
+.task-detail-scroll .ant-collapse:not(.trace-collapse):not(.grouped-collapse) .ant-collapse-body {
   padding-left: 0 !important;
 }
 .task-detail-scroll .trace-collapse .ant-collapse-header {

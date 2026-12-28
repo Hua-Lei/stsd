@@ -820,21 +820,28 @@ export default function App() {
         state.account?.id || 'web-console',
         knownRunIds,
         (status) => {
-          setState((current) => ({
-            ...current,
-            projects: current.projects.map((item) =>
-              item.id === project.id
-                ? {
-                    ...item,
-                    runs: item.runs.map((entry) =>
-                      entry.id === placeholderId
-                        ? { ...entry, executionStatus: status.status }
-                        : entry,
-                    ),
-                  }
-                : item,
-            ),
-          }))
+          setState((current) => {
+            const target = current.projects.find((item) => item.id === project.id)
+            const existing = target?.runs.find((entry) => entry.id === placeholderId)
+            if (!target || !existing || existing.executionStatus === status.status) {
+              return current
+            }
+            return {
+              ...current,
+              projects: current.projects.map((item) =>
+                item.id === project.id
+                  ? {
+                      ...item,
+                      runs: item.runs.map((entry) =>
+                        entry.id === placeholderId
+                          ? { ...entry, executionStatus: status.status }
+                          : entry,
+                      ),
+                    }
+                  : item,
+              ),
+            }
+          })
         },
       )
       hideLoading()

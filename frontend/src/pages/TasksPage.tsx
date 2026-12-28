@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { copyText } from '../utils/browser'
 import {
   Alert,
@@ -22,7 +22,7 @@ import {
   Tooltip,
   Tree,
 } from 'antd'
-import type { TreeDataNode } from 'antd'
+import type { TableColumnsType, TreeDataNode } from 'antd'
 import {
   CloseOutlined,
   CopyOutlined,
@@ -83,6 +83,20 @@ import {
 } from '../features/task/grouping'
 import RevisionPinPicker from '../components/RevisionPinPicker'
 type ResultStatus = RunItem['status'] | RunCheck['status']
+const DEFAULT_EXPANDED_GROUP_LIMIT = 3
+const SEARCH_EXPANDED_GROUP_LIMIT = 5
+const LIST_PAGINATION = {
+  pageSize: 20,
+  size: 'small' as const,
+  showSizeChanger: false,
+  hideOnSinglePage: true,
+}
+const DETAIL_PAGINATION = {
+  pageSize: 25,
+  size: 'small' as const,
+  showSizeChanger: false,
+  hideOnSinglePage: true,
+}
 const resultLabels: Record<ResultStatus, string> = {
   passed: '通过',
   failed: '失败',
@@ -210,9 +224,9 @@ export default function TasksPage({
     [taskFilter, setTaskFilter] = useState('all'),
     [listMode, setListMode] = useState<'grouped' | 'flat'>('grouped'),
     [resultViewMode, setResultViewMode] = useState<'grouped' | 'flat'>('grouped'),
-    [collapsedTaskGroups, setCollapsedTaskGroups] = useState<string[]>([]),
-    [collapsedRunGroups, setCollapsedRunGroups] = useState<string[]>([]),
-    [expandedResultGroups, setExpandedResultGroups] = useState<string[]>([]),
+    [taskExpandedByProject, setTaskExpandedByProject] = useState<Record<string, string[]>>({}),
+    [runExpandedByProject, setRunExpandedByProject] = useState<Record<string, string[]>>({}),
+    [resultExpandedByRun, setResultExpandedByRun] = useState<Record<string, string[]>>({}),
     [selected, setSelected] = useState<React.Key[]>([]),
     [itemId, setItemId] = useState(''),
     [detailView, setDetailView] = useState<'parsed' | 'raw'>('parsed'),
@@ -267,8 +281,33 @@ export default function TasksPage({
       [run?.results],
     ),
     item = run?.results.find((r) => r.id === itemId) ?? orderedRunResults[0],
+    { latestRunByTaskId, runningTaskIds } = useMemo(() => {
+      const latest = new Map<string, DemoRun>()
+      const running = new Set<string>()
+      for (const r of project.runs) {
+        if (!latest.has(r.taskId)) latest.set(r.taskId, r)
+        if (r.status === 'running') running.add(r.taskId)
+      }
+      return { latestRunByTaskId: latest, runningTaskIds: running }
+    }, [project.runs]),
+    runsForCurrentTask = useMemo(
+      () => (task ? project.runs.filter((r) => r.taskId === task.id) : []),
+      [project.runs, task],
+    ),
+    analysisByKey = useMemo(() => {
+      const map = new Map<string, AnalysisSummary>()
+      if (!run?.id) return map
+      for (const entry of analyses) {
+        if (entry.run_id === run.id) {
+          map.set(`${entry.testpoint_id}:${entry.revision_ver}`, entry)
+        }
+      }
+      return map
+    }, [analyses, run?.id]),
     triageable = run?.results.filter((result) => result.status !== 'passed') ?? [],
-    triaged = triageable.filter((result) => analysisFor(result)).length
+    triaged = triageable.filter((result) =>
+      analysisByKey.has(`${result.id}:${result.revision}`),
+    ).length
   useEffect(() => {
     if (!backend || !project.id) {
       setTaskEnvs([])
@@ -315,26 +354,17 @@ export default function TasksPage({
     setReportOpen(false)
     setReport(null)
   }, [run?.id, taskId, tab])
-  useEffect(() => {
-    setExpandedResultGroups(
-      defaultExpandedResultGroups(groupRunResultsFailureFirst(run?.results ?? [])),
-    )
-  }, [run?.id, run?.results.length])
-  function analysisFor(row: RunItem) {
-    return analyses.find(
-      (item) =>
-        item.run_id === run?.id &&
-        item.testpoint_id === row.id &&
-        item.revision_ver === row.revision,
-    )
-  }
-  function openTriage(row: RunItem) {
+  const analysisFor = useCallback(
+    (row: RunItem) => analysisByKey.get(`${row.id}:${row.revision}`),
+    [analysisByKey],
+  )
+  const openTriage = useCallback((row: RunItem) => {
     setItemId(row.id)
     setTraceState({ status: 'idle', items: [] })
     setTriageItem(row)
     setListOpen(false)
     setTriageVisible(true)
-  }
+  }, [])
   function closeTriage() {
     setTriageVisible(false)
     setListOpen(false)
@@ -526,7 +556,7 @@ export default function TasksPage({
       name: item.name,
       revision: item.revision,
     }))
-    const latest = project.runs.find((item) => item.taskId === task.id)
+    const latest = latestRunByTaskId.get(task.id)
     let failed: RegressionCase[] = []
     if (latest) {
       let results = latest.results
@@ -744,157 +774,208 @@ export default function TasksPage({
     () => groupRunsByTask(filteredRuns, taskNameById),
     [filteredRuns, taskNameById],
   )
-  const activeTaskGroupKeys = taskGroups
-    .map((group) => group.key)
-    .filter((key) => !collapsedTaskGroups.includes(key))
-  const activeRunGroupKeys = runGroups
-    .map((group) => group.key)
-    .filter((key) => !collapsedRunGroups.includes(key))
-  const allTaskGroupsCollapsed =
-    taskGroups.length > 0 && activeTaskGroupKeys.length === 0
-  const allRunGroupsCollapsed =
-    runGroups.length > 0 && activeRunGroupKeys.length === 0
-  const taskColumns = [
-    {
-      title: '编号',
-      dataIndex: 'id',
-      width: 95,
-      render: (id: string) => <code title={id}>{id.length > 15 ? id.slice(0, 8) : id}</code>,
-    },
-    { title: '名称', dataIndex: 'name', width: 210 },
-    { title: '项目版本', dataIndex: 'projectVersion', width: 95 },
-    {
-      title: '清单状态',
-      dataIndex: 'status',
-      width: 100,
-      render: (s: string) => (
-        <Tag color={s === 'locked' ? 'blue' : 'default'}>
-          {s === 'locked' ? '已冻结' : '可编辑'}
-        </Tag>
-      ),
-    },
-    { title: '用例', width: 65, render: (_: unknown, t: LocalTask) => t.snapshots?.length ?? 0 },
-    {
-      title: '最近通过',
-      width: 90,
-      render: (_: unknown, t: LocalTask) => {
-        const last = project.runs.find((r) => r.taskId === t.id)
-        return last ? `${runCounts(last).passed}/${last.counts?.total ?? last.results.length}` : '—'
+  const expandLimit = normalizedQuery ? SEARCH_EXPANDED_GROUP_LIMIT : DEFAULT_EXPANDED_GROUP_LIMIT
+  const storedTaskExpanded = taskExpandedByProject[project.id]
+  const activeTaskGroupKeys = useMemo(() => {
+    const valid = new Set(taskGroups.map((group) => group.key))
+    if (storedTaskExpanded !== undefined) {
+      return storedTaskExpanded.filter((key) => valid.has(key))
+    }
+    const keys = taskGroups.slice(0, expandLimit).map((group) => group.key)
+    if (taskId) {
+      const owner = taskGroups.find((group) => group.items.some((t) => t.id === taskId))
+      if (owner && !keys.includes(owner.key)) keys.push(owner.key)
+    }
+    return keys
+  }, [taskGroups, storedTaskExpanded, expandLimit, taskId])
+  const storedRunExpanded = runExpandedByProject[project.id]
+  const activeRunGroupKeys = useMemo(() => {
+    const valid = new Set(runGroups.map((group) => group.key))
+    if (storedRunExpanded !== undefined) {
+      return storedRunExpanded.filter((key) => valid.has(key))
+    }
+    const keys = runGroups.slice(0, expandLimit).map((group) => group.key)
+    if (runId) {
+      const owner = runGroups.find((group) => group.items.some((r) => r.id === runId))
+      if (owner && !keys.includes(owner.key)) keys.push(owner.key)
+    }
+    return keys
+  }, [runGroups, storedRunExpanded, expandLimit, runId])
+  const allTaskGroupsExpanded =
+    taskGroups.length > 0 && activeTaskGroupKeys.length === taskGroups.length
+  const allRunGroupsExpanded =
+    runGroups.length > 0 && activeRunGroupKeys.length === runGroups.length
+  const taskColumns = useMemo<TableColumnsType<LocalTask>>(
+    () => [
+      {
+        title: '编号',
+        dataIndex: 'id',
+        width: 95,
+        render: (id: string) => <code title={id}>{id.length > 15 ? id.slice(0, 8) : id}</code>,
       },
-    },
-  ]
-  const groupedTaskColumns = taskColumns.filter((col) => col.dataIndex !== 'projectVersion')
-  const runColumns = [
-    {
-      title: '执行编号',
-      dataIndex: 'id',
-      width: 150,
-      render: (id: string) => <code title={id}>{id.length > 14 ? `${id.slice(0, 12)}…` : id}</code>,
-    },
-    { title: '所属任务', dataIndex: 'taskName', width: 200 },
-    {
-      title: '记录时间',
-      dataIndex: 'createdAt',
-      width: 170,
-      render: (value: string) => formatDateTime(value),
-    },
-    {
-      title: '总数',
-      width: 60,
-      render: (_: unknown, r: DemoRun) => r.counts?.total ?? r.results.length,
-    },
-    ...(['passed', 'failed', 'error', 'not_run'] as const).map((s) => ({
-      title: resultLabels[s],
-      width: 65,
-      render: (_: unknown, r: DemoRun) => runCounts(r)[s],
-    })),
-  ]
-  const groupedRunColumns = runColumns.filter((col) => col.dataIndex !== 'taskName')
-  const runResultColumns = [
-    {
-      title: '编号',
-      dataIndex: 'id',
-      width: 95,
-      render: (id: string) => (
-        <code title={id}>{id.length > 15 ? id.slice(0, 8) : id}</code>
-      ),
-    },
-    { title: '名称', dataIndex: 'name' },
-    {
-      title: '修订',
-      dataIndex: 'revision',
-      width: 55,
-      render: (r: number) => `r${r}`,
-    },
-    {
-      title: '结果',
-      dataIndex: 'status',
-      width: 75,
-      render: (s: RunItem['status']) => <ResultTag status={s} />,
-    },
-    {
-      title: '交互分类',
-      width: 90,
-      render: (_: unknown, row: RunItem) => {
-        const kind = resolveOutcomeKind(row)
-        const meta = outcomeKindMeta[kind]
-        return (
-          <Tooltip title={row.outcomeReason || meta.description}>
-            <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>
-              {meta.label}
-            </Tag>
-          </Tooltip>
-        )
+      { title: '名称', dataIndex: 'name', ellipsis: true },
+      { title: '项目版本', dataIndex: 'projectVersion', width: 95 },
+      {
+        title: '清单状态',
+        dataIndex: 'status',
+        width: 90,
+        render: (s: string) => (
+          <Tag color={s === 'locked' ? 'blue' : 'default'}>
+            {s === 'locked' ? '已冻结' : '可编辑'}
+          </Tag>
+        ),
       },
-    },
-    {
-      title: '检查项',
-      dataIndex: 'checks',
-      width: 80,
-      render: (_: unknown, row: RunItem) =>
-        row.checks?.length ? checkSummary(row.checks) : '—',
-    },
-    {
-      title: '流量',
-      dataIndex: 'traceCount',
-      width: 70,
-      render: (_: unknown, row: RunItem) =>
-        row.traceCount ? `${row.traceCount} 条` : '—',
-    },
-    {
-      title: '研判',
-      width: 120,
-      render: (_: unknown, row: RunItem) => {
-        if (row.status === 'passed') {
-          return <span className="muted">无需研判</span>
-        }
-        const analysis = analysisFor(row)
-        return (
-          <Button
-            size="small"
-            type="text"
-            onClick={(event) => {
-              event.stopPropagation()
-              openTriage(row)
-            }}
-          >
-            {analysis ? (
-              <>
-                <CategoryTag category={analysis.category} />
-                <span className="muted">{statusLabel(analysis.status)}</span>
-              </>
-            ) : (
-              <Tag>未研判</Tag>
-            )}
-          </Button>
-        )
+      { title: '用例', width: 60, render: (_: unknown, t: LocalTask) => t.snapshots?.length ?? 0 },
+      {
+        title: '最近通过',
+        width: 85,
+        render: (_: unknown, t: LocalTask) => {
+          const last = latestRunByTaskId.get(t.id)
+          return last
+            ? `${runCounts(last).passed}/${last.counts?.total ?? last.results.length}`
+            : '—'
+        },
       },
-    },
-  ]
-  const groupedRunResultColumns = runResultColumns.filter((col) => col.dataIndex !== 'status')
-  const defaultResultKeys = defaultExpandedResultGroups(runResultGroups)
+    ],
+    [latestRunByTaskId],
+  )
+  const groupedTaskColumns = useMemo(
+    () => taskColumns.filter((col) => ('dataIndex' in col ? col.dataIndex !== 'projectVersion' : true)),
+    [taskColumns],
+  )
+  const runColumns = useMemo<TableColumnsType<DemoRun>>(
+    () => [
+      {
+        title: '执行编号',
+        dataIndex: 'id',
+        width: 135,
+        render: (id: string) => (
+          <code title={id}>{id.length > 14 ? `${id.slice(0, 12)}…` : id}</code>
+        ),
+      },
+      { title: '所属任务', dataIndex: 'taskName', width: 180, ellipsis: true },
+      {
+        title: '记录时间',
+        dataIndex: 'createdAt',
+        width: 155,
+        render: (value: string) => formatDateTime(value),
+      },
+      {
+        title: '总数',
+        width: 55,
+        render: (_: unknown, r: DemoRun) => r.counts?.total ?? r.results.length,
+      },
+      ...(['passed', 'failed', 'error', 'not_run'] as const).map((s) => ({
+        title: resultLabels[s],
+        width: 58,
+        render: (_: unknown, r: DemoRun) => runCounts(r)[s],
+      })),
+    ],
+    [],
+  )
+  const groupedRunColumns = useMemo(
+    () => runColumns.filter((col) => ('dataIndex' in col ? col.dataIndex !== 'taskName' : true)),
+    [runColumns],
+  )
+  const runResultColumns = useMemo<TableColumnsType<RunItem>>(
+    () => [
+      {
+        title: '编号',
+        dataIndex: 'id',
+        width: 90,
+        render: (id: string) => (
+          <code title={id}>{id.length > 15 ? id.slice(0, 8) : id}</code>
+        ),
+      },
+      { title: '名称', dataIndex: 'name', ellipsis: true },
+      {
+        title: '修订',
+        dataIndex: 'revision',
+        width: 52,
+        render: (r: number) => `r${r}`,
+      },
+      {
+        title: '结果',
+        dataIndex: 'status',
+        width: 72,
+        render: (s: RunItem['status']) => <ResultTag status={s} />,
+      },
+      {
+        title: '交互分类',
+        width: 88,
+        render: (_: unknown, row: RunItem) => {
+          const kind = resolveOutcomeKind(row)
+          const meta = outcomeKindMeta[kind]
+          return (
+            <Tooltip title={row.outcomeReason || meta.description}>
+              <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>
+                {meta.label}
+              </Tag>
+            </Tooltip>
+          )
+        },
+      },
+      {
+        title: '检查项',
+        dataIndex: 'checks',
+        width: 72,
+        render: (_: unknown, row: RunItem) =>
+          row.checks?.length ? checkSummary(row.checks) : '—',
+      },
+      {
+        title: '流量',
+        dataIndex: 'traceCount',
+        width: 68,
+        render: (_: unknown, row: RunItem) =>
+          row.traceCount ? `${row.traceCount} 条` : '—',
+      },
+      {
+        title: '研判',
+        width: 115,
+        render: (_: unknown, row: RunItem) => {
+          if (row.status === 'passed') {
+            return <span className="muted">无需研判</span>
+          }
+          const analysis = analysisFor(row)
+          return (
+            <Button
+              size="small"
+              type="text"
+              onClick={(event) => {
+                event.stopPropagation()
+                openTriage(row)
+              }}
+            >
+              {analysis ? (
+                <>
+                  <CategoryTag category={analysis.category} />
+                  <span className="muted">{statusLabel(analysis.status)}</span>
+                </>
+              ) : (
+                <Tag>未研判</Tag>
+              )}
+            </Button>
+          )
+        },
+      },
+    ],
+    [analysisFor, openTriage],
+  )
+  const groupedRunResultColumns = useMemo(
+    () => runResultColumns.filter((col) => ('dataIndex' in col ? col.dataIndex !== 'status' : true)),
+    [runResultColumns],
+  )
+  const defaultResultKeys = useMemo(
+    () => defaultExpandedResultGroups(runResultGroups),
+    [runResultGroups],
+  )
+  const currentRunKey = run ? `${run.id}:${run.results.length}` : ''
+  const activeResultGroupKeys =
+    currentRunKey && resultExpandedByRun[currentRunKey]
+      ? resultExpandedByRun[currentRunKey]
+      : defaultResultKeys
   const allResultGroupsExpanded =
-    runResultGroups.length > 0 && expandedResultGroups.length === runResultGroups.length
+    runResultGroups.length > 0 && activeResultGroupKeys.length === runResultGroups.length
   if (backend && loadState.status !== 'ready')
     return (
       <div className="tasks-page">
@@ -957,19 +1038,17 @@ export default function TasksPage({
                       type="text"
                       onClick={() => {
                         if (tab === '任务') {
-                          setCollapsedTaskGroups(
-                            allTaskGroupsCollapsed ? [] : taskGroups.map((g) => g.key),
-                          )
+                          const next = allTaskGroupsExpanded ? [] : taskGroups.map((g) => g.key)
+                          setTaskExpandedByProject((prev) => ({ ...prev, [project.id]: next }))
                         } else {
-                          setCollapsedRunGroups(
-                            allRunGroupsCollapsed ? [] : runGroups.map((g) => g.key),
-                          )
+                          const next = allRunGroupsExpanded ? [] : runGroups.map((g) => g.key)
+                          setRunExpandedByProject((prev) => ({ ...prev, [project.id]: next }))
                         }
                       }}
                     >
-                      {(tab === '任务' ? allTaskGroupsCollapsed : allRunGroupsCollapsed)
-                        ? '全部展开'
-                        : '全部折叠'}
+                      {(tab === '任务' ? allTaskGroupsExpanded : allRunGroupsExpanded)
+                        ? '全部折叠'
+                        : '全部展开'}
                     </Button>
                   )}
                 <Segmented
@@ -988,7 +1067,26 @@ export default function TasksPage({
                 aria-label="搜索任务或执行"
                 prefix={<SearchOutlined aria-hidden="true" />}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  const nextValue = e.target.value
+                  const wasEmpty = query.trim().length === 0
+                  const willBeEmpty = nextValue.trim().length === 0
+                  setQuery(nextValue)
+                  if (wasEmpty !== willBeEmpty) {
+                    setTaskExpandedByProject((prev) => {
+                      if (!(project.id in prev)) return prev
+                      const next = { ...prev }
+                      delete next[project.id]
+                      return next
+                    })
+                    setRunExpandedByProject((prev) => {
+                      if (!(project.id in prev)) return prev
+                      const next = { ...prev }
+                      delete next[project.id]
+                      return next
+                    })
+                  }
+                }}
                 allowClear
                 placeholder={tab === '任务' ? '搜索任务名称' : '搜索执行编号或任务'}
               />
@@ -1050,12 +1148,11 @@ export default function TasksPage({
                 ) : (
                   <Collapse
                     className="grouped-collapse"
+                    destroyOnHidden
                     activeKey={activeTaskGroupKeys}
                     onChange={(keys) => {
-                      const open = new Set((Array.isArray(keys) ? keys : [keys]).map(String))
-                      setCollapsedTaskGroups(
-                        taskGroups.map((g) => g.key).filter((key) => !open.has(key)),
-                      )
+                      const next = (Array.isArray(keys) ? keys : [keys]).map(String)
+                      setTaskExpandedByProject((prev) => ({ ...prev, [project.id]: next }))
                     }}
                     items={taskGroups.map((group) => {
                       const isOpen = activeTaskGroupKeys.includes(group.key)
@@ -1103,8 +1200,7 @@ export default function TasksPage({
                                   ...keys,
                                 ]),
                             }}
-                            pagination={false}
-                            scroll={{ x: 560 }}
+                            pagination={LIST_PAGINATION}
                             rowClassName={(t) => (t.id === taskId ? 'selected-table-row' : '')}
                             onRow={(t) => ({
                               onClick: (e) => {
@@ -1113,12 +1209,7 @@ export default function TasksPage({
                                   setRemoveIds([])
                                 }
                               },
-                              onContextMenu: (e) => {
-                                e.preventDefault()
-                                setTaskId(t.id)
-                              },
                             })}
-                            components={{ body: { row: TaskRow } }}
                           />
                         ),
                       }
@@ -1133,7 +1224,7 @@ export default function TasksPage({
                 columns={taskColumns}
                 dataSource={filteredTasks}
                 rowSelection={{ selectedRowKeys: selected, onChange: setSelected }}
-                pagination={false}
+                pagination={LIST_PAGINATION}
                 scroll={{ x: 680 }}
                 rowClassName={(t) => (t.id === taskId ? 'selected-table-row' : '')}
                 onRow={(t) => ({
@@ -1143,12 +1234,7 @@ export default function TasksPage({
                       setRemoveIds([])
                     }
                   },
-                  onContextMenu: (e) => {
-                    e.preventDefault()
-                    setTaskId(t.id)
-                  },
                 })}
-                components={{ body: { row: TaskRow } }}
               />
             )
           ) : listMode === 'grouped' ? (
@@ -1158,12 +1244,11 @@ export default function TasksPage({
               ) : (
                 <Collapse
                   className="grouped-collapse"
+                  destroyOnHidden
                   activeKey={activeRunGroupKeys}
                   onChange={(keys) => {
-                    const open = new Set((Array.isArray(keys) ? keys : [keys]).map(String))
-                    setCollapsedRunGroups(
-                      runGroups.map((g) => g.key).filter((key) => !open.has(key)),
-                    )
+                    const next = (Array.isArray(keys) ? keys : [keys]).map(String)
+                    setRunExpandedByProject((prev) => ({ ...prev, [project.id]: next }))
                   }}
                   items={runGroups.map((group) => {
                     const isOpen = activeRunGroupKeys.includes(group.key)
@@ -1210,17 +1295,11 @@ export default function TasksPage({
                           size="small"
                           columns={groupedRunColumns}
                           dataSource={group.items}
-                          pagination={false}
-                          scroll={{ x: 600 }}
+                          pagination={LIST_PAGINATION}
                           rowClassName={(r) => (r.id === runId ? 'selected-table-row' : '')}
                           onRow={(r) => ({
                             onClick: () => showRun(r.id),
-                            onContextMenu: (e) => {
-                              e.preventDefault()
-                              showRun(r.id)
-                            },
                           })}
-                          components={{ body: { row: TaskRow } }}
                         />
                       ),
                     }
@@ -1234,17 +1313,12 @@ export default function TasksPage({
               size="middle"
               columns={runColumns}
               dataSource={filteredRuns}
-              pagination={false}
+              pagination={LIST_PAGINATION}
               scroll={{ x: 780 }}
               rowClassName={(r) => (r.id === runId ? 'selected-table-row' : '')}
               onRow={(r) => ({
                 onClick: () => showRun(r.id),
-                onContextMenu: (e) => {
-                  e.preventDefault()
-                  showRun(r.id)
-                },
               })}
-              components={{ body: { row: TaskRow } }}
             />
           )}
           <footer className="table-footer">
@@ -1298,8 +1372,7 @@ export default function TasksPage({
                       type="primary"
                       icon={<PlayCircleOutlined aria-hidden="true" />}
                       disabled={
-                        task.status !== 'locked' ||
-                        project.runs.some((r) => r.taskId === task.id && r.status === 'running')
+                        task.status !== 'locked' || runningTaskIds.has(task.id)
                       }
                       onClick={() => onRun(task.id)}
                     >
@@ -1333,7 +1406,7 @@ export default function TasksPage({
                     {backend &&
                       task.sourceRunId &&
                       (() => {
-                        const latest = project.runs.find((item) => item.taskId === task.id)
+                        const latest = latestRunByTaskId.get(task.id)
                         return latest ? (
                           <Button
                             icon={<CopyOutlined aria-hidden="true" />}
@@ -1493,7 +1566,7 @@ export default function TasksPage({
                   <Table
                     rowKey="id"
                     size="small"
-                    pagination={false}
+                    pagination={DETAIL_PAGINATION}
                     dataSource={task.snapshots ?? []}
                     rowSelection={
                       task.status === 'locked'
@@ -1543,9 +1616,7 @@ export default function TasksPage({
                     />
                   )}
                   <div className="run-history">
-                    {project.runs
-                      .filter((r) => r.taskId === task.id)
-                      .map((r) => (
+                    {runsForCurrentTask.map((r) => (
                         <button key={r.id} onClick={() => showRun(r.id)}>
                           <strong>{r.id}</strong>
                           <span>{formatDateTime(r.createdAt)}</span>
@@ -1566,7 +1637,7 @@ export default function TasksPage({
                           </Tag>
                         </button>
                       ))}
-                    {!project.runs.some((r) => r.taskId === task.id) && (
+                    {runsForCurrentTask.length === 0 && (
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description="这个任务还没有执行记录"
@@ -1764,13 +1835,16 @@ export default function TasksPage({
                         <Button
                           size="small"
                           type="text"
-                          onClick={() =>
-                            setExpandedResultGroups(
-                              allResultGroupsExpanded
-                                ? defaultResultKeys
-                                : runResultGroups.map((group) => group.status),
-                            )
-                          }
+                          onClick={() => {
+                            if (!currentRunKey) return
+                            const next = allResultGroupsExpanded
+                              ? defaultResultKeys
+                              : runResultGroups.map((group) => group.status)
+                            setResultExpandedByRun((prev) => ({
+                              ...prev,
+                              [currentRunKey]: next,
+                            }))
+                          }}
                         >
                           {allResultGroupsExpanded ? '仅看异常' : '全部展开'}
                         </Button>
@@ -1790,12 +1864,18 @@ export default function TasksPage({
                     <Collapse
                       className="grouped-collapse grouped-results-collapse"
                       size="small"
-                      activeKey={expandedResultGroups}
-                      onChange={(keys) =>
-                        setExpandedResultGroups((Array.isArray(keys) ? keys : [keys]).map(String))
-                      }
+                      destroyOnHidden
+                      activeKey={activeResultGroupKeys}
+                      onChange={(keys) => {
+                        if (!currentRunKey) return
+                        const next = (Array.isArray(keys) ? keys : [keys]).map(String)
+                        setResultExpandedByRun((prev) => ({
+                          ...prev,
+                          [currentRunKey]: next,
+                        }))
+                      }}
                       items={runResultGroups.map((group) => {
-                        const isOpen = expandedResultGroups.includes(group.status)
+                        const isOpen = activeResultGroupKeys.includes(group.status)
                         const pending =
                           group.status === 'passed'
                             ? 0
@@ -1833,7 +1913,7 @@ export default function TasksPage({
                             <Table<RunItem>
                               rowKey="id"
                               size="small"
-                              pagination={false}
+                              pagination={DETAIL_PAGINATION}
                               dataSource={group.items}
                               rowClassName={(r) => (r.id === item?.id ? 'selected-table-row' : '')}
                               onRow={(r) => ({ onClick: () => selectItem(r) })}
@@ -1847,7 +1927,7 @@ export default function TasksPage({
                     <Table<RunItem>
                       rowKey="id"
                       size="small"
-                      pagination={false}
+                      pagination={DETAIL_PAGINATION}
                       dataSource={orderedRunResults}
                       rowClassName={(r) => (r.id === item?.id ? 'selected-table-row' : '')}
                       onRow={(r) => ({ onClick: () => selectItem(r) })}
@@ -1946,7 +2026,7 @@ export default function TasksPage({
                                     `${record.name}:${record.status}:${record.duration}`
                                   }
                                   size="small"
-                                  pagination={false}
+                                  pagination={DETAIL_PAGINATION}
                                   dataSource={item.checks}
                                   columns={[
                                     { title: '检查项', dataIndex: 'name' },
@@ -2548,11 +2628,4 @@ function candidateNodes(nodes: FrozenCandidate[], added: Set<string>): TreeDataN
 }
 function collectCandidateIds(nodes: FrozenCandidate[]): string[] {
   return nodes.flatMap((node) => (node.children ? collectCandidateIds(node.children) : [node.id]))
-}
-function TaskRow(props: React.HTMLAttributes<HTMLTableRowElement>) {
-  return (
-    <Dropdown trigger={['contextMenu']} menu={{ items: [{ key: 'details', label: '查看详情' }] }}>
-      <tr {...props} />
-    </Dropdown>
-  )
 }
